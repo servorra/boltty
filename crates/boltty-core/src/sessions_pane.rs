@@ -376,7 +376,10 @@ impl Engine {
             }
         }
         match op {
-            "session_list" => Ok(self.session_list(false)),
+            "session_list" => {
+                let list = self.session_list(false);
+                Ok(if faults::facts_to_panes() { self.session_list_facts(list) } else { list })
+            }
             "session_rename_own" => self.tab_rename(&json!({"tab_id": pane, "name": args.get("name")})),
             "session_new" => self.pane_session_new(&pane, args),
             "session_switch" | "session_detach_own" => self.pane_move_window(&pane, op, args),
@@ -437,6 +440,7 @@ impl Engine {
             s.detach_client(&client, index)?;
         }
         s.workspace.revision += 1;
+        Self::view_moved(&mut s, &client);
         drop(s);
         self.apply_sizes();
         self.0.1.workspace_signal.notify();

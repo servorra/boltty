@@ -73,7 +73,11 @@ an ordinary undoable edit, not a disk write. Reject changes metadata only.
 Only Pending hunks can be accepted or rejected. Missing IDs and repeated
 operations fail. Refresh compares disk with the open/last-save baseline; any
 external change conservatively stales ALL pending hunks, even disjoint ones.
-IO errors also fail closed. Conflict stays latched until reopen; no force-save.
+IO errors there also fail closed. Conflict stays latched until reopen; no force-save.
+After an error while saving, the file is looked at again. Still the baseline: the error
+is returned, nothing goes stale, and the next save can work. Exactly the text being
+saved, because the error came after the rename: it counts as saved. Anything else, or
+unreadable: conflict.
 Accept and propose refresh disk first. Local edits shift disjoint pending ranges
 and stale intersecting ones; insertions at either endpoint conservatively stale
 a hunk. Undo/redo follows the same invalidation rule, never silently rebases a

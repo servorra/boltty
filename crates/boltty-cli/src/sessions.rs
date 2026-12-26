@@ -26,6 +26,8 @@ use boltty_core::{CoreError, Workspace};
 use boltty_state::config;
 use serde_json::json;
 
+use crate::run::{Link, UPDATE_WAIT};
+
 /// What a command prints before its error lines.
 const PREFIX: &str = "boltty-cli";
 /// The most history lines `capture --history` takes.
@@ -37,9 +39,11 @@ const WAIT_STEP_MS: u64 = 30_000;
 
 /// What `boltty-cli COMMAND --help` prints for a session command, and what a mistake in one is answered with.
 pub const USAGE: &str = "usage: boltty-cli COMMAND [--socket PATH] ...
-  new [-d] [-s NAME] [--title TITLE] [-c DIR] [-- COMMAND...]: a new session; prints its id
+  new [-d] [-s NAME] [--title TITLE] [-c DIR] [--size WxH] [-- COMMAND...]: a new session; prints its id
+    --size WxH: W columns and H rows until a window or a terminal shows it (80x24 without it)
   has NAME: exit 0 when the session exists
-  ls [--json]: the sessions
+  ls [--json]: the sessions; --json adds attached terminals, program, folder, log folder and values
+  value NAME KEY [VALUE]: print a value kept on the session, or keep VALUE there (an empty one takes it away)
   rename OLD NEW: rename a session
   kill NAME: end a session's panes
   detach NAME: detach every window showing the session
@@ -77,7 +81,7 @@ fn faults() -> Faults {
 pub fn handles(command: &str) -> bool {
     matches!(
         command,
-        "new" | "has" | "ls" | "rename" | "kill" | "detach" | "send" | "capture" | "wait" | "switch" | "access" | "close"
+        "new" | "has" | "ls" | "rename" | "kill" | "detach" | "send" | "capture" | "wait" | "switch" | "access" | "close" | "value"
     )
 }
 
@@ -144,7 +148,8 @@ impl Arguments {
                 parsed.options.push((item.clone(), None));
                 listing = true;
             } else if item.starts_with('-') && item.len() > 1 {
-                return Err(usage(format!("unknown option {item}")));
+                let shown: String = item.chars().filter(|c| !c.is_control()).collect();
+                return Err(usage(format!("unknown option {shown}")));
             } else if listing {
                 parsed.options.push((listed.unwrap_or_default().to_owned(), Some(item.clone())));
             } else {
@@ -179,6 +184,29 @@ impl Arguments {
     pub(crate) fn socket(&self) -> Result<PathBuf, Problem> {
         crate::server_socket(self.socket.clone()).map_err(failed)
     }
+}
+
+/// `--size WxH` in `parsed`, as (rows, columns), within what the session server takes for a pane. None without it. Planted
+/// faults: `size-ignored` reads it and leaves it out, `size-swapped` takes the rows first, `size-not-checked` leaves a
+/// bad one out.
+pub(crate) fn size(parsed: &Arguments) -> Result<Option<(u64, u64)>, Problem> {
+    let Some(text) = parsed.value("--size") else { return Ok(None) };
+    let side = |text: &str| {
+        let digits = !text.is_empty() && text.len() <= 4 && text.bytes().all(|b| b.is_ascii_digit());
+        text.parse::<u64>().ok().filter(|n| digits && (1..=1000).contains(n))
+    };
+    let sides = text
+        .split_once('x')
+        .and_then(|(cols, rows)| side(cols).zip(side(rows)))
+        .filter(|(cols, rows)| cols * rows <= 250_000);
+    let Some((cols, rows)) = sides else {
+        if faults().is("size-not-checked") {
+            return Ok(None);
+        }
+        return Err(usage("--size takes COLUMNSxROWS, each 1 to 1000 and at most 250000 cells"));
+    };
+    let (cols, rows) = if faults().is("size-swapped") { (rows, cols) } else { (cols, rows) };
+    Ok((!faults().is("size-ignored")).then_some((rows, cols)))
 }
 
 /// For a name given after `--` (one that starts with `-`): the words are whatever came first, then the rest.
@@ -265,6 +293,45 @@ pub(crate) fn find(client: &Client, name: &str) -> Result<String, Problem> {
     }
 }
 
+/// The words of `value NAME KEY [VALUE]`, checked: bad use is refused before any server is asked.
+pub(crate) fn value_words(parsed: &mut Arguments) -> Result<(String, String, Option<String>), Problem> {
+    let mut words = std::mem::take(&mut parsed.words);
+    words.append(&mut parsed.command);
+    let mut words = words.into_iter();
+    let (Some(name), Some(key), value, None) = (words.next(), words.next(), words.next(), words.next()) else {
+        return Err(usage("expected a session name, a key and at most one value"));
+    };
+    if !faults().is("value-unlimited") {
+        if !boltty_core::value_key(&key) {
+            return Err(usage("a key has 1 to 64 letters, digits, '.', '_' and '-', the first a letter or digit"));
+        }
+        if value.as_deref().is_some_and(|value| !boltty_core::value_text(value)) {
+            return Err(usage("a value has at most 4096 bytes and no control characters"));
+        }
+    }
+    Ok((name, key, value))
+}
+
+/// `boltty-cli value NAME KEY [VALUE]`: prints what the session keeps under KEY, or sets it.
+fn value(args: &[String]) -> Result<ExitCode, Problem> {
+    let mut parsed = Arguments::parse(args, &[], &[], None)?;
+    let (name, key, value) = value_words(&mut parsed)?;
+    let client = need_server(&parsed)?;
+    let mut request = json!({"tab_id": find(&client, &name)?, "key": key});
+    if let Some(value) = &value {
+        request["value"] = json!(value);
+    }
+    let reply = client.exchange(3, "session_value", &request).map_err(|e| match e.code.as_str() {
+        "unknown_operation" => failed("this session server is older than value; update it first"),
+        _ => failed(said(&e)),
+    })?;
+    if value.is_none() {
+        let kept = reply["value"].as_str().ok_or_else(|| failed(format!("no value {key} in session {name}")))?;
+        println!("{kept}");
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
 /// The panes of session `id`, and its focused pane.
 fn panes(client: &Client, id: &str) -> Result<(Vec<String>, String), Problem> {
     let workspace: Workspace =
@@ -297,11 +364,17 @@ fn run_inner(command: &str, args: &[String]) -> Result<ExitCode, Problem> {
             let Some(client) = connect(&parsed.socket()?, false)? else {
                 return Ok(ExitCode::SUCCESS);
             };
-            let listed = client.exchange(3, "session_list", &json!({})).map_err(|e| failed(said(&e)))?;
+            let list = |args| client.exchange(3, "session_list", &args);
             if parsed.flag("--json") {
-                println!("{listed}");
+                // A server from before the facts refuses the field and lists the names and ids.
+                let listed = match list(json!({"facts": true})) {
+                    Err(error) if error.code == "invalid_request" => list(json!({})),
+                    listed => listed,
+                };
+                println!("{}", listed.map_err(|e| failed(said(&e)))?);
                 return Ok(ExitCode::SUCCESS);
             }
+            let listed = list(json!({})).map_err(|e| failed(said(&e)))?;
             for session in listed["sessions"].as_array().into_iter().flatten() {
                 match session["name"].as_str() {
                     Some(name) => println!("{name}"),
@@ -314,6 +387,7 @@ fn run_inner(command: &str, args: &[String]) -> Result<ExitCode, Problem> {
             }
             Ok(ExitCode::SUCCESS)
         }
+        "value" => value(args),
         "rename" => {
             let mut parsed = Arguments::parse(args, &[], &[], None)?;
             if parsed.words.len() < 2 {
@@ -387,7 +461,8 @@ fn need_server(parsed: &Arguments) -> Result<Client, Problem> {
 
 /// `new`: a session (a named tab) running COMMAND in DIR; prints its id.
 fn new(args: &[String]) -> Result<ExitCode, Problem> {
-    let parsed = Arguments::parse(args, &["-d"], &["-s", "--title", "-c", "--window"], None)?;
+    let parsed = Arguments::parse(args, &["-d"], &["-s", "--title", "-c", "--window", "--size"], None)?;
+    let size = size(&parsed)?;
     // `--window ID`: the open window the session joins. A malformed id is one line and status 2, as `windows` says it.
     let window = parsed.value("--window").map(str::to_owned);
     if let Some(window) = &window
@@ -424,6 +499,10 @@ fn new(args: &[String]) -> Result<ExitCode, Problem> {
             if let Some(window) = &window {
                 request["window"] = json!(window);
             }
+            if let Some((rows, cols)) = size {
+                request["rows"] = json!(rows);
+                request["cols"] = json!(cols);
+            }
             match title {
                 Some(title) => {
                     request["handle"] = json!(name);
@@ -454,8 +533,9 @@ fn new(args: &[String]) -> Result<ExitCode, Problem> {
                     Some(_) => {}
                 }
             }
+            let (rows, cols) = size.unwrap_or((24, 80));
             let tab = client
-                .request("open_tab", &json!({"rows": 24, "cols": 80, "allow_agent": false}), true)
+                .request("open_tab", &json!({"rows": rows, "cols": cols, "allow_agent": false}), true)
                 .map_err(|e| failed(said(&e)))?;
             let id = tab["tab_id"].as_str().unwrap_or_default().to_owned();
             if let Err(error) = client.request("run", &json!({"tab_id": id, "argv": argv, "cwd": cwd}), true) {
@@ -532,6 +612,25 @@ pub(crate) fn key_bytes(name: &str, app_cursor: bool) -> Option<Vec<u8>> {
     })
 }
 
+/// What `send` says when the server ended, or did not come back from an update.
+pub(crate) const INPUT_LOST: &str = "the session server went away; whether the input arrived is not known";
+
+/// Does `step`, and again on a new connection to the same server when an update closes this one, for up to
+/// [`UPDATE_WAIT`]. Input may be sent again so: a server that is replaced has answered all the input it took.
+fn across_update<T>(link: &mut Link, step: impl Fn(&Client) -> Result<T, Problem>) -> Result<T, Problem> {
+    let mut deadline = None;
+    loop {
+        let problem = match step(&link.client) {
+            Err(problem) if link.client.is_closed() => problem,
+            done => return done,
+        };
+        let until = *deadline.get_or_insert_with(|| Instant::now() + UPDATE_WAIT);
+        if link.reconnect(until).is_err() {
+            return Err(problem);
+        }
+    }
+}
+
 /// `send`: types text and keys into the session's focused pane.
 fn send(args: &[String]) -> Result<ExitCode, Problem> {
     let mut parsed = Arguments::parse(args, &[], &["--text"], Some("--keys"))?;
@@ -542,22 +641,25 @@ fn send(args: &[String]) -> Result<ExitCode, Problem> {
     if text.is_none() && keys.is_empty() {
         return Err(usage("send needs --text or --keys"));
     }
-    let client = need_server(&parsed)?;
-    let id = find(&client, &name)?;
-    let (_, pane) = panes(&client, &id)?;
-    let app_cursor = client.snapshot(&pane).map(|snapshot| snapshot.app_cursor).unwrap_or(false);
+    let mut link = Link::new(need_server(&parsed)?, parsed.socket()?, faults());
+    let (pane, app_cursor) = across_update(&mut link, |client| {
+        let id = find(client, &name)?;
+        let (_, pane) = panes(client, &id)?;
+        let app_cursor = client.snapshot(&pane).map(|snapshot| snapshot.app_cursor).unwrap_or(false);
+        Ok((pane, app_cursor))
+    })?;
     let mut bytes = text.map(String::into_bytes).unwrap_or_default();
     for key in &keys {
         bytes.extend(key_bytes(key, app_cursor).ok_or_else(|| usage(format!("unknown key {key}")))?);
     }
     for chunk in bytes.chunks(64 * 1024) {
         let data = base64::engine::general_purpose::STANDARD.encode(chunk);
-        client.exchange(3, "input", &json!({"tab_id": pane, "data": data})).map_err(|error| {
-            if error.code == "not_found" {
-                failed(format!("no program runs in {name}"))
-            } else {
-                failed(said(&error))
-            }
+        across_update(&mut link, |client| {
+            client.exchange(3, "input", &json!({"tab_id": pane, "data": data})).map_err(|error| match error.code.as_str() {
+                "not_found" => failed(format!("no program runs in {name}")),
+                "transport_error" => failed(INPUT_LOST),
+                _ => failed(said(&error)),
+            })
         })?;
     }
     Ok(ExitCode::SUCCESS)
@@ -694,6 +796,23 @@ mod tests {
         assert_eq!(key_bytes("Up", true).unwrap(), b"\x1bOA");
         assert!(key_bytes("enter", false).is_none());
         assert!(key_bytes("C-A", false).is_none());
+    }
+
+    #[test]
+    fn a_size_is_columns_by_rows_within_the_servers_limits() {
+        let read = |text: &str| {
+            let args = ["--size".to_owned(), text.to_owned()];
+            size(&Arguments::parse(&args, &[], &["--size"], None).ok().unwrap()).ok().flatten()
+        };
+        assert_eq!(read("200x50"), Some((50, 200)));
+        assert_eq!(read("1x1"), Some((1, 1)));
+        assert_eq!(read("1000x250"), Some((250, 1000)));
+        for bad in [
+            "", "x", "200", "200x", "x50", "0x50", "200x0", "1001x10", "1000x251", "+80x24", "80X24", "80x24x1",
+            "-1x5", " 80x24",
+        ] {
+            assert_eq!(read(bad), None, "{bad}");
+        }
     }
 
     #[test]

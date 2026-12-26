@@ -20,6 +20,7 @@ use std::{
 };
 
 use boltty_editor::{Editor, FindQuery, Language};
+use boltty_state::field_paste::{LINE, paste};
 use boltty_state::themes::{Appearance, Color, Colors, Theme};
 use boltty_syntax::{Syntax, Token};
 use gpui::{
@@ -33,6 +34,7 @@ use serde_json::{Value, json};
 use unicode_width::UnicodeWidthChar;
 
 use crate::{
+    clipboard_text::pasted_by,
     control_look::paint,
     control_record::{ControlRecord, Faults},
     controls::{Control, Kind, Kit},
@@ -1115,6 +1117,11 @@ impl EditorView {
         self.keys += 1;
         self.notice = None;
         self.outline_note = None;
+        // The question before an unsaved tab closes: Escape is its Cancel.
+        if chord == "escape" && self.asking_close.is_some() && !self.faults.is("escape-leaves-popup") {
+            self.answer_close(2, cx);
+            return true;
+        }
         // The language server's keys and its popups' keys come first.
         if self.lsp_key(chord, cx) {
             return true;
@@ -1477,6 +1484,20 @@ impl EditorView {
         let Some(typed) = self.goto.as_mut() else {
             return;
         };
+        if let Some(text) = pasted_by(keystroke, cx) {
+            let mut wanted = typed.clone();
+            self.notice = match paste(&mut wanted, &mut false, text.trim(), &LINE) {
+                Ok(_) if wanted.chars().all(|c| c.is_ascii_digit()) => {
+                    *typed = wanted;
+                    None
+                }
+                Ok(_) => Some("Not pasted: Go to line takes a line number.".to_owned()),
+                Err(why) => Some(why),
+            };
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         match (m.control || m.alt, keystroke.key.as_str()) {
             (false, "escape") => self.close_goto(window, cx),
             (false, "enter") => {
@@ -1511,6 +1532,27 @@ impl EditorView {
         cx.notify();
     }
 
+    /// Escape: closes what is open over the code and gives the code the keyboard. False when nothing is open.
+    pub fn close_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.outline.is_some() {
+            self.close_outline(window, cx);
+        } else if self.goto.is_some() {
+            self.close_goto(window, cx);
+        } else if self.asking_close.is_some() {
+            // Its Cancel, which a window that waits to close hears of too.
+            self.answer_close(2, cx);
+            window.focus(&self.focus, cx);
+        } else if self.lsp_escape() {
+            window.focus(&self.focus, cx);
+            cx.notify();
+        } else if self.find.open {
+            self.close_find(window, cx);
+        } else {
+            return false;
+        }
+        true
+    }
+
     /// The Go to line box, over the code's top edge where the find widget sits.
     fn goto_widget(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let record = self.kit.record();
@@ -1543,7 +1585,7 @@ impl EditorView {
             );
         }
         Some(
-            div()
+            crate::popover::keeps_mouse(div())
                 .absolute()
                 .top_0()
                 .right(px(t::EDITOR_FIND_RIGHT + t::EDITOR_MARKS_WIDTH))
@@ -1578,6 +1620,17 @@ impl EditorView {
         let keystroke = &event.keystroke;
         let m = &keystroke.modifiers;
         let in_replace = self.replace_focus.is_focused(window);
+        if let Some(text) = pasted_by(keystroke, cx) {
+            let field = if in_replace {
+                &mut self.find.replacement
+            } else {
+                &mut self.find.query
+            };
+            self.notice = paste(field, &mut false, &text, &LINE).err();
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         let query = self.find.query();
         let mut handled = true;
         match (m.control, m.shift, m.alt, keystroke.key.as_str()) {
@@ -1806,7 +1859,7 @@ impl EditorView {
                 cx,
             ));
         find_row = find_row.child(self.kit.build(SCREEN, close, window, cx));
-        let mut widget = div()
+        let mut widget = crate::popover::keeps_mouse(div())
             .absolute()
             .top_0()
             .right(px(t::EDITOR_FIND_RIGHT + t::EDITOR_MARKS_WIDTH))
@@ -2826,6 +2879,7 @@ impl EditorView {
         let entity = cx.entity();
         let focus = self.focus.clone();
         let keep = layout.clone();
+        let view = entity.clone();
         let text_area = div()
             .absolute()
             .top_0()
@@ -2840,9 +2894,15 @@ impl EditorView {
             }))
             .child(
                 canvas(
-                    move |bounds, _, _| {
+                    move |bounds, window, _| {
                         let now = keep.get();
                         if now.bounds != Some(bounds) {
+                            // This frame's lines were counted for the size before (a notice above the code came or
+                            // went, the window was resized): draw once more with this one.
+                            if !faults.is("editor-size-waits") {
+                                let view = view.clone();
+                                window.on_next_frame(move |_, cx| view.update(cx, |_, cx| cx.notify()));
+                            }
                             keep.set(Layout {
                                 bounds: Some(bounds),
                                 ..now

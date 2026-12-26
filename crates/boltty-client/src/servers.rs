@@ -28,6 +28,15 @@ const BACK_WAIT: Duration = Duration::from_secs(20);
 const BACK_ON: &str = "Tabs, names and folders come back with new shells.";
 const BACK_OFF: &str = "Nothing comes back: \"Restore layout\" is off, so tabs and names are not restored either.";
 
+/// What an update or a restart was told to give up.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct GiveUp {
+    /// The shells: they end.
+    pub shells: bool,
+    /// The commands `boltty-cli run` started, on a server that cannot hand them over (see [`crate::runs`]).
+    pub runs: bool,
+}
+
 /// One instance as Settings > Servers and `boltty-cli instance list` show it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ServerState {
@@ -160,7 +169,7 @@ fn socket(name: &str) -> Result<PathBuf, String> {
 }
 
 /// The command that names instance `name` in a hint: `boltty-cli` for main, `boltty-cli --instance NAME` else.
-fn cli_for(name: &str) -> String {
+pub fn cli_for(name: &str) -> String {
     if name == MAIN { "boltty-cli".to_owned() } else { format!("boltty-cli --instance {name}") }
 }
 
@@ -189,20 +198,20 @@ pub fn stop(name: &str) -> Result<bool, String> {
 
 /// Restart: hands instance `name` over to the build installed now, in its own process, keeping every shell. See
 /// [`restart_at`].
-pub fn restart(name: &str, end_shells: bool, config: Option<&Path>) -> Result<Restarted, Vec<String>> {
+pub fn restart(name: &str, give_up: GiveUp, config: Option<&Path>) -> Result<Restarted, Vec<String>> {
     let socket = socket(name).map_err(|message| vec![format!("boltty-cli: {message}")])?;
-    restart_at(&socket, name, end_shells, config)
+    restart_at(&socket, name, give_up, config)
 }
 
 /// Restart of the server at `socket`, which serves instance `name`: the handover of `update-server`, so the server
 /// keeps its pid (and a unit its MainPID), its shells, screens, history and permissions. A server that does not run
 /// is started. A refused handover (an agent in Blocks view mid-turn, a build that cannot read the state) changes
 /// nothing and says how to end the shells instead; it never ends them on its own. With `keep_shells_on_upgrade` off
-/// for this instance the restart is refused unless `end_shells`, which resets. Err holds the lines to print.
+/// for this instance the restart is refused unless `give_up.shells`, which resets. Err holds the lines to print.
 ///
 /// Planted faults: `restart-ends-shells` resets every time, `restart-falls-back` resets when the handover is
 /// refused, `restart-ignores-keep-setting` ends the shells with `keep_shells_on_upgrade` off without being asked.
-pub fn restart_at(socket: &Path, name: &str, end_shells: bool, config: Option<&Path>) -> Result<Restarted, Vec<String>> {
+pub fn restart_at(socket: &Path, name: &str, give_up: GiveUp, config: Option<&Path>) -> Result<Restarted, Vec<String>> {
     let one = |message: String| vec![format!("boltty-cli: {message}")];
     let faults = Faults::from_environment();
     let Some(server) = running(socket).map_err(one)? else {
@@ -215,7 +224,7 @@ pub fn restart_at(socket: &Path, name: &str, end_shells: bool, config: Option<&P
         client.disconnect();
         Ok(Restarted { version: hello_version(&hello), shells_kept: 0, started: false })
     };
-    if faults.is("restart-ends-shells") || end_shells {
+    if faults.is("restart-ends-shells") || give_up.shells {
         return reset_now(server);
     }
     let reset_hint = format!("To end the shells and start afresh: {} server reset", cli_for(name));
@@ -233,7 +242,7 @@ pub fn restart_at(socket: &Path, name: &str, end_shells: bool, config: Option<&P
     {
         return reset_now(server);
     }
-    match handover(server, socket) {
+    match handover(server, socket, give_up) {
         Ok(back) => Ok(Restarted { version: back.version, shells_kept: back.panes, started: false }),
         Err(Refusal::KeepShellsOff(message)) => {
             let message = message.replacen("This update ends ", "this restart ends ", 1);
@@ -242,6 +251,10 @@ pub fn restart_at(socket: &Path, name: &str, end_shells: bool, config: Option<&P
                 back_line(name, config).to_owned(),
                 format!("Nothing was changed. To go ahead: {} server restart --end-shells", cli_for(name)),
             ])
+        }
+        Err(Refusal::Runs(message)) => {
+            let command = format!("{} server restart", cli_for(name));
+            Err(vec![format!("boltty-cli: {message}"), crate::runs::go_ahead(&command)])
         }
         Err(Refusal::Refused(message)) if faults.is("restart-falls-back") => {
             let _ = message;
@@ -284,19 +297,24 @@ struct Back {
 enum Refusal {
     /// `keep_shells_on_upgrade` is off: the server's sentence on what would end.
     KeepShellsOff(String),
+    /// Commands started by `boltty-cli run` have not ended, and the server would lose them.
+    Runs(String),
     /// The server refused (an agent mid-turn, a build that cannot read the state): its reason.
     Refused(String),
     /// It could not be asked, or did not come back.
     Failed(String),
 }
 
-/// Asks `server` at `socket` for the handover to the installed build, keeping the shells, and waits for the new build
-/// to answer in the same process.
-fn handover(server: lifecycle::Running, socket: &Path) -> Result<Back, Refusal> {
-    handover_with(server, socket, false)
-}
-
-fn handover_with(server: lifecycle::Running, socket: &Path, end_shells: bool) -> Result<Back, Refusal> {
+/// Asks `server` at `socket` for the handover to the installed build, keeping what `give_up` does not name, and waits for
+/// the new build to answer in the same process.
+fn handover(server: lifecycle::Running, socket: &Path, give_up: GiveUp) -> Result<Back, Refusal> {
+    let end_shells = give_up.shells;
+    if !end_shells && !give_up.runs {
+        let lost = crate::runs::lost_by_update(socket).map_err(Refusal::Failed)?;
+        if let Some(message) = lost {
+            return Err(Refusal::Runs(message));
+        }
+    }
     let (pid, image) = (server.pid, server.image.clone());
     let reply = server.client.exchange(3, "update_server", &json!({"end_shells": end_shells}));
     server.client.disconnect();
@@ -339,20 +357,20 @@ fn back_line(name: &str, config: Option<&Path>) -> &'static str {
 }
 
 /// Update: moves instance `name`'s running server to the build installed now, keeping its shells unless
-/// `end_shells`. Ok is the line to print, Err the lines of a refusal or failure.
-pub fn update(name: &str, end_shells: bool, config: Option<&Path>) -> Result<String, Vec<String>> {
+/// `give_up` names them. Ok is the line to print, Err the lines of a refusal or failure.
+pub fn update(name: &str, give_up: GiveUp, config: Option<&Path>) -> Result<String, Vec<String>> {
     let socket = socket(name).map_err(|message| vec![format!("boltty-cli: {message}")])?;
-    update_socket(&socket, name, end_shells, config)
+    update_socket(&socket, name, give_up, config)
 }
 
 /// [`update`] for the server at `socket`, which serves instance `name`.
-pub fn update_socket(socket: &Path, name: &str, end_shells: bool, config: Option<&Path>) -> Result<String, Vec<String>> {
+pub fn update_socket(socket: &Path, name: &str, give_up: GiveUp, config: Option<&Path>) -> Result<String, Vec<String>> {
     let one = |message: String| vec![format!("boltty-cli: {message}")];
     let Some(server) = running(socket).map_err(one)? else {
         return Ok(NONE_RUNNING.to_owned());
     };
     if !server.takes_update {
-        if !end_shells {
+        if !give_up.shells {
             return Err(one(format!(
                 "this session server ({}) cannot keep shells across an update. Run again with --end-shells to end them.",
                 server.version
@@ -364,7 +382,7 @@ pub fn update_socket(socket: &Path, name: &str, end_shells: bool, config: Option
         client.disconnect();
         return Ok(format!("The session server runs {}. Its shells were ended.", hello_version(&hello)));
     }
-    match handover_with(server, socket, end_shells) {
+    match handover(server, socket, give_up) {
         Ok(back) if back.ended => Ok(format!("The session server runs {}. Its shells were ended.", back.version)),
         Ok(back) => Ok(format!("The session server runs {}. {} kept running.", back.version, shells(back.panes))),
         Err(Refusal::KeepShellsOff(message)) => {
@@ -375,6 +393,10 @@ pub fn update_socket(socket: &Path, name: &str, end_shells: bool, config: Option
                 back_line(name, config).to_owned(),
                 format!("Nothing was changed. To go ahead: {} update-server --end-shells", cli_for(name)),
             ])
+        }
+        Err(Refusal::Runs(message)) => {
+            let command = format!("{} update-server", cli_for(name));
+            Err(vec![format!("boltty-cli: {message}"), crate::runs::go_ahead(&command)])
         }
         Err(Refusal::Refused(message) | Refusal::Failed(message)) => Err(one(message)),
     }

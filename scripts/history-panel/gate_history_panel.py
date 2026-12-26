@@ -161,6 +161,33 @@ FAIL; all others must PASS on a finished build:
 On v2.0.0-dev.40 (no panel): F1 to F6, HK12, HK13 and HK14 PASS (today's behaviour they must keep), every other
 check FAILs (HK17 too: no panel over fish), and no line says HARNESS ERROR.
 
+The header, the buttons, the key line and "This server only", from mockups/history-panel.html and
+mockups/history-server-filter.html (its sample history, its rules and texts). The history file's column `instance`
+names the server of each run; the window is on `main`. Every button's box must also hold ink: a label recorded and
+not drawn fails.
+  HB1 the header says "History"; Everywhere pressed, "Hide failed" and "Agents' too" off; no "This server only" with
+      one server; the key line, all drawn
+  HB2 a click on each scope lists its rows, presses it alone, selects the newest match and leaves the field typing;
+      Alt+S presses the next
+  HB3 "Hide failed" and "Agents' too" switch their lists on and off by click and by Alt+F and Alt+A
+  HV1 one server only: no button, no mark, no Alt+V in the key line, Alt+V changes nothing
+  HV2 two servers, switch off: button, key line, footer, "on work" on the rows last run there and under the list
+  HV3 Alt+V and the button: this server's runs only, counted, timed and hidden-secret counted from them; off again
+  HV4 with This folder and Alt+F the latest run on this server is judged; Alt+A adds only this server's agent runs
+  HV5 kept while the window is open; a second window starts with it off
+  HV6 nothing found because of the switch: the page's three texts and Alt+V; otherwise the old texts
+  HV7 the delete question says "on every server" when some runs are elsewhere; the delete removes every server's
+  HV8 a name over 12 characters is cut with "…" in the row and whole under the list
+  HR1 a window on another host marks and filters the host's runs
+  HR2 a window on another host whose history has one server has no button, whatever this computer's file holds
+
+Their planted faults, and the checks each must fail:
+  history-buttons-dead         a click on a header button does nothing       HB2 HB3 HV3
+  history-server-ignored       "This server only" does not filter            HV3 HV4 HV6 HR1
+  history-server-unmarked      no row says where else it ran                 HV2 HV8 HR1
+  history-server-always        the button shows with one server only         HV1 HR2
+  history-server-delete-silent the delete question leaves "on every server" out  HV7
+
 Ctrl+K Ctrl+R in the code editor stays covered by scripts/editor/gate_git.py G2.
 
 Prints "PASS Xn name" or "FAIL Xn name: why" per check, then "gate-history-panel: PASS" (exit 0) or
@@ -180,11 +207,14 @@ from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
 
+import numpy as np
+
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 sys.path.insert(0, str(HERE.parent / "window-chrome"))
 sys.path.insert(0, str(HERE.parent / "side-tabs"))
 sys.path.insert(0, str(HERE.parent / "terminal-pane"))
+sys.path.insert(0, str(HERE.parent / "sessions"))
 import pane_api
 from pane_gate_kit import (
     AGENT,
@@ -1556,6 +1586,419 @@ def hy4(suite: Suite, expect: Expect) -> None:
         handed_over(win, expect, "cargo 5")
 
 
+# ---------------------------------------------------------------- header, buttons, key line, this server only
+
+
+# The sample history of mockups/history-server-filter.html: command, folder under HOME (R is the repository, "." is
+# HOME), minutes ago, exit, server, actor. The two secrets are stored masked.
+WORK, LONG_NAME = "work", "build-runner-nightly-arm64"
+PYTEST, SCRIPT = "uv run pytest tests -q", "python3 scripts/gate.py"
+SERVERS: list[tuple[str, str, int, int, str, str]] = [
+    (TEST, "R", 2, 101, "main", "you"),
+    (STATUS, "R", 4, 0, WORK, "you"),
+    (CURL, ".", 6, 0, WORK, "you"),
+    (EXPORT, "R", 10, 0, "main", "you"),
+    (CLIPPY, "R", 11, 0, WORK, CLAUDE),
+    (BUILD, "R", 26, 0, WORK, "you"),
+    (TEST, "R", 30, 0, WORK, "you"),
+    (STATUS, "R", 40, 0, "main", "you"),
+    (SCRIPT, "R", 90, 1, "main", "you"),
+    (PYTEST, "O", 180, 0, WORK, "you"),
+    (WATCH, "R/sub", 300, 130, WORK, "you"),
+    (TREE, "R", 1440, 0, "main", "you"),
+    (JOURNAL, ".", 2880, 0, "main", "you"),
+    # Not in the drawing: a command with two runs that are both this server's.
+    (JOURNAL, ".", 4320, 0, "main", "you"),
+]
+ALL_SERVERS = [TEST, STATUS, BUILD, SCRIPT, PYTEST, WATCH, TREE, JOURNAL]
+MAIN_ONLY = [TEST, STATUS, SCRIPT, TREE, JOURNAL]
+KEYS = ["Enter to the input", "Ctrl+Enter run", "Ctrl+R older", "Alt+S scope", "Alt+F failed", "Alt+A agents",
+        "Shift+Del delete", "Esc close"]
+KEYS_SERVERS = [*KEYS[:6], "Alt+V this server", *KEYS[6:]]
+SCOPE_NAMES = ["Everywhere", "This repository", "This folder"]
+THIS_SERVER = "This server only"
+
+
+def fill_servers(rename: dict[str, str]) -> Callable[[Path], None]:
+    """Puts SERVERS in the placed history file, each run with its server; `rename` changes a server's name."""
+
+    def prepare(path: Path) -> None:
+        home = path.parents[2] / "home"
+        add_rows(path, home, [(command, folder, ago * MINUTE, code, actor)
+                              for command, folder, ago, code, _, actor in SERVERS])
+        connection = connect(path)
+        with connection:
+            for command, folder, ago, _, server, _ in SERVERS:
+                connection.execute(
+                    "UPDATE commands SET instance = ? WHERE command = ? AND cwd = ? AND started_at ="
+                    " (SELECT started_at FROM commands WHERE command = ? AND cwd = ? ORDER BY ABS(started_at - ?)"
+                    " LIMIT 1)",
+                    (rename.get(server, server), command, str(home / folder), command, str(home / folder),
+                     int(time.time() * 1000) - (ago * MINUTE + 5) * 1000),
+                )
+        connection.close()
+
+    return prepare
+
+
+@contextmanager
+def server_window(suite: Suite, rename: dict[str, str] | None = None) -> Iterator[PaneWindow]:
+    """A window of server `main` whose history holds SERVERS."""
+    with history_window(suite, rows=[], prepare=fill_servers(rename or {})) as win:
+        yield win
+
+
+def buttons_of(win: PaneWindow, label: str) -> dict | None:
+    """The drawn control labelled `label` on the panel's screen."""
+    controls = (win.screen("history-panel") or {}).get("controls", [])
+    return next((c for c in controls if c.get("label") == label and any(c.get("box") or [])), None)
+
+
+def press(win: PaneWindow, label: str) -> None:
+    win.click_box(need(buttons_of(win, label), f"no button {label!r}")["box"])
+    time.sleep(0.8)
+
+
+def pressed(win: PaneWindow, label: str) -> object:
+    control = buttons_of(win, label)
+    return None if control is None else bool(control.get("checked"))
+
+
+def inked(image, box: list[int]) -> int:
+    """Pixels inside `box` that differ clearly from its commonest colour: a drawn label, not an empty rectangle."""
+    left, top, width, height = box
+    crop = image[top + 3:top + height - 3, left + 3:left + width - 3].reshape(-1, 3)
+    if crop.size == 0:
+        return 0
+    colours, counts = np.unique(crop, axis=0, return_counts=True)
+    ground = colours[counts.argmax()]
+    return int((np.abs(crop - ground).sum(axis=1) > 60).sum())
+
+
+def drawn(win: PaneWindow, expect: Expect, labels: list[str]) -> None:
+    """Each button's box holds ink, and so does the header left of the first scope button (the word History) and the
+    card below the search field (the key line)."""
+    image = win.shot("history-ink")
+    for label in labels:
+        control = buttons_of(win, label)
+        if not expect.that(control, f"no button {label!r}"):
+            continue
+        count = inked(image, control["box"])
+        expect.that(count >= 15, f"{label!r} is drawn with {count} pixels of text")
+    card = popover_box(win)
+    first = buttons_of(win, SCOPE_NAMES[0])
+    field = buttons_of(win, "Search history")
+    if card and first and field:
+        header = [card[0] + 6, first["box"][1], first["box"][0] - card[0] - 12, first["box"][3]]
+        expect.that(header[2] > 6 and inked(image, header) >= 15, "nothing is drawn where the header says History")
+        bottom = field["box"][1] + field["box"][3]
+        below = [card[0] + 3, bottom, card[2] - 6, card[1] + card[3] - bottom]
+        expect.that(below[3] > 8 and inked(image, below) >= 60, "no key line is drawn under the search field")
+    else:
+        expect.that(False, f"no panel, scope switcher or search field: {bool(card)}, {bool(first)}, {bool(field)}")
+
+
+def popover_box(win: PaneWindow) -> list[int] | None:
+    latest = {line.get("index", 0): line.get("box") for line in win.records()
+              if line.get("record") == "surface" and line.get("name") == "popover"}
+    return next((box for _, box in sorted(latest.items()) if box and any(box)), None)
+
+
+def times_of(win: PaneWindow) -> dict[str, int]:
+    return {str(row.get("command")): row.get("times") for row in rows(win)}
+
+
+def names_of(win: PaneWindow) -> dict[str, object]:
+    """Each row's server name as drawn, None where the row names none."""
+    return {str(row.get("command")): row.get("server") for row in rows(win)}
+
+
+def row_text(win: PaneWindow, command: str) -> str:
+    control = buttons_of(win, command)
+    return str((control or {}).get("keys"))
+
+
+def alt_v(win: PaneWindow) -> None:
+    win.key("alt+v")
+    time.sleep(0.8)
+
+
+def hb1(suite: Suite, expect: Expect) -> None:
+    with history_window(suite) as win:
+        open_panel(win)
+        expect.equal("title", of(win, "title"), "History")
+        for label in SCOPE_NAMES:
+            expect.equal(f"{label!r} pressed", pressed(win, label), label == "Everywhere")
+        for label in ("Hide failed", "Agents' too"):
+            expect.equal(f"{label!r} pressed", pressed(win, label), False)
+        expect.equal("a button for this server, with one server", buttons_of(win, THIS_SERVER), None)
+        expect.equal("key line", of(win, "keys"), KEYS)
+        drawn(win, expect, [*SCOPE_NAMES, "Hide failed", "Agents' too"])
+
+
+def hb2(suite: Suite, expect: Expect) -> None:
+    with history_window(suite) as win:
+        open_panel(win, "cargo")
+        win.key("Up", "Up")
+        time.sleep(0.5)
+        for label, want in (("This repository", [TEST, BUILD, WATCH, TREE, GREP]),
+                            ("This folder", [TEST, TREE, GREP]), ("Everywhere", CARGO)):
+            press(win, label)
+            expect.equal(f"{label}: scope", of(win, "scope"), label)
+            for other in SCOPE_NAMES:
+                expect.equal(f"{label}: {other!r} pressed", pressed(win, other), other == label)
+            lists(win, expect, f"{label}: rows", want)
+            expect.equal(f"{label}: the newest match is selected", selected(win), 0)
+        press(win, "This folder")
+        win.type("tree")
+        wait(lambda: of(win, "query") == "cargotree", 3)
+        expect.equal("the field takes the keys after a click", of(win, "query"), "cargotree")
+        for _ in range(4):
+            win.key("BackSpace")
+        time.sleep(0.6)
+        win.key("alt+s")
+        time.sleep(0.8)
+        expect.equal("Alt+S presses the next scope", pressed(win, "Everywhere"), True)
+
+
+def hb3(suite: Suite, expect: Expect) -> None:
+    with history_window(suite) as win:
+        open_panel(win, "cargo")
+        for label, key, on in (("Hide failed", "alt+f", [BUILD, TREE, GREP]),
+                               ("Agents' too", "alt+a", [TEST, CLIPPY, BUILD, WATCH, TREE, GREP])):
+            win.key("Up")
+            time.sleep(0.4)
+            press(win, label)
+            expect.equal(f"{label}: pressed", pressed(win, label), True)
+            lists(win, expect, f"{label}: rows", on)
+            expect.equal(f"{label}: the newest match is selected", selected(win), 0)
+            press(win, label)
+            expect.equal(f"{label}: released", pressed(win, label), False)
+            lists(win, expect, f"{label}: rows after", CARGO)
+            win.key(key)
+            time.sleep(0.8)
+            expect.equal(f"{key}: the button is pressed", pressed(win, label), True)
+            win.key(key)
+            time.sleep(0.8)
+        press(win, "Agents' too")
+        win.type("x")
+        wait(lambda: of(win, "query") == "cargox", 3)
+        expect.equal("the field takes the keys after a click", of(win, "query"), "cargox")
+
+
+def hv1(suite: Suite, expect: Expect) -> None:
+    with history_window(suite) as win:
+        open_panel(win)
+        expect.equal("servers", of(win, "servers"), False)
+        expect.equal("the button", buttons_of(win, THIS_SERVER), None)
+        expect.equal("key line", of(win, "keys"), KEYS)
+        lists(win, expect, "rows", EVERYTHING)
+        expect.equal("rows naming a server", {k: v for k, v in names_of(win).items() if v}, {})
+        expect.that(not any("· on " in str(c.get("keys")) for c in (win.screen("history-panel") or {}).get(
+            "controls", [])), "a row's text names a server")
+        alt_v(win)
+        lists(win, expect, "Alt+V changes nothing: rows", EVERYTHING)
+        expect.equal("Alt+V: this_server", of(win, "this_server"), False)
+        expect.that("this server only" not in str(of(win, "status")), f"status: {of(win, 'status')!r}")
+
+
+def hv2(suite: Suite, expect: Expect) -> None:
+    with server_window(suite) as win:
+        open_panel(win)
+        lists(win, expect, "rows", ALL_SERVERS)
+        expect.equal("servers", of(win, "servers"), True)
+        expect.equal("the button", pressed(win, THIS_SERVER), False)
+        expect.equal("key line", of(win, "keys"), KEYS_SERVERS)
+        expect.equal("footer", of(win, "footer"), "8 found · 2 with hidden secrets not listed")
+        expect.equal("status", of(win, "status"), "Everywhere · 8 found · 2 with hidden secrets not listed")
+        expect.equal("rows naming a server", names_of(win), {
+            TEST: None, STATUS: WORK, BUILD: WORK, SCRIPT: None, PYTEST: WORK, WATCH: WORK, TREE: None, JOURNAL: None})
+        for command, want in ((TEST, "101 · ~/R · 2m · ×2"), (STATUS, "0 · ~/R · 4m · ×2 · on work"),
+                              (BUILD, "0 · ~/R · 26m · on work"), (TREE, "0 · ~/R · 1d")):
+            expect.equal(f"{command}: the row's text", row_text(win, command), want)
+        expect.that(" · on " not in str(of(win, "detail")), f"main's row: {of(win, 'detail')!r}")
+        search(win, "status")
+        expect.that(str(of(win, "detail")).endswith("Last run 4m ago in ~/R · exit 0 · on work"),
+                    f"the line under the list: {of(win, 'detail')!r}")
+        search(win, "")
+        win.key("alt+a")
+        time.sleep(0.8)
+        expect.equal("an agent's row from another server", row_text(win, CLIPPY),
+                     "0 · ~/R · 11m · Claude Code · on work")
+        drawn(win, expect, [*SCOPE_NAMES, "Hide failed", "Agents' too", THIS_SERVER])
+
+
+def hv3(suite: Suite, expect: Expect) -> None:
+    with server_window(suite) as win:
+        open_panel(win)
+        for how, turn in (("Alt+V", alt_v), ("the button", lambda w: press(w, THIS_SERVER))):
+            turn(win)
+            lists(win, expect, f"{how}: rows", MAIN_ONLY)
+            expect.equal(f"{how}: pressed", pressed(win, THIS_SERVER), True)
+            expect.equal(f"{how}: this_server", of(win, "this_server"), True)
+            expect.equal(f"{how}: status", of(win, "status"),
+                         "Everywhere · 5 found · 1 with hidden secrets not listed · this server only")
+            expect.equal(f"{how}: runs counted", times_of(win), {TEST: 1, STATUS: 1, SCRIPT: 1, TREE: 1, JOURNAL: 2})
+            expect.equal(f"{how}: the row of this server's run", row_text(win, STATUS), "0 · ~/R · 40m")
+            expect.equal(f"{how}: rows naming a server", {k: v for k, v in names_of(win).items() if v}, {})
+            turn(win)
+            lists(win, expect, f"{how} again: rows", ALL_SERVERS)
+            expect.equal(f"{how} again: pressed", pressed(win, THIS_SERVER), False)
+
+
+def hv4(suite: Suite, expect: Expect) -> None:
+    with server_window(suite) as win:
+        open_panel(win)
+        alt_v(win)
+        scope_to(win, "This folder")
+        win.key("alt+f")
+        lists(win, expect, "This folder, hide failed, this server: rows", [STATUS, TREE])
+        expect.equal("status", of(win, "status"),
+                     "This folder · 2 found · 1 with hidden secrets not listed · last run succeeded · this server only")
+        win.key("alt+f")
+        win.key("alt+a")
+        time.sleep(0.8)
+        expect.that(CLIPPY not in commands(win), f"another server's agent run is listed: {commands(win)}")
+        alt_v(win)
+        scope_to(win, "Everywhere")
+        expect.that(CLIPPY in commands(win), f"the switch off and Alt+A on: no agent row: {commands(win)}")
+
+
+def hv5(suite: Suite, expect: Expect) -> None:
+    from gate_sessions_p1 import second_window
+
+    with server_window(suite) as win:
+        open_panel(win)
+        alt_v(win)
+        close_panel(win)
+        open_panel(win)
+        expect.equal("kept after the panel closes", of(win, "this_server"), True)
+        lists(win, expect, "kept: rows", MAIN_ONLY)
+        close_panel(win)
+        other = second_window(win)
+        need(wait(other.at_prompt, 20), "the second window's input takes the keys")
+        open_panel(other)
+        expect.equal("a new window starts with it off", of(other, "this_server"), False)
+
+
+def nothing(win: PaneWindow, expect: Expect, query: str, want: str) -> None:
+    search(win, query)
+    wait(lambda: of(win, "empty") == want, 3)
+    expect.equal(f"nothing found for {query!r}", of(win, "empty"), want)
+    expect.equal(f"{query!r}: rows", commands(win), [])
+
+
+def hv6(suite: Suite, expect: Expect) -> None:
+    with server_window(suite) as win:
+        open_panel(win)
+        alt_v(win)
+        nothing(win, expect, "pytest", "No command matches on this server.\nAlt+V searches every server.")
+        nothing(win, expect, "zzzz", "No command matches\nErase a word to see more.")
+        scope_to(win, "This folder")
+        nothing(win, expect, "build", "No command matches in this folder on this server.\nAlt+V searches every server.")
+        nothing(win, expect, "pytest", "No command matches in this folder.\nAlt+S searches more widely.")
+        search(win, "")
+        scope_to(win, "This repository")
+        nothing(win, expect, "watch",
+                "No command matches in this repository on this server.\nAlt+V searches every server.")
+
+
+def question_for(win: PaneWindow, query: str) -> str:
+    search(win, query)
+    win.key("shift+Delete")
+    wait(lambda: str(of(win, "detail")).startswith("Delete "), 5)
+    asked = str(of(win, "detail"))
+    win.key("Escape")
+    time.sleep(0.5)
+    return asked
+
+
+def hv7(suite: Suite, expect: Expect) -> None:
+    everywhere = ("Delete all 2 saved runs of this command, on every server? Shift+Delete again deletes; any other key "
+                  "keeps them.")
+    with server_window(suite) as win:
+        open_panel(win)
+        expect.equal("runs on both servers", question_for(win, "status"), everywhere)
+        expect.equal("two runs on this server", question_for(win, "journalctl"),
+                     "Delete all 2 saved runs of this command? Shift+Delete again deletes; any other key keeps them.")
+        expect.equal("one run", question_for(win, "tree"),
+                     "Delete the 1 saved run of this command? Shift+Delete again deletes; any other key keeps it.")
+        alt_v(win)
+        expect.equal("the switch on", question_for(win, "status"), everywhere)
+        search(win, "status")
+        win.key("shift+Delete")
+        time.sleep(0.8)
+        win.key("shift+Delete")
+        path = database(win.work)
+        wait(lambda: not any(row[0] == STATUS for row in saved(path)), 5)
+        expect.equal("runs of it left, every server", [row for row in saved(path) if row[0] == STATUS], [])
+
+
+def hv8(suite: Suite, expect: Expect) -> None:
+    with server_window(suite, {WORK: LONG_NAME}) as win:
+        open_panel(win)
+        expect.equal("the row's name", names_of(win).get(STATUS), "build-runner\u2026")
+        expect.equal("the row's text", row_text(win, STATUS), "0 · ~/R · 4m · ×2 · on build-runner\u2026")
+        search(win, "status")
+        expect.that(str(of(win, "detail")).endswith(f"exit 0 · on {LONG_NAME}"),
+                    f"the line under the list: {of(win, 'detail')!r}")
+
+
+@contextmanager
+def remote_scene(suite: Suite, host_work: list[str], here_work: list[str]):
+    """A window on another host, as the remote history gate makes it: the rows of the commands in `host_work` in the
+    host's history are another server's, and those in `here_work` in this computer's file."""
+    sys.path.insert(0, str(HERE.parent / "remote"))
+    import gate_remote_history as remote_history
+    from gate_remote_window import Suite as RemoteSuite
+
+    far = RemoteSuite(argparse.Namespace(fault=suite.fault, keep=suite.keep, app=suite.app, server=None, cli=None))
+    first = far.host
+    try:
+        # A host whose login shell is bash, as each of the remote history gate's checks has it.
+        far.host = remote_history.new_host(far, "h1", far.server)
+        scene = remote_history.Scene(far)
+        for path, names in ((scene.there, host_work), (scene.here, here_work)):
+            connection = connect(path)
+            with connection:
+                for name in names:
+                    connection.execute("UPDATE commands SET instance = 'work' WHERE command = ?", (name,))
+            connection.close()
+        yield remote_history, scene
+    finally:
+        if far.host is not first:
+            first.close()
+        far.close()
+
+
+def hr1(suite: Suite, expect: Expect) -> None:
+    with remote_scene(suite, ["echo host-only-7m"], []) as (remote_history, scene):
+        win = scene.b
+        remote_history.open_panel(win)
+        line = remote_history.panel(win)
+        expect.equal("servers", line.get("servers"), True)
+        names = {row["command"]: row.get("server") for row in remote_history.rows(win)}
+        expect.equal("rows naming a server", names, {
+            "echo host-ran-9p": None, "echo host-only-7m": "work", "echo on-both-2x": None,
+            "echo host-keeps-5t": None})
+        win.key("alt+v")
+        time.sleep(1.0)
+        expect.equal("Alt+V: rows", sorted(remote_history.listed(win)),
+                     sorted(["echo host-ran-9p", "echo on-both-2x", "echo host-keeps-5t"]))
+        expect.equal("Alt+V: this_server", remote_history.panel(win).get("this_server"), True)
+
+
+def hr2(suite: Suite, expect: Expect) -> None:
+    with remote_scene(suite, [], ["echo here-only-4k", "echo on-both-2x"]) as (remote_history, scene):
+        win = scene.b
+        remote_history.open_panel(win)
+        line = remote_history.panel(win)
+        expect.equal("servers: the host has one, whatever this computer's file holds", line.get("servers"), False)
+        expect.equal("key line", line.get("keys"), KEYS)
+        controls = (win.screen("history-panel") or {}).get("controls", [])
+        expect.equal("the button", [c for c in controls if c.get("label") == THIS_SERVER and any(c.get("box"))], [])
+
+
 CHECKS = {
     "F1": ("history-file", f1), "F2": ("shell-stand-ins", f2), "F3": ("lock", f3), "F4": ("token-masked", f4),
     "F5": ("agent-actor", f5), "F6": ("password-read", f6),
@@ -1576,12 +2019,19 @@ CHECKS = {
     "HK17": ("fish", hk17),
     "HY1": ("setting", hy1), "HY2": ("always-panel", hy2), "HY3": ("always-shell", hy3),
     "HY4": ("reset", hy4),
+    "HB1": ("header", hb1), "HB2": ("scope-buttons", hb2), "HB3": ("switch-buttons", hb3),
+    "HV1": ("one-server", hv1), "HV2": ("two-servers", hv2), "HV3": ("this-server", hv3),
+    "HV4": ("with-scope-and-switches", hv4), "HV5": ("per-window", hv5), "HV6": ("nothing-here", hv6),
+    "HV7": ("delete-everywhere", hv7), "HV8": ("long-name", hv8),
+    "HR1": ("another-host", hr1), "HR2": ("another-host-one-server", hr2),
 }
 FAULTS = (
     "history-enter-runs", "history-ignores-binding", "history-handover-enter", "history-grabs-programs",
     "history-fish-unreported", "history-lists-secrets", "history-hides-by-stars", "history-shows-agents", "history-starts-in-repository", "history-ranks-matches",
     "history-counts-twice", "history-reads-on-draw-thread", "history-presses-keys",
     "history-delete-leaves-text", "history-delete-one-run",
+    "history-buttons-dead", "history-server-ignored", "history-server-unmarked", "history-server-always",
+    "history-server-delete-silent",
 )
 
 

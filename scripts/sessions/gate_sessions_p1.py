@@ -216,6 +216,13 @@ END_COMMAND = "echo seq-done-$((40+2))"
 END_MARK = "seq-done-4"
 # The most lines one history request may ask for (engine.rs).
 HISTORY_PAGE = 64
+# Two windows that show the same tabs: each window shows its own by default (docs/terminal.md, "Windows"), and
+# "Windows show: Every tab" gives every window all of them, which the checks with two windows on one tab need.
+EVERY_TAB = {"window_tabs": "all"}
+# The words of a choice in Settings where they are not the value's own (docs/settings.md, Sessions).
+CHOICE_LABELS = {"all": "Every tab"}
+# The keys whose row is a menu: its button shows the choice in force and opens the popover screen "model-menu".
+MENU_KEYS = ("session_names",)
 SETTING_KEYS = {
     "session_list": ("named", "all"),
     "session_names": ("title", "plain"),
@@ -775,7 +782,7 @@ def click_row(win: PaneWindow, text: str) -> None:
 
 
 def n6(suite: Sessions, expect: Expect) -> None:
-    with suite.window({"tab_style": "vertical"}) as a:
+    with suite.window({"tab_style": "vertical", **EVERY_TAB}) as a:
         make(a.owner, "alpha", "beta", "build 2")
         b = second_window(a)
         wait(lambda: len(b.rows_by_tab()) >= 4, 5)
@@ -818,7 +825,7 @@ def pane_line(win: PaneWindow) -> dict[str, Any]:
 
 
 def n7(suite: Sessions, expect: Expect) -> None:
-    with suite.window() as a:
+    with suite.window(dict(EVERY_TAB)) as a:
         program = a.start("rawprog")
         b = second_window(a)
         b.x("windowsize", "--sync", b.wid, "640", "420")
@@ -882,7 +889,7 @@ def row_menu(win: PaneWindow, text: str) -> list[dict]:
 
 
 def n8(suite: Sessions, expect: Expect) -> None:
-    with suite.window({"tab_style": "vertical"}) as a:
+    with suite.window({"tab_style": "vertical", **EVERY_TAB}) as a:
         (alpha,) = make(a.owner, "alpha")
         b = second_window(a)
         click_row(a, "alpha")
@@ -1184,7 +1191,10 @@ def choose(win: PaneWindow, controls: list[dict], value: Any) -> None:
         win.type(str(value))
         win.key("Return")
     else:
-        label = str(value).replace("_", " ")
+        label = CHOICE_LABELS.get(value, str(value).replace("_", " "))
+        if any(c.get("group") == f"row:{key}" for c in controls for key in MENU_KEYS):
+            win.click_control(need(next(iter(controls), None), "no menu button"))
+            controls = need(wait(lambda: win.buttons(screen="model-menu"), 3), "the menu did not open")
         picked = next(
             (c for c in controls if str(c.get("label", "")).lower().startswith(label.split()[0].lower())),
             None,
@@ -1355,7 +1365,7 @@ def s14(suite: Sessions, expect: Expect) -> None:
 
 def s16(suite: Sessions, expect: Expect) -> None:
     for value, want in (("smallest", "min"), ("largest", "max")):
-        with suite.window({"shared_pane_size": value}) as a:
+        with suite.window({"shared_pane_size": value, **EVERY_TAB}) as a:
             program = a.start("rawprog")
             b = second_window(a)
             a.x("windowsize", "--sync", a.wid, "1500", "420")
@@ -1383,7 +1393,7 @@ def s17(suite: Sessions, expect: Expect) -> None:
             expect.that(CONFIG_TEXTS["max_terminals"] in notice, f"{value}: shown {notice[-300:]!r}")
     # As the design says, in two windows: each window holds two connections per pane, so 256 terminals in two
     # windows pass the old fixed limit of 1,024 connections.
-    with suite.window({"max_terminals": 256, "tab_style": "vertical"}) as a:
+    with suite.window({"max_terminals": 256, "tab_style": "vertical", **EVERY_TAB}) as a:
         b = second_window(a)
         for _ in range(256 - len(a.owner.call(1, "list_tabs")["tabs"])):
             reply = raw_call(a.owner, 1, "open_tab", rows=24, cols=80, allow_agent=True)
@@ -1393,8 +1403,14 @@ def s17(suite: Sessions, expect: Expect) -> None:
         time.sleep(5)
         expect.equal("256 open", len(a.owner.call(1, "list_tabs")["tabs"]), 256)
         sock = str(a.work / "window.sock")
-        listing = subprocess.run(["ss", "-xH"], capture_output=True, text=True, check=False).stdout.splitlines()
-        held = sum(1 for line in listing if len(line.split()) > 4 and line.split()[4] == sock)
+
+        def connections() -> int:
+            listing = subprocess.run(["ss", "-xH"], capture_output=True, text=True, check=False).stdout.splitlines()
+            return sum(1 for line in listing if len(line.split()) > 4 and line.split()[4] == sock)
+
+        # The second window opens its panes one after the other, which takes a busy machine longer than the wait above.
+        wait(lambda: connections() > 1024, 60)
+        held = connections()
         print(f"measured S17: {held} connections to the server with 256 terminals in two windows", flush=True)
         # Two windows hold two connections per pane: 1,024 for 256 terminals, plus their own and the gate's. A server
         # still capped at 1,024 refuses some of them.
@@ -1438,7 +1454,7 @@ def s18(suite: Sessions, expect: Expect) -> None:
 
 
 def s20(suite: Sessions, expect: Expect) -> None:
-    with suite.window({"tab_style": "vertical", "detached_window": "never"}) as a:
+    with suite.window({"tab_style": "vertical", "detached_window": "never", **EVERY_TAB}) as a:
         (alpha,) = make(a.owner, "alpha")
         b = second_window(a)
         click_row(a, "alpha")
@@ -1642,10 +1658,13 @@ def x5(suite: Sessions, expect: Expect) -> None:
             marker = f"e{n:02d}x"
             started = time.monotonic()
             h.send(cat, marker)
-            until(lambda marker=marker: marker[:-1] in h.screen(cat), "echo", 5)
+            # Looked for without a pause: the usual one between two looks is longer than the limit.
+            while marker[:-1] not in h.screen(cat):
+                need(time.monotonic() - started < 5, "no echo within 5 s")
             worst = max(worst, (time.monotonic() - started) * 1000)
             h.send(cat, "\r")
             time.sleep(0.2)
+        print(f"measured X5: worst echo of 15 keys {worst:.1f} ms", flush=True)
         expect.that(worst <= LIMITS["echo_ms"], f"echo {worst:.0f} ms under the flood")
         time.sleep(10)
         expect.that(h.rss() - rss <= LIMITS["flood_growth_kib"], f"RSS grew {h.rss() - rss} KiB")
@@ -1711,6 +1730,7 @@ FAULTS: dict[str, list[str]] = {
     "size-first-client": ["N7"],
     "detach-ends-shell": ["N8"],
     "terminals-fixed-64": ["N10"],
+    "restore-walks-sessions": ["N12"],
     "connections-fixed": ["S17"],
     "scrollback-fixed": ["N11"],
     "pane-gets-titles": ["S11"],

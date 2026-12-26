@@ -161,31 +161,48 @@ impl Disk {
         // A failure here is still a save error even though rename took effect.
         platform::sync_directory(parent)?;
         let saved = fs::symlink_metadata(&self.path)?;
-        let written = Baseline::Text(text.clone());
         let stamp = platform::stamp(&saved);
         if !platform::same_file(&file.metadata()?, &saved)
             || saved.len() != text.len_bytes() as u64
-            || !same_bytes(&self.path, &written, &stamp)?
+            || !same_bytes(&self.path, &Baseline::Text(text.clone()), &stamp)?
         {
             return Err(Error::Conflict);
         }
+        self.saved(text, stamp);
+        Ok(())
+    }
+
+    /// After a save that ended in an error: whether the file holds exactly `text` all the same, because the error came
+    /// after the rename. It then counts as saved, as it is now.
+    pub(crate) fn holds(&mut self, text: &Rope) -> Result<bool> {
+        let Some(stamp) = stamp_of(&self.path, &Baseline::Text(text.clone()))? else {
+            return Ok(false);
+        };
+        self.saved(text, stamp);
+        Ok(true)
+    }
+
+    /// Takes `text` in the file with `stamp` as what was last saved.
+    fn saved(&mut self, text: &Rope, stamp: platform::Stamp) {
         self.stamp = stamp;
         self.baseline = if faults::on("disk-keeps-copy") {
             Baseline::Bytes(text.to_string().into_bytes())
         } else {
-            written
+            Baseline::Text(text.clone())
         };
-        Ok(())
     }
 }
 
 /// Whether the file at `path` holds exactly `baseline`'s bytes, read as one stable inode whose stamp is `stamp`.
 fn same_bytes(path: &Path, baseline: &Baseline, stamp: &platform::Stamp) -> Result<bool> {
+    Ok(stamp_of(path, baseline)?.as_ref() == Some(stamp))
+}
+
+/// The stamp of the file at `path` when it holds exactly `baseline`'s bytes, read as one stable inode.
+fn stamp_of(path: &Path, baseline: &Baseline) -> Result<Option<platform::Stamp>> {
     let mut compare = Compare::new(baseline);
-    match read_stable(path, |block| compare.feed(block))? {
-        Some(meta) => Ok(platform::stamp(&meta) == *stamp && compare.done()),
-        None => Ok(false),
-    }
+    let meta = read_stable(path, |block| compare.feed(block))?;
+    Ok(meta.filter(|_| compare.done()).map(|meta| platform::stamp(&meta)))
 }
 
 /// Reads one stable regular inode in blocks, passing each to `sink` until it returns false, and checks that the

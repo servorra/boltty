@@ -1381,7 +1381,7 @@ def w12(wrong):
     part(wrong, "Escape and Enter", escape)
     part(wrong, "template", template, worktree_folder="{repository}.trees/{branch}")
     printed = json.loads(
-        subprocess.run([str(APP), "--print-defaults"], capture_output=True, text=True, check=True, timeout=30).stdout
+        subprocess.run([str(APP.with_name("boltty-cli")), "--print-defaults"], capture_output=True, text=True, check=True, timeout=30).stdout
     )
     if printed.get("worktree_folder") != DEFAULT_TEMPLATE:
         wrong.append(f"(default) worktree_folder {printed.get('worktree_folder')!r}, want {DEFAULT_TEMPLATE!r}")

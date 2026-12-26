@@ -1,6 +1,7 @@
 //! Bounded JSON-lines transport for the local agent protocol.
 use boltty_core::{
     Engine,
+    handover::input_door,
     platform::{self, LocalListener, LocalStream, Seated},
 };
 use serde_json::{Value, json};
@@ -36,7 +37,7 @@ impl Drop for ConnectionGuard {
 pub mod agent;
 mod client;
 pub mod lanes;
-pub use client::{Client, SessionView};
+pub use client::{Client, SessionView, before_connection_closed};
 #[cfg(test)]
 mod status_tests;
 #[cfg(test)]
@@ -343,6 +344,11 @@ fn answered_without_seat(stream: &LocalStream, engine: &Engine, seats: &Seats) -
     true
 }
 
+/// Whether a request puts bytes into a pane's terminal. Such a request waits while an update of the server is decided.
+fn types_into_pane(request: &Value) -> bool {
+    matches!(request["op"].as_str(), Some("input" | "send_key" | "paste" | "session_send" | "clipboard_reply"))
+}
+
 /// The oldest window this server talks to, in the v3 hello: an older window says it must be updated rather than
 /// misread what the server sends. Raised only when the protocol changes in a way older windows cannot follow.
 pub const OLDEST_WINDOW: &str = "2.1.0";
@@ -449,6 +455,8 @@ fn client(
         // likewise replaces the process only once its answer is sent.
         let mut stopping = false;
         let mut updating = false;
+        // Held until the answer to a request that types is sent: an update waits for it.
+        let mut inside = None;
         let response = match serde_json::from_slice::<Value>(&line) {
             Ok(request) => {
                 // A question that comes here from a program in a pane was not looked at before it took its seat: too
@@ -475,7 +483,17 @@ fn client(
                 }
                 engine.agent_connection_busy(connection, true);
                 let mut acting = true;
-                let mut response = if driving && !as_driver {
+                let types = types_into_pane(&request);
+                if types {
+                    inside = input_door::enter();
+                }
+                let mut response = if types && inside.is_none() {
+                    error(
+                        request.get("id").cloned().unwrap_or(Value::Null),
+                        "server_updating",
+                        "The session server is being updated. The input was not sent.",
+                    )
+                } else if driving && !as_driver {
                     let instance = driver.as_ref().map_or("", |driver| driver.instance.as_str());
                     let why = match seated {
                         Seated::Yes => format!("a program in a pane of {instance} may use only session commands here"),
@@ -587,7 +605,11 @@ fn client(
         };
         // Do not deliver a successful agent result from a pre-revocation request.
         if !owner && engine.post_ai_epoch() != admission_epoch { return; }
+        if inside.is_some() && boltty_core::faults::input_answer_cut() {
+            thread::sleep(Duration::from_millis(200));
+        }
         let sent = send(reader.get_mut(), &response);
+        drop(inside);
         // The same stop as SIGTERM's: the accept loop sees it within one look, ends every pane at once
         // (Engine::shutdown) and removes the socket.
         if stopping {
@@ -663,6 +685,7 @@ fn driver_request(request: &Value) -> bool {
                 | "session_new"
                 | "session_get"
                 | "session_list"
+                | "session_value"
                 | "session_handles"
                 | "session_detach"
                 | "shell_defaults"
@@ -835,6 +858,9 @@ fn dispatch(
             }
             if let Some(claimed) = claimed {
                 hello["window"] = json!(claimed);
+            }
+            if boltty_core::handover::update::shells_ended() {
+                hello["shells_ended"] = json!(true);
             }
             // The systemd user unit this server is the main process of: stop and restart go through it.
             if let Some(unit) = boltty_core::platform::own_unit() {

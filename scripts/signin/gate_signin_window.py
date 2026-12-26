@@ -367,6 +367,8 @@ def c12w(g, app, fault, keep):
     with Rig(app, fault, keep, secrets=False) as rig:
         ak.open_accounts(rig.win)
         for provider in ("anthropic", "xai"):
+            # A card says "Not set up" until the server's first answer about the keyring.
+            kit.wait_for(lambda provider=provider: (ak.cards(rig.win).get(provider) or {}).get("dead"), 5)
             card = ak.cards(rig.win).get(provider) or {}
             if not card.get("dead"):
                 wrong.append(f"{provider}'s card is not off: {card.get('state')!r}")

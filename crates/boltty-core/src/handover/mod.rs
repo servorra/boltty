@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 
 pub use boltty_vt::vte::snapshot::{Reader, Result, Writer, error};
 
+pub mod input_door;
 pub mod update;
 use serde_json::Value;
 
@@ -30,12 +31,14 @@ use serde_json::Value;
 pub const MAGIC: &[u8; 8] = b"BOLTTYHS";
 /// The format this build writes and the newest it reads. Raise it whenever the body changes; each release keeps a
 /// sample of its own format under `tests/handover/` that the next one must read.
-pub const VERSION: u32 = 7;
+pub const VERSION: u32 = 10;
 /// The oldest format this build reads. Version 1 (2.1.0) has no `started_from`; version 2 adds it after the tabs;
 /// version 3 drops each terminal's second escape parser (the shell-integration observer watches the grid's parse);
 /// version 4 drops each pane's masked mirror terminal (blocks are masked when read); version 5 names the server's
 /// instance right after the header; version 6 adds, after the name, the logs' folders and the runner sessions' panes;
-/// version 7 adds the window groups after the pane door.
+/// version 7 adds the window groups after the pane door; version 8 adds the sessions' values after those;
+/// version 9 adds the runs of the runner sessions, their queues and their callers' keys at the end;
+/// version 10 adds each pane's resume token and reports after its other parts.
 pub const OLDEST: u32 = 1;
 
 /// The format this build writes and its hello names: [`VERSION`], or 4 under the planted fault

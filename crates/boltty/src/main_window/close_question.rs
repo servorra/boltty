@@ -19,7 +19,7 @@
 use std::time::{Duration, Instant};
 
 use boltty_api::Client;
-use boltty_state::keys::{Action, Chord, Key, Mods, action_for};
+use boltty_state::keys::{Action, Key, action_for};
 use gpui::{
     AnyElement, Context, FontWeight, IntoElement, KeyDownEvent, ParentElement, Styled, Window, div,
     px,
@@ -28,6 +28,7 @@ use serde_json::{Value, json};
 
 use super::{MainWindow, SCREEN, chord_of, close_guard::Route};
 use crate::control_record::RoundedSurface;
+use crate::popover::keeps_mouse;
 use crate::{
     control_look::paint,
     controls::{Control, Group, Kind, interface_font},
@@ -800,22 +801,7 @@ impl MainWindow {
         if faults.keys_pass_through() {
             return false;
         }
-        // The window's chords have no space key, but a button takes Space: it is the plain space here, so it reaches
-        // the button that has the keyboard instead of being swallowed. The planted fault `space-not-a-chord` leaves it
-        // out, as it was.
-        let modifiers = &event.keystroke.modifiers;
-        let chord = chord_of(&event.keystroke).or_else(|| {
-            (event.keystroke.key == "space" && !faults.space_not_a_chord()).then(|| {
-                Chord::new(
-                    Mods {
-                        ctrl: modifiers.control,
-                        shift: modifiers.shift,
-                        alt: modifiers.alt,
-                    },
-                    Key::Char(' '),
-                )
-            })
-        });
+        let chord = chord_of(&event.keystroke);
         let closing = chord.and_then(action_for) == Some(Action::ClosePane);
         let held = repeating && !faults.repeat_closes();
         // Before the server has answered no question is complete: a press now closes nothing.
@@ -987,7 +973,7 @@ impl MainWindow {
                     entity.update(cx, |this, cx| this.confirm_close(window, cx));
                 })
         };
-        let mut card = div()
+        let mut card = keeps_mouse(div())
             .relative()
             .flex()
             .flex_col()

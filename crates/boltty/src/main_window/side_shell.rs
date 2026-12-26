@@ -14,6 +14,7 @@ use std::collections::BTreeSet;
 use std::io::Write as _;
 use std::time::Duration;
 
+use boltty_state::field_paste::{COMMAND, paste};
 use boltty_state::keys::Key;
 use gpui::{
     AnyElement, Context, FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
@@ -24,6 +25,7 @@ use serde_json::{Value, json};
 use super::{MainWindow, SCREEN, chord_of};
 use crate::request_log;
 use crate::{
+    clipboard_text::{self, is_paste},
     control_look::paint,
     controls::{Control, Group, Kind, interface_font},
     tokens as t,
@@ -549,6 +551,28 @@ impl MainWindow {
         };
         let plain = !chord.mods.ctrl && !chord.mods.alt;
         match chord.key {
+            // Never a line break, so a paste neither runs a line nor answers a password.
+            _ if is_paste(chord) => {
+                let text = clipboard_text::read(cx);
+                let outcome = if secret {
+                    let mut typed = String::new();
+                    let outcome = paste(&mut typed, &mut false, &text, &COMMAND);
+                    if outcome == Ok(true) {
+                        if faults.is("side-shell-password-leaks") {
+                            shell.leaked.push_str(&typed);
+                        }
+                        // The planted `side-shell-paste-answers` presses Enter after a pasted password.
+                        if faults.is("side-shell-paste-answers") {
+                            typed.push('\r');
+                        }
+                        let _ = self.client.input(&side, typed.as_bytes());
+                    }
+                    outcome
+                } else {
+                    paste(&mut shell.text, &mut false, &text, &COMMAND)
+                };
+                self.paste_outcome(outcome, cx);
+            }
             Key::Enter if plain && !chord.mods.shift => {
                 if secret {
                     let _ = self.client.input(&side, b"\r");

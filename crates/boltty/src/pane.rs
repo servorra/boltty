@@ -120,6 +120,8 @@ pub struct TerminalPane {
     metrics: Rc<Shared<Metrics>>,
     /// The size last sent to the server, so a resize is sent once per change.
     size_sent: (usize, usize),
+    /// The size sent last met a closing connection: the server may not have it.
+    size_unsent: bool,
     /// Keys typed into the program while the connection to the session server was down (a reconnect after an
     /// update), sent once when the pane is linked again, and when they were first held.
     held_keys: Vec<u8>,
@@ -318,6 +320,7 @@ impl TerminalPane {
             focus,
             metrics: Rc::new(Shared::new(Metrics::default())),
             size_sent: setup.size_sent,
+            size_unsent: false,
             held_keys: Vec::new(),
             held_since: None,
             lost_keys: 0,
@@ -540,14 +543,16 @@ impl TerminalPane {
         std::thread::spawn(move || drop((old_link, old_agent_link)));
         self._agent_updates = agent_updates;
         self.client = client;
-        self.notice = None;
+        // What the person asked for and the closing connection cut off stays said; the rest was about that connection.
+        self.notice = self.notice.take().and_then(|said| cut_off(&said));
         self.send_held();
         // Typing lost during the gap is said once, now that the pane works again.
         self.say_lost_keys();
         self.lost_keys = 0;
         // The server hears the pane's size again at once: the new connection's view counts as drawing (a client of
-        // its tabs) only once it has sent one. A pane not laid out yet sends it with its first frame.
-        if !sized {
+        // its tabs) only once it has sent one. A pane not laid out yet sends it with its first frame. A size that met
+        // the closing connection is newer than the one the reconnect sent.
+        if !sized || self.size_unsent {
             let (rows, cols) = std::mem::take(&mut self.size_sent);
             if rows > 0 && cols > 0 {
                 self.fit(rows, cols);
@@ -761,7 +766,7 @@ impl TerminalPane {
         // The cell size goes with the grid size, so images sized in pixels or percent are laid out in this pane's
         // cells; a zoom changes it without changing the grid.
         let cell = self.cell_size().unwrap_or((0.0, 0.0));
-        if self.size_sent == (rows, cols) && self.cell_sent == cell {
+        if self.size_sent == (rows, cols) && self.cell_sent == cell && !self.size_unsent {
             return;
         }
         self.size_sent = (rows, cols);
@@ -771,8 +776,18 @@ impl TerminalPane {
         } else {
             self.client.resize(&self.tab, rows, cols)
         };
+        // On a connection that closed, the size goes again through the next one.
+        self.size_unsent = sent.is_err() && self.client.is_closed();
         if let Err(error) = sent {
-            self.notice = Some(format!("resizing the pane: {}", error.message));
+            self.say_failed("resizing the pane", &error.message);
+        }
+    }
+
+    /// Notes that something the pane did by itself failed, unless its connection has just closed: the reconnect is
+    /// under way then, and what was scrolled or resized is told anew.
+    fn say_failed(&mut self, what: &str, why: &str) {
+        if !self.client.is_closed() {
+            self.notice = Some(format!("{what}: {why}"));
         }
     }
 
@@ -806,14 +821,17 @@ impl TerminalPane {
         // Typing ends a selection and returns the view to the bottom.
         let ended_selection = self.selection.take().is_some();
         let held_ahead = !self.held_keys.is_empty();
+        let mut unsent = bytes;
         if !self.client.is_closed() && !held_ahead {
             self.return_to_newest();
             let mut sent = Ok(());
+            let mut rest = bytes;
             for chunk in bytes.chunks(64 * 1024) {
                 if let Err(error) = self.client.input(&self.tab, chunk) {
                     sent = Err(error);
                     break;
                 }
+                rest = &rest[chunk.len()..];
             }
             match sent {
                 Ok(()) => return (ended_selection, true),
@@ -821,7 +839,8 @@ impl TerminalPane {
                     self.notice = Some(format!("sending input: {}", error.message));
                     return (true, false);
                 }
-                Err(_) => {}
+                // What the server took before the connection closed is not held.
+                Err(_) => unsent = rest,
             }
         }
         // The connection is down (or keys are already waiting, which go first).
@@ -831,7 +850,7 @@ impl TerminalPane {
             }
             return (true, false);
         }
-        self.hold_keys(bytes);
+        self.hold_keys(unsent);
         (true, false)
     }
 
@@ -886,6 +905,12 @@ impl TerminalPane {
         let times = if self.record.faults().is("gap-keys-twice") { 2 } else { 1 };
         for _ in 0..times {
             if let Err(error) = self.client.input(&self.tab, &keys) {
+                // The next update closed the connection before the server took them: they wait for that one.
+                if self.client.is_closed() {
+                    self.held_keys = keys;
+                    self.held_since = Some(since);
+                    return;
+                }
                 self.notice = Some(format!("sending input: {}", error.message));
                 return;
             }
@@ -903,7 +928,7 @@ impl TerminalPane {
                 .client
                 .scroll(&self.tab, -i32::try_from(back).unwrap_or(i32::MAX))
         {
-            self.notice = Some(format!("returning to the newest rows: {}", error.message));
+            self.say_failed("returning to the newest rows", &error.message);
         }
     }
 
@@ -1083,7 +1108,7 @@ impl TerminalPane {
         if delta != 0
             && let Err(error) = self.client.scroll(&self.tab, delta)
         {
-            self.notice = Some(format!("scrolling: {}", error.message));
+            self.say_failed("scrolling", &error.message);
         }
         cx.notify();
     }
@@ -1451,7 +1476,7 @@ impl TerminalPane {
                     self.wheel_history(i64::from(delta));
                 } else {
                     if let Err(error) = self.client.scroll(&self.tab, delta) {
-                        self.notice = Some(format!("scrolling: {}", error.message));
+                        self.say_failed("scrolling", &error.message);
                     }
                     self.jumped_history(delta);
                 }
@@ -1739,12 +1764,34 @@ impl gpui::Focusable for TerminalPane {
     }
 }
 
+/// What a notice about something the person asked for says when its connection closed under it, or None for any other
+/// notice. Whether the server still did it is not known: the connection can close after it was asked and before it
+/// answers.
+pub fn cut_off(said: &str) -> Option<String> {
+    let what = boltty_api::before_connection_closed(said)?;
+    let (the, it) = if what.is_empty() { ("The", "what you asked for") } else { ("the", "it") };
+    Some(format!("{what}{the} connection to the session server closed just then, so {it} may not have been done"))
+}
+
 #[cfg(test)]
 // The notch counts compared are exact in binary: whole numbers from whole-number inputs.
 #[allow(clippy::float_cmp)]
 mod tests {
     use super::*;
     use gpui::{point, px};
+
+    #[test]
+    fn an_action_the_connection_cut_off_says_so() {
+        assert_eq!(
+            cut_off("closing the pane: Connection closed").as_deref(),
+            Some("closing the pane: the connection to the session server closed just then, so it may not have been done")
+        );
+        assert_eq!(
+            cut_off("Connection closed").as_deref(),
+            Some("The connection to the session server closed just then, so what you asked for may not have been done")
+        );
+        assert_eq!(cut_off("closing the pane: no such pane"), None);
+    }
 
     #[test]
     fn one_wheel_notch_is_one_notch() {

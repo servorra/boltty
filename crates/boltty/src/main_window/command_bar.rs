@@ -282,6 +282,7 @@ impl MainWindow {
             pane_input::Aside::FullScreen => "full-screen",
             pane_input::Aside::NoMarks => "no-marks",
             pane_input::Aside::Secret => "secret",
+            pane_input::Aside::ShellSearch => "shell-search",
         });
         let mut fields = serde_json::Map::new();
         fields.insert(
@@ -292,6 +293,12 @@ impl MainWindow {
             "aside".into(),
             aside.map_or(serde_json::Value::Null, |a| {
                 serde_json::Value::String(a.into())
+            }),
+        );
+        fields.insert(
+            "aside_text".into(),
+            shown.aside.map_or(serde_json::Value::Null, |aside| {
+                serde_json::Value::String(aside.text().into())
             }),
         );
         fields.insert("text".into(), serde_json::Value::String(text.join("\n")));

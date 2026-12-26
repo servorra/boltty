@@ -11,6 +11,7 @@ pub mod logs;
 mod kitty;
 pub mod layout;
 pub mod platform;
+pub mod program_resume;
 pub mod project;
 pub mod rows;
 mod session;
@@ -26,7 +27,7 @@ pub use engine::restore_support::{self, PaneFacts};
 pub use engine::sessions::{
     MAX_TERMINALS_CAP, MAX_TERMINALS_FLOOR, PaneCommands, SCROLLBACK_CAP, SessionList, SessionNames, SessionSettings,
     SharedPaneSize,
-    plain_name,
+    plain_name, value_key, value_text,
 };
 pub const POST_AI_REASON: &str = "agents are off (AI features are turned off)";
 use serde::{Deserialize, Serialize};

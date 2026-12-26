@@ -17,6 +17,9 @@ pub enum Aside {
     NoMarks,
     /// The program reads a line with echo off: a password. Keys go to it, and the input keeps nothing.
     Secret,
+    /// Ctrl+R was handed to the shell at this prompt ([`PaneInput::hand_over_to_shell`]): no command runs, and the
+    /// shell's own search has the keys.
+    ShellSearch,
 }
 
 impl Aside {
@@ -27,6 +30,7 @@ impl Aside {
             Aside::FullScreen => "A full-screen program has the keys.",
             Aside::NoMarks => "No shell marks: keys go to the shell.",
             Aside::Secret => "The program asks for a secret: keys go to it, nothing is kept.",
+            Aside::ShellSearch => "Ctrl+R went to the shell: keys go to it until the next prompt.",
         }
     }
 }
@@ -60,6 +64,8 @@ pub struct PaneInput {
     edit: LineEdit,
     /// The prompt (its mark's number) a command was last sent at: the input waits for the next one.
     sent_seq: u64,
+    /// The prompt Ctrl+R was last handed to the shell at.
+    searched_seq: Option<u64>,
     /// History recall: the text typed before the first Up, and the entry shown.
     recall: Option<(String, Option<usize>)>,
     popup: Option<Popup>,
@@ -236,6 +242,24 @@ pub fn git_branch(dir: &Path) -> Option<String> {
 impl PaneInput {
     pub fn sent_seq(&self) -> u64 {
         self.sent_seq
+    }
+
+    /// [`decide`]'s answer for the block view `view`, with Ctrl+R handed to the shell told apart from a line sent:
+    /// both leave the prompt sent to, but after the handover nothing runs. The shell's search has the keys until the
+    /// next prompt, also after an Enter that only picked a line in it; a command it starts opens a block and counts
+    /// as running.
+    pub fn after_handover(&self, view: &Value, decided: Result<Target, Aside>) -> Result<Target, Aside> {
+        let prompt = &view["prompt"];
+        let same_prompt = prompt["seq"].as_u64().unwrap_or(0) == self.sent_seq && self.searched_seq == Some(self.sent_seq);
+        let runs = prompt["at_prompt"] != true
+            && view["blocks"]
+                .as_array()
+                .and_then(|blocks| blocks.last())
+                .is_some_and(|block| block["complete"] != true);
+        match decided {
+            Err(Aside::Running) | Ok(_) if same_prompt && !runs => Err(Aside::ShellSearch),
+            decided => decided,
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -520,6 +544,7 @@ impl PaneInput {
         }
         bytes.extend_from_slice(end);
         self.sent_seq = seq;
+        self.searched_seq = Some(seq);
         self.edit = LineEdit::default();
         self.edited();
         bytes
@@ -749,6 +774,30 @@ mod tests {
             ),
             Some(Aside::Running)
         );
+    }
+
+    /// After Ctrl+R was handed to the shell the input says so until the next prompt, also after an Enter that only
+    /// picks in the search; a command the shell then runs, and a line sent from the input, read as running.
+    #[test]
+    fn a_handed_over_search_is_not_a_running_command() {
+        let view = |seq, waiting: bool, complete: bool| {
+            json!({"prompt": {"integrated": true, "seq": seq, "at_prompt": waiting}, "blocks": [{"complete": complete}]})
+        };
+        let reads = json!({"program": "bash", "canonical": false, "echo": false, "script": false});
+        let mut input = PaneInput::default();
+        assert_eq!(input.hand_over_to_shell(3, b"\x12"), b"\x12");
+        let why = |input: &PaneInput, view: &Value, line: Option<&Value>| {
+            let decided = decide(&view["prompt"], false, input.sent_seq(), line, &Rules::default());
+            input.after_handover(view, decided).err()
+        };
+        assert_eq!(why(&input, &view(3, true, true), None), Some(Aside::ShellSearch));
+        assert_eq!(why(&input, &view(3, false, true), None), Some(Aside::ShellSearch));
+        assert_eq!(why(&input, &view(3, false, true), Some(&reads)), Some(Aside::ShellSearch));
+        assert_eq!(why(&input, &view(3, false, false), None), Some(Aside::Running));
+        assert_eq!(why(&input, &view(4, true, true), None), None);
+        input.insert_text("sleep 30");
+        assert!(input.submit(true, 4, &mut History::default()).is_some());
+        assert_eq!(why(&input, &view(4, true, true), None), Some(Aside::Running));
     }
 
     /// Enter sends the text as a bracketed paste and a carriage return, and the input waits for the next prompt.

@@ -115,6 +115,16 @@ const BUILTINS: &[Builtin] = &[
         marker: b"[masked:RUNPOD]",
         tail: Tail::Run(TOKEN),
     },
+    // Boltty's own: the token each terminal's programs sign their resume reports with (OSC7577_TOKEN). It begins with
+    // an x because the end of a text that may still become a secret is held back, and Slack's holds an x already.
+    Builtin {
+        prefix: b"xosc7577_",
+        body: 12,
+        alphabet: TOKEN,
+        insensitive: false,
+        marker: b"[masked:RESUME]",
+        tail: Tail::Run(TOKEN),
+    },
     Builtin {
         prefix: b"xoxb-",
         body: 12,

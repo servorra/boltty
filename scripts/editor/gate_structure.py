@@ -122,6 +122,7 @@ FAULTS: dict[str, list[str]] = {
     "crumbs-outer-only": ["O1"],
     "outline-filter-case": ["O3"],
     "menu-enter-no-unfold": ["O4"],
+    "editor-size-waits": ["F8"],
 }
 results: dict[str, bool] = {}
 WINDOWS = iter(range(1, 1000))

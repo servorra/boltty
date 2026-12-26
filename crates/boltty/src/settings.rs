@@ -23,6 +23,7 @@ use std::{
 };
 
 use boltty_state::{
+    field_paste::{LINE, Rule, SECRET, paste},
     config::{Config, DefaultValue, SettingDefault, default_of},
     keys::{Chord, Key},
     settings::Settings,
@@ -37,6 +38,7 @@ use serde_json::{Value, json};
 
 use crate::control_record::RoundedSurface;
 use crate::{
+    clipboard_text::{self, is_paste},
     control_look::paint,
     control_record::{ControlRecord, Faults},
     controls::{Control, Group, Kind, Kit, interface_font},
@@ -346,6 +348,11 @@ pub enum ButtonAction {
     OpenPage(Page),
     /// One of Settings > Servers' buttons and switches.
     Server(pages::servers::ServerButton),
+    /// Writes the usual command of the agent tool at `place` into its empty Resume command, or with `own` into Resume
+    /// this pane's conversation, and puts the keyboard there.
+    Fill { place: usize, own: bool },
+    /// Opens Settings > Agents with the keyboard in the Resume command of the agent tool at this place.
+    SetInAgents(usize),
 }
 
 /// One row of a list: what it shows and the value choosing it stores.
@@ -438,6 +445,20 @@ pub struct Row {
     /// A fold chevron at the row's right end (a provider card's header): its label, whether what it folds is open
     /// (the chevron points down) or folded (right), and what pressing it does.
     pub chevron: Option<(SharedString, bool, ButtonAction)>,
+    /// A small button by an empty field that writes a text into it: beside the field, or under it when the two do not
+    /// fit side by side. Gone while the field holds anything, also what is still being typed.
+    pub fill_button: Option<(SharedString, ButtonAction)>,
+    /// Boxes under the row, each naming something the row does not cover, with a small button.
+    pub notes: Vec<Note>,
+}
+
+/// A box under a row: what it is about, what it says of it, and its button.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Note {
+    pub about: String,
+    pub says: &'static str,
+    pub button: &'static str,
+    pub action: ButtonAction,
 }
 
 /// The colour of a state's dot.
@@ -484,6 +505,8 @@ pub enum RowControl {
         max: f64,
         step: f64,
     },
+    /// No control: a sentence in its place, saying why there is none.
+    Says(SharedString),
     /// No control: the keys that do the row's command, shown at the card's right end (the Keys page).
     Keys(SharedString),
     /// A list of rows under the card's title, in the record's group `group`; a click chooses one.
@@ -547,7 +570,28 @@ impl Row {
             placeholder: None,
             field_buttons: Vec::new(),
             chevron: None,
+            fill_button: None,
+            notes: Vec::new(),
         }
+    }
+
+    /// A row with a sentence where its control would be.
+    pub fn says(key: &'static str, label: impl Into<SharedString>, says: impl Into<SharedString>) -> Self {
+        Self::new(key, label, "", RowControl::Says(says.into()))
+    }
+
+    /// The button that fills the row's empty field.
+    #[must_use]
+    pub fn fill_button(mut self, button: Option<(SharedString, ButtonAction)>) -> Self {
+        self.fill_button = button;
+        self
+    }
+
+    /// Boxes under the row.
+    #[must_use]
+    pub fn notes(mut self, notes: Vec<Note>) -> Self {
+        self.notes = notes;
+        self
     }
 
     /// What the row's text area says while it is empty.
@@ -915,6 +959,7 @@ impl Row {
                 .find(|item| item.checked)
                 .map(|item| item.label.to_string())
                 .unwrap_or_default(),
+            RowControl::Says(says) => says.to_string(),
             RowControl::Keys(_) | RowControl::Buttons(_) => String::new(),
         }
     }
@@ -939,7 +984,7 @@ impl Row {
                 .iter()
                 .find(|item| item.checked)
                 .map(|item| item.value.clone()),
-            RowControl::Keys(_) | RowControl::Buttons(_) => None,
+            RowControl::Keys(_) | RowControl::Buttons(_) | RowControl::Says(_) => None,
         }
     }
 
@@ -953,7 +998,7 @@ impl Row {
             && self.reset.is_none()
             && self.swatch.is_none()
             && self.sheet_field.is_none()
-            && !matches!(self.control, RowControl::Keys(_) | RowControl::Buttons(_))
+            && !matches!(self.control, RowControl::Keys(_) | RowControl::Buttons(_) | RowControl::Says(_))
     }
 
     /// The value `value` (as the file stores it) shown as this row shows its own: the option's or the list item's
@@ -1189,6 +1234,8 @@ pub struct SettingsWindow {
     edit: Option<Edit>,
     /// The last change's failure, shown in the banner until the next change succeeds.
     problem: Option<String>,
+    /// Why the last paste into a field was refused, in the banner until the next key.
+    refused: Option<String>,
     /// Post-AI mode as the window applies it, and whether the server holds it on (see [`PageContext`]).
     post_ai: bool,
     post_ai_locked: bool,
@@ -1260,6 +1307,7 @@ impl SettingsWindow {
             card_boxes: Rc::default(),
             edit: None,
             problem: None,
+            refused: None,
             post_ai: false,
             post_ai_locked: false,
             pane_commands_applied: None,
@@ -1323,12 +1371,12 @@ impl SettingsWindow {
     fn reveal(&mut self, window: &mut Window) {
         let rows = self.rows();
         let editors = [pages::agents::EDITOR_GROUP];
+        let edited = self.edit.as_ref().map(|edit| edit.row).filter(|_| !self.adding_agent());
         let editor: Vec<usize> = rows
             .iter()
             .enumerate()
-            .filter(|(_, row)| {
-                row.record_group
-                    .is_some_and(|group| editors.contains(&group))
+            .filter(|(index, row)| {
+                edited == Some(*index) || row.record_group.is_some_and(|group| editors.contains(&group))
             })
             .map(|(index, _)| index)
             .collect();
@@ -1703,6 +1751,17 @@ impl SettingsWindow {
             .unwrap_or_else(Config::window_defaults);
         pages::sessions::without_program(&config.restore_programs, place)
             .map(|list| vec![("restore_programs", Some(list))])
+    }
+
+    /// Writes the usual command into an agent tool's empty field ([`ButtonAction::Fill`]).
+    pub fn fill_agent(&self, place: usize, own: bool) -> Option<Changes> {
+        let config = self.config()?;
+        pages::agents::filled(&config.agents, place, own, self.faults).map(|list| vec![("agents", Some(list))])
+    }
+
+    /// Scrolls the field with the keyboard into view, from the boxes of the next frame.
+    pub fn reveal_field(&mut self) {
+        self.reveal_editor = true;
     }
 
     /// The settings that take the agent tool at `place` out.
@@ -2102,7 +2161,7 @@ impl SettingsWindow {
 
     /// The banner's words: the last change's failure, else the settings file's own problem.
     fn banner(&self) -> Option<String> {
-        self.problem.clone().or_else(|| {
+        self.refused.clone().or_else(|| self.problem.clone()).or_else(|| {
             self.store
                 .as_ref()
                 .ok()
@@ -2309,6 +2368,7 @@ impl SettingsWindow {
         cx: &mut App,
     ) -> KeyOutcome {
         let plain = !chord.mods.ctrl && !chord.mods.alt;
+        self.refused = None;
         match chord.key {
             Key::Escape if plain => {
                 // The Add agent editor closes at once, writing nothing.
@@ -2375,7 +2435,7 @@ impl SettingsWindow {
             .as_ref()
             .is_some_and(|handle| handle.is_focused(window))
         {
-            return self.paste_key(chord, typed);
+            return self.paste_key(chord, typed, cx);
         }
         if let Some(row) = self
             .fields
@@ -2395,7 +2455,7 @@ impl SettingsWindow {
                 }
                 return changes.map_or(KeyOutcome::Taken, KeyOutcome::Store);
             }
-            return self.field_key(row, chord, typed);
+            return self.field_key(row, chord, typed, cx);
         }
         // The theme cards: the arrows preview, Enter saves the theme they reached.
         if plain && !chord.mods.shift {
@@ -2425,9 +2485,14 @@ impl SettingsWindow {
 
     /// A key in the sign-in dialog's paste field: Backspace takes a character off, Enter asks for the code to be used,
     /// typed or pasted text is added without its line breaks.
-    fn paste_key(&mut self, chord: Chord, typed: Option<&str>) -> KeyOutcome {
+    fn paste_key(&mut self, chord: Chord, typed: Option<&str>, cx: &App) -> KeyOutcome {
         let field = pages::accounts::PASTE_FIELD;
         match chord.key {
+            _ if is_paste(chord) => {
+                let code = self.accounts.typed.entry(field).or_default();
+                self.accounts.paste_error = paste(code, &mut false, &clipboard_text::read(cx), &SECRET).err();
+                KeyOutcome::Taken
+            }
             Key::Enter => {
                 self.accounts.submit_paste = true;
                 KeyOutcome::Taken
@@ -2451,11 +2516,12 @@ impl SettingsWindow {
     }
 
     /// A key in the field of row `row`.
-    fn field_key(&mut self, row: usize, chord: Chord, typed: Option<&str>) -> KeyOutcome {
-        let area = self
+    fn field_key(&mut self, row: usize, chord: Chord, typed: Option<&str>, cx: &App) -> KeyOutcome {
+        let (most, secret) = self
             .rows()
             .get(row)
-            .is_some_and(|row| row.multiline.is_some());
+            .map_or((None, false), |row| (row.multiline, row.secret));
+        let area = most.is_some();
         // In a text area Enter adds a line; Ctrl+Enter writes it, as Enter does in a one-line field.
         if chord.key == Key::Enter && !chord.mods.alt && chord.mods.ctrl == area {
             return self.commit().map_or(KeyOutcome::Taken, KeyOutcome::Store);
@@ -2473,6 +2539,18 @@ impl SettingsWindow {
         };
         if chord.mods.ctrl && !chord.mods.alt && chord.key == Key::Char('a') {
             edit.select_all = true;
+            return KeyOutcome::Taken;
+        }
+        if secret {
+            clipboard_text::copy_secret_fault(Some(chord), &edit.text, self.faults, cx);
+        }
+        if is_paste(chord) {
+            let rule = match most {
+                Some(most) => Rule::area(most),
+                None if secret => SECRET,
+                None => LINE,
+            };
+            self.refused = paste(&mut edit.text, &mut edit.select_all, &clipboard_text::read(cx), &rule).err();
             return KeyOutcome::Taken;
         }
         if chord.key == Key::Backspace {
@@ -3486,7 +3564,8 @@ impl SettingsWindow {
         } else {
             (t::SETTINGS_CONTROL_GAP, t::SETTINGS_ROW_PADDING_Y)
         };
-        face.gap(px(gap))
+        let below = if row.notes.is_empty() { below } else { t::SPACE_8 };
+        let face = face.gap(px(gap))
             .w_full()
             .min_h(px(row.min_height.unwrap_or(t::SETTINGS_ROW_MIN_HEIGHT)))
             .pt(px(t::SETTINGS_ROW_PADDING_Y))
@@ -3523,7 +3602,88 @@ impl SettingsWindow {
                 .top_0()
                 .left_0()
                 .size_full()
-            })
+            });
+        if row.notes.is_empty() {
+            return face.into_any_element();
+        }
+        let boxes = row.notes.iter().enumerate().map(|(at, note)| self.note_box(index, at, note, kit, colors, host, window, cx));
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .child(face)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .gap(px(t::SPACE_6))
+                    .pb(px(t::SETTINGS_ROW_PADDING_Y))
+                    .children(boxes.collect::<Vec<_>>()),
+            )
+            .into_any_element()
+    }
+
+    /// One of the boxes under row `index`: its words, and its button at the right end.
+    #[allow(clippy::too_many_arguments)]
+    fn note_box(
+        &self,
+        index: usize,
+        at: usize,
+        note: &Note,
+        kit: &Kit,
+        colors: &Colors,
+        host: &Host,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let host = Rc::clone(host);
+        let action = note.action;
+        let id = FIRST_ITEM_ID + ITEMS_PER_LIST * index as u32 + at as u32;
+        let button = Control::new(Kind::ButtonSmall, id, note.button)
+            .group(Group::horizontal("settings-notes"))
+            .scrolls()
+            .on_click(move |window, cx| host(Request::Button(action), window, cx));
+        let scale = window.scale_factor();
+        div()
+            .relative()
+            .flex()
+            .items_center()
+            .gap(px(t::SPACE_8))
+            .w_full()
+            .min_h(px(t::SETTINGS_NOTE_HEIGHT))
+            .py(px(t::SPACE_2))
+            .pl(px(t::SPACE_12))
+            .pr(px(t::SPACE_4))
+            .border(px(t::hairline(scale)))
+            .border_color(paint(colors.border, 1.0))
+            .rounded(px(t::radius(t::RADIUS_BUTTON, scale)))
+            .bg(paint(colors.card, 1.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(t::TEXT_DESCRIPTION))
+                    .text_color(paint(colors.muted_foreground, 1.0))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .font_weight(FontWeight(f32::from(t::WEIGHT_MEDIUM)))
+                            .text_color(paint(colors.foreground, 1.0))
+                            .child(note.about.clone()),
+                    )
+                    .child(div().flex_none().whitespace_nowrap().child(format!("\u{a0}\u{b7} {}", note.says))),
+            )
+            .child(kit.build(SCREEN, button, window, cx))
+            .child(kit.record().landmark_with_text(
+                "settings-note",
+                at as u32,
+                format!("{} \u{b7} {}", note.about, note.says),
+            ))
             .into_any_element()
     }
 
@@ -3629,7 +3789,10 @@ impl SettingsWindow {
                     .filter(|_| !self.faults.prompt_no_placeholder())
                     .map(ToString::to_string)
                     .unwrap_or_default();
-                let inside = if area.is_some() {
+                let hint = row.placeholder.as_ref().filter(|_| area.is_none() && shown.is_empty() && !typing);
+                let inside = if let Some(hint) = hint {
+                    field_hint(hint, colors)
+                } else if area.is_some() {
                     area_text(
                         (shown, &placeholder),
                         selected,
@@ -3734,6 +3897,33 @@ impl SettingsWindow {
                                 .child(field),
                         )
                         .child(buttons)
+                        .into_any_element();
+                }
+                // The button that fills an empty field, beside it or under it (the planted `fill-over-text` keeps it
+                // by a field that holds text).
+                let fill = row.fill_button.as_ref().filter(|_| typed.is_empty() || self.faults.is("fill-over-text"));
+                if let Some((text, action)) = fill {
+                    let (host, action) = (Rc::clone(host), *action);
+                    let button = Control::new(
+                        Kind::ButtonSmall,
+                        FIRST_OPTION_ID + OPTIONS_PER_ROW * index as u32,
+                        text.clone(),
+                    )
+                    .group(Group::horizontal(row_group(row.key)))
+                    .enabled(enabled)
+                    .shrinks()
+                    .scrolls()
+                    .on_click(move |window, cx| host(Request::Button(action), window, cx));
+                    return div()
+                        .flex()
+                        .flex_none()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_end()
+                        .gap(px(t::SPACE_8))
+                        .max_w(px(t::AI_MODEL_FIELD_WIDTH))
+                        .child(field)
+                        .child(kit.build(SCREEN, button, window, cx))
                         .into_any_element();
                 }
                 if row.swatch.is_none() && row.reset.is_none() {
@@ -3886,6 +4076,13 @@ impl SettingsWindow {
                     .on_click(move |window, cx| host(Request::Slide(index), window, cx));
                 kit.build(SCREEN, slider, window, cx)
             }
+            RowControl::Says(says) => div()
+                .flex_none()
+                .max_w(px(t::AI_MODEL_FIELD_WIDTH))
+                .text_size(px(t::TEXT_DESCRIPTION))
+                .text_color(paint(colors.muted_foreground, 1.0))
+                .child(says.clone())
+                .into_any_element(),
             // The keys as drawn, under the row's index, for the record.
             RowControl::Keys(keys) => div()
                 .relative()
@@ -4140,6 +4337,19 @@ fn field_text(
         .text_size(px(t::TEXT_UI))
         .child(words)
         .children(caret)
+        .into_any_element()
+}
+
+/// An empty field's inside: what may go there, in the muted colour.
+fn field_hint(hint: &SharedString, colors: &Colors) -> AnyElement {
+    div()
+        .w_full()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis()
+        .text_size(px(t::TEXT_UI))
+        .text_color(paint(colors.muted_foreground, 1.0))
+        .child(hint.clone())
         .into_any_element()
 }
 

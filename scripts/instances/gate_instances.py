@@ -39,7 +39,8 @@ Checks, expected results fixed before the build:
                               (33rd refused); owner connections stay answered past the agent cap.
   I11 shared-history          commands on agents and main land in one SQLite DB with `instance`
                               set; `history list --instance agents --json` filters to agents;
-                              main's Ctrl+R panel "This server only" hides agents' command.
+                              main's Ctrl+R panel "This server only" hides agents' command. (Fails on
+                              purpose: that filter is not built yet.)
   I12 per-instance-ai-store   Full second instance writes conversations under ai/NAME/; filling it
                               past ai_conversation_mib evicts only ai/NAME/, never ai/.
   I13 instance-cli-lifecycle  `instance new` defaults to Light; `list` and `list --json` order and
@@ -60,12 +61,15 @@ Checks, expected results fixed before the build:
   I10b connection-limit-burst cap + 16 non-owner connections from a pane, all at once (a barrier), each
                               sending a v1 hello: exactly cap are served (Light 8, Full 32), the rest
                               refused; an owner connection still answers.
-  I17 relink-checks-parallel  a settled server with 20 tabs (bash -i): 5 rounds of every pane relinked at
+  I17 relink-checks-parallel  a settled server with 20 tabs (bash -i): 25 rounds of every pane relinked at
                               once as a window does (per pane two owner connections: connect, auth,
-                              hello, hello naming a client; then a hello and a snapshot rows_format runs):
-                              the median connect-to-auth time over all connections is at most 2 ms and
-                              the median whole relink at most 10 ms (2026-12-18, checks in the accept
-                              loop: connect-to-auth median 4.2 ms, relink 12.5-14.9 ms at load 6).
+                              hello, hello naming a client; then a hello and a snapshot rows_format runs),
+                              in turns with the same against a server that does nothing: the median
+                              connect-to-auth time over all connections is at most 2 ms more than that
+                              server's, and the median whole relink at most 4 ms more, or half of that
+                              server's time if that is more (at a load of at most 5 a whole relink of at
+                              most 10 ms passes too) (2026-12-18, checks in the accept loop:
+                              connect-to-auth median 4.2 ms, relink 12.5-14.9 ms at load 6).
 
 Planted faults (BOLTTY_CONTROL_FAULT), each failing its named check:
   instance-socket-shared      I1
@@ -105,9 +109,11 @@ import signal
 import socket
 import sqlite3
 import stat
+import statistics
 import subprocess
 import sys
 import tarfile
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -143,6 +149,13 @@ from instance_kit import (
     server_pid_of,
     until,
 )
+
+# What an MCP client must send first; the protocol requires all three.
+MCP_INITIALIZE = {
+    "protocolVersion": "2025-06-18",
+    "capabilities": {},
+    "clientInfo": {"name": "gate-instances", "version": "1"},
+}
 
 # ------------------------------------------------------------------ helpers
 
@@ -567,13 +580,18 @@ def check_i6(work: Path, bins: Bins, ns: argparse.Namespace) -> None:
                 raise Fail(f"run ({pos}) stdout expected RUN_{pos}, got {rr.stdout!r}")
 
         # 7. connect (fake ssh records remote command carrying --instance work)
-        ssh_env = {"PATH": f"{stub_dir}:{sb.env()['PATH']}"}
+        # ssh's connection sockets take a folder of at most 49 bytes, as a real /run/user/<uid> has; this sandbox's own
+        # is longer, and `connect` would refuse it before it runs ssh.
         ssh_log.unlink(missing_ok=True)
-        sb.cli("--instance", "work", "connect", "gate", env_extra=ssh_env)
-        sb.cli("connect", "gate", "--instance", "work", env_extra=ssh_env)
+        with tempfile.TemporaryDirectory(prefix="i6-", dir=work.parent.parent) as short:
+            ssh_env = {"PATH": f"{stub_dir}:{sb.env()['PATH']}", "XDG_RUNTIME_DIR": short}
+            said = [
+                sb.cli("--instance", "work", "connect", "gate", env_extra=ssh_env).stderr,
+                sb.cli("connect", "gate", "--instance", "work", env_extra=ssh_env).stderr,
+            ]
         calls = [json.loads(line) for line in ssh_log.read_text().splitlines() if line.strip()] if ssh_log.exists() else []
         if len(calls) != 2 or not all("--instance work" in " ".join(c) for c in calls):
-            raise Fail(f"connect did not pass --instance work to ssh in both positions: {calls!r}")
+            raise Fail(f"connect did not pass --instance work to ssh in both positions: {calls!r}; {said!r}")
 
         # 8. agent
         main_before = len(sb.cli("ls").stdout.splitlines())
@@ -587,7 +605,7 @@ def check_i6(work: Path, bins: Bins, ns: argparse.Namespace) -> None:
             raise Fail("agent --instance work opened a tab on main")
 
         # 9. mcp (send initialize JSON-RPC and confirm it exits cleanly on EOF without failing socket lookup)
-        init_req = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}) + "\n"
+        init_req = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": MCP_INITIALIZE}) + "\n"
         for pos, argv in (
             ("before", ["--instance", "work", "mcp"]),
             ("after", ["mcp", "--instance", "work"]),
@@ -892,6 +910,8 @@ def check_i11(work: Path, bins: Bins, ns: argparse.Namespace) -> None:
 
         # Open window on main and check Ctrl+R panel "This server only" filter.
         win = sb.open_window(instance="main")
+        # Ctrl+R opens the panel at a shell prompt; before the first prompt the key belongs to the starting shell.
+        time.sleep(2.0)
         win.xdotool("key", "ctrl+r")
         win.wait_record(
             lambda recs: any(r.get("record") == "landmark" and r.get("name") == "history-panel" for r in recs),
@@ -1250,9 +1270,33 @@ def check_i16(work: Path, bins: Bins, ns: argparse.Namespace) -> None:
 
 
 RELINK_TABS = 20
-RELINK_ROUNDS = 5
-RELINK_LIMIT_MS = 10.0  # the whole settled relink, median of the rounds (about 5 ms with the checks in parallel)
-AUTH_WAIT_LIMIT_MS = 2.0  # connect to the auth answer, median over every connection (one check is 0.3-0.5 ms)
+RELINK_ROUNDS = 25  # enough for a steady median: in five rounds the added time still moved between 1.2 and 4.0 ms
+# Connect to the auth answer, median over every connection: what the server may add to IDLE_SERVER's own in the same
+# rounds (one check is 0.3-0.5 ms).
+AUTH_ADDED_LIMIT_MS = 2.0
+# What the server may add to a relink, against IDLE_SERVER measured in the same run. It grows with the load, so half of
+# IDLE_SERVER's own time is allowed where that is more. 2026-12-24, load 25 to 27, five runs each: 2.6.4 adds 2.5 to
+# 4.8 ms where IDLE_SERVER takes 7.9 to 23.5 ms; with the checks in the accept loop 11.4 to 13.2 ms, IDLE_SERVER 8.2 to
+# 14.2 ms.
+RELINK_ADDED_LIMIT_MS = 4.0
+RELINK_ADDED_SHARE = 0.5
+# On a quiet machine a whole relink within this limit passes too (2026-12-18, load 4.4: 8.6 ms).
+RELINK_QUIET_LIMIT_MS = 10.0
+QUIET_LOAD = 5.0
+
+# A server that answers every line at once and does nothing else.
+IDLE_SERVER = """
+import socket, sys, threading
+server = socket.socket(socket.AF_UNIX)
+server.bind(sys.argv[1])
+server.listen(128)
+def serve(conn):
+    with conn, conn.makefile("rb") as lines:
+        for _ in lines:
+            conn.sendall(b'{"ok":true}\\n')
+while True:
+    threading.Thread(target=serve, args=(server.accept()[0],), daemon=True).start()
+"""
 
 
 def _relink_round(sock: Path, token: str, tabs: list[str]) -> tuple[float, list[float]]:
@@ -1322,21 +1366,39 @@ def check_i17(work: Path, bins: Bins, ns: argparse.Namespace) -> None:
                 tabs.append(tab)
         time.sleep(1.0)
         token = Path(str(sock) + ".owner").read_text(encoding="utf-8").strip()
-        rounds = [_relink_round(sock, token, tabs) for _ in range(RELINK_ROUNDS)]
-        wholes = sorted(whole for whole, _ in rounds)
-        waits = sorted(w for _, each in rounds for w in each)
-        whole = wholes[len(wholes) // 2]
-        wait_median = waits[len(waits) // 2]
+        idle_sock = sb.work / "idle.sock"
+        idle_server = subprocess.Popen([sys.executable, "-c", IDLE_SERVER, str(idle_sock)], stdin=subprocess.DEVNULL)
+        rounds, idle_rounds = [], []
+        try:
+            until(idle_sock.exists, "the idle server did not open its socket", timeout=10.0)
+            # In turns, so that both meet the same load.
+            for _ in range(RELINK_ROUNDS):
+                idle_rounds.append(_relink_round(idle_sock, token, tabs))
+                rounds.append(_relink_round(sock, token, tabs))
+        finally:
+            idle_server.kill()
+            idle_server.wait(timeout=5)
+        load = os.getloadavg()[0]
+        whole = statistics.median(each for each, _ in rounds)
+        idle = statistics.median(each for each, _ in idle_rounds)
+        waits = [wait for _, each in rounds for wait in each]
+        wait_median = statistics.median(waits)
+        idle_wait = statistics.median(wait for _, each in idle_rounds for wait in each)
         print(
-            f"measured I17: relink of {RELINK_TABS} panes median {whole:.1f} ms (rounds {[round(w, 1) for w in wholes]}); "
-            f"connect-to-auth median {wait_median:.2f} ms, max {waits[-1]:.2f} ms",
+            f"measured I17: relink of {RELINK_TABS} panes median {whole:.1f} ms, {idle:.1f} against a server that does "
+            f"nothing, so {whole - idle:.1f} added; connect-to-auth median {wait_median:.2f} ms, max {max(waits):.2f}, "
+            f"{idle_wait:.2f} against that server; load {load:.1f}",
             flush=True,
         )
         problems = []
-        if wait_median > AUTH_WAIT_LIMIT_MS:
-            problems.append(f"connect-to-auth median {wait_median:.2f} ms, limit {AUTH_WAIT_LIMIT_MS:g}")
-        if whole > RELINK_LIMIT_MS:
-            problems.append(f"relink median {whole:.1f} ms, limit {RELINK_LIMIT_MS:g}")
+        if wait_median - idle_wait > AUTH_ADDED_LIMIT_MS:
+            problems.append(
+                f"the server adds {wait_median - idle_wait:.2f} ms to connect-to-auth, limit {AUTH_ADDED_LIMIT_MS:g}"
+            )
+        quiet = load <= QUIET_LOAD and whole <= RELINK_QUIET_LIMIT_MS
+        limit = max(RELINK_ADDED_LIMIT_MS, RELINK_ADDED_SHARE * idle)
+        if whole - idle > limit and not quiet:
+            problems.append(f"the server adds {whole - idle:.1f} ms to a relink, limit {limit:.1f}")
         if problems:
             raise Fail("I17 " + "; ".join(problems))
 

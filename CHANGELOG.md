@@ -1,5 +1,104 @@
 # Changelog
 
+## 2.7.0 - 2026-12-26
+
+### Added
+
+- Extended keys work in a terminal attached with `boltty-cli attach`: when the program shown asked for them, the terminal
+  is asked too, so Shift+Enter differs from Enter there. The terminal gets its own keyboard mode back on leaving.
+- `boltty-cli ls --json` says for each session how many terminals are attached, the program that runs and its folder, the
+  log's folder and the session's values.
+- `boltty-cli value NAME KEY [VALUE]` keeps small values on a session, for scripts that manage sessions. They stay
+  through renames and updates of the server.
+- `boltty-cli run --result SESSION ID` gives the output and exit status of one run, not only the latest.
+  `run --no-wait`, and `run -t` when it stops waiting, print the run's id on standard error.
+- `boltty-cli new --size 200x50` and `run --new --size 200x50` make a session of that many columns and rows, also when
+  nothing shows it; it was always 80x24.
+- Ctrl+V and Ctrl+Shift+V paste into the window's fields that took only typing: the history panel's search, the palette,
+  Open file, Find in a pane, the side tabs' filter, the project switcher, the agent picker, the editor's find, replace,
+  Go to line, outline and rename fields, Settings' fields (API keys and system prompts too), Add a server's name, the
+  help panel's question and the side shell's bar. Text that does not fit is not cut: nothing is pasted, and Boltty says
+  why.
+- Coding agents you typed into a shell come back after a restart too, through their Resume command, not only those
+  started from Boltty. Settings > Sessions, **Bring back coding agents**, says which: Off, Only those started from Boltty,
+  or Also those I typed. A pane whose agent does not come back says why. An agent whose line is on Programs to start
+  again now follows this setting instead of that list.
+- Each pane gets the conversation it had open itself, with **Resume this pane's conversation** in Settings > Agents: for
+  Claude Code, for agents that report it (OSC 7577, as Pi does) and for agents that keep a file with it
+  (`conversation_file`). An empty Resume field of Claude Code, Codex and Pi has a button that writes the usual command.
+- **Start this again after a restart** in a pane's menu puts the command that runs there on Programs to start again, or
+  takes it off.
+- The history panel (Ctrl+R) has a header with buttons for its scope, Hide failed and Agents' too, and a line that names
+  its keys.
+- The history panel can list this server's commands only (Alt+V, or the button This server only), and says on a row when
+  its latest run was on another server. Both show only when the history holds another server's commands.
+
+### Security
+
+- The text editor in a terminal (`boltty-cli edit`) uses ratatui 0.30.2 and crossterm 0.29.0, which no longer bring in
+  the `lru` release with a reported memory fault. Boltty never called the faulty function.
+
+### Fixed
+
+- Holding Ctrl+Shift+W closes nothing by itself any more. On X11, with the computer busy, a repeat of the held key could
+  count as the second press that answers the close question.
+- A window whose tabs were merged into another one closes. It stayed open and went on showing
+  tabs that were the other window's by then.
+- Unsaved files in the editor are no longer lost when the window's last terminal goes. Since 2.5.0 the window closed
+  without asking after `exit` or Ctrl+D, after a command closed the last tab, and after that tab moved to another window.
+  It now asks about each file first. Cancel keeps the editor and opens a new shell in the same folder.
+- Escape closes what is open in the editor and leaves the keyboard there. In the outline, and in the rename field after a
+  click, it stayed open and the next keys went to the terminal. The question before an unsaved tab closes takes Escape
+  as Cancel.
+- After a click on a quick fix in the editor, what you type goes to the editor again. It went to the terminal beside it,
+  Ctrl+Z too.
+- The editor's rename field still takes what you type after you clicked into it.
+- The session server no longer uses more and more of a processor core with many panes whose shell does not report its
+  commands. With 128 idle terminals of that kind it took half a core.
+- After an update of the session server, a window no longer keeps saying "reading the workspace: Connection closed" or
+  "resizing the pane: Connection closed" although it works. Something you asked for in that moment says that it may not
+  have been done. A pane resized in it gets its new size.
+- A window that said the session server had stopped goes on when that server answers again: one that did not for more
+  than ten seconds, or one that was updated from a terminal or another window, ending its shells. It went on saying so,
+  with a new server on offer.
+- When a notice above the editor's text goes away, the lines at the bottom show at once. They stayed blank until the next
+  key.
+- The editor's notice about a missing language server says that folding and the outline work without it.
+- Text an input method hands over whole, such as Chinese or an emoji from a picker, goes into the window's own fields:
+  search, Open file, rename, Settings and the others. It was lost there; only panes and the code editor took it.
+- A coding agent with a Resume command comes back after every restart, not only after the first one.
+- A coding agent you had quit is no longer resumed after a restart.
+- Programs and agents that wait for you to connect after a restart still start when the machine restarts again first.
+- A program or agent that a logout or shutdown ended just before the session server comes back too.
+- A program that outlived the session server is not started a second time when the server starts again.
+- Output that arrives while a pane's text is being saved is in the next save, and in the last one as the server stops.
+- The last line above the prompt comes back whole after a restart. Its end was saved as stars when it looked like the
+  beginning of a secret, which one letter was enough for.
+- An update of the session server no longer disturbs `boltty-cli run`: the command that goes keeps its caller, its result
+  and its log record, and the ones that wait start on the new build. They used to be lost.
+  A server from before 2.7 still loses them, so it is not updated while there are any, unless `--drop-runs` is given.
+  That holds for the new `boltty-cli` and window; a window that was opened before the upgrade does not look.
+- Keys typed at the moment the session server is updated are no longer lost, in a window, an attached terminal and
+  `boltty-cli send`. The update from a server before 2.7 can still lose one: do not type during it.
+- A session takes at most 256 waiting runs, with at most 16 MiB of words together; one more is refused.
+- `boltty-cli run` gets its command's output and exit status also when the session is renamed while it waits.
+- `boltty-cli attach` stays attached when the session server is updated: it comes back to the same pane by itself, and
+  sends what you typed meanwhile.
+- `boltty-cli detach NAME` and Detach other clients cover the session in its window again, and "Show here" shows the
+  window's own tabs. Since 2.6.0 the window did not notice. A switch asked for by a pane's command shows at once.
+- After you answered a pane's question with the keyboard, or its time ran out, what you type goes to the pane again. It
+  went nowhere.
+- After Ctrl+R went to the shell's own search, the command input says so. It said that a command was running.
+- Find in a pane, the project switcher and the agent picker take the space bar. What you typed lost its spaces.
+- A click in the history panel's search or the project switcher's field no longer stops the typing.
+- A middle click on the Open file card, the close and restart questions, the reconnect dialog, the notes over a pane and
+  the editor's popups and fields no longer pastes into, or moves the cursor in, what lies behind them.
+- A save that failed because the folder could not be written or the disk was full can be repeated once that is put
+  right, in the code editor and in `boltty-cli edit`. The file counted as changed by another program from then on, and
+  the text could not be saved any more.
+- Text pasted into `boltty-cli edit` gets the file's own line ends. Its lines ended in carriage returns, so they were one
+  long line in the file. The code editor does the same with text copied from a file with other line ends.
+
 ## 2.6.7 - 2026-12-26
 
 ### Fixed

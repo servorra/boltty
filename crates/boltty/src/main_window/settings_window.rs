@@ -295,6 +295,7 @@ impl MainWindow {
                         || key.starts_with("notify_")
                         || key == "tools_panel_side"
                         || key == "session_names"
+                        || key == "restore_agents"
                         || key == "pane_commands" =>
                 {
                     self.open_model_menu(row, window, cx)
@@ -351,6 +352,25 @@ impl MainWindow {
                 self.settings.show_page(page, window, cx);
                 if page == crate::settings::Page::Servers {
                     self.read_servers(cx);
+                }
+            }
+            Request::Button(ButtonAction::Fill { place, own }) => {
+                // A field being typed in is saved first.
+                if let Some(changes) = self.settings.finish_edit() {
+                    self.store_settings(&changes, cx);
+                }
+                if let Some(changes) = self.settings.fill_agent(place, own) {
+                    self.store_settings(&changes, cx);
+                }
+                if let Some(key) = crate::settings::pages::agents::resume_key(place, own) {
+                    self.settings.focus_field(key, window, cx);
+                }
+            }
+            Request::Button(ButtonAction::SetInAgents(place)) => {
+                self.settings.show_page(crate::settings::Page::Agents, window, cx);
+                if let Some(key) = crate::settings::pages::agents::resume_key(place, false) {
+                    self.settings.focus_field(key, window, cx);
+                    self.settings.reveal_field();
                 }
             }
             Request::Button(ButtonAction::Server(button)) => self.server_button(button, window, cx),

@@ -1,4 +1,4 @@
-//! The history panel's list (Ctrl+R): which commands it shows for a search, a scope and its two switches, each
+//! The history panel's list (Ctrl+R): which commands it shows for a search, a scope and its three switches, each
 //! command once with its latest run and how often it ran.
 //!
 //! The runs come from the saved history file and from the server's memory of this window's own commands, both
@@ -29,6 +29,16 @@ impl Scope {
             Scope::Folder => Scope::Everywhere,
         }
     }
+    /// Every scope, in the order Alt+S takes them and the panel's switcher shows them.
+    pub const ALL: [Self; 3] = [Scope::Everywhere, Scope::Repository, Scope::Folder];
+    /// Where a search in this scope looks, after "No command matches".
+    fn place(self) -> &'static str {
+        match self {
+            Scope::Everywhere => "",
+            Scope::Repository => " in this repository",
+            Scope::Folder => " in this folder",
+        }
+    }
     pub fn label(self) -> &'static str {
         match self {
             Scope::Everywhere => "Everywhere",
@@ -48,6 +58,9 @@ pub struct Query {
     pub hide_failed: bool,
     /// Alt+A: list agents' runs too.
     pub agents: bool,
+    /// Alt+V: only the runs made on this server. The others count for nothing: not for a command's latest run, its
+    /// number of runs or the hidden secrets.
+    pub server: Option<String>,
     /// The pane's folder.
     pub folder: Option<String>,
     /// The pane's repository: the main folder of its repository, the same for every worktree of it.
@@ -88,6 +101,45 @@ pub struct Listing {
     /// Distinct commands in the scope that hold a hidden secret, which are not listed. The search words and Alt+F
     /// do not change it.
     pub hidden_secrets: usize,
+}
+
+/// Whether some of `runs` were made on another server than `own`: only then is there anything to tell apart, and the
+/// panel offers Alt+V and names servers.
+pub fn several_servers(runs: &[SavedRun], own: &str) -> bool {
+    runs.iter().any(|run| run.instance != own)
+}
+
+/// Whether any saved run of `command` was made on another server than `own`, so a delete reaches past this one.
+pub fn ran_elsewhere(runs: &[SavedRun], command: &str, own: &str) -> bool {
+    runs.iter().any(|run| run.command == command && run.instance != own)
+}
+
+/// The most characters of a server's name a row shows.
+const SERVER_CHARS: usize = 12;
+
+/// A server's name as a row shows it: on one line, a long one cut with an ellipsis.
+pub fn server_shown(name: &str) -> String {
+    start_of(&one_line(name), SERVER_CHARS)
+}
+
+/// The text of an empty list: what found nothing, and the key that widens the search. `only_server`: the runs of other
+/// servers would match, so Alt+V alone is the reason.
+pub fn empty_text(scope: Scope, only_server: bool) -> String {
+    let place = scope.place();
+    match scope {
+        _ if only_server => format!("No command matches{place} on this server.\nAlt+V searches every server."),
+        Scope::Everywhere => "No command matches\nErase a word to see more.".to_owned(),
+        _ => format!("No command matches{place}.\nAlt+S searches more widely."),
+    }
+}
+
+/// The question before a command's saved runs are deleted. `elsewhere`: some of them were made on another server.
+pub fn delete_question(count: usize, elsewhere: bool) -> String {
+    if count == 1 {
+        return "Delete the 1 saved run of this command? Shift+Delete again deletes; any other key keeps it.".to_owned();
+    }
+    let place = if elsewhere { ", on every server" } else { "" };
+    format!("Delete all {count} saved runs of this command{place}? Shift+Delete again deletes; any other key keeps them.")
 }
 
 /// The repository a folder belongs to, as the panel's This repository scope groups runs: the main folder of its
@@ -242,7 +294,8 @@ pub fn list(runs: &[SavedRun], query: &Query, repository_of: &dyn Fn(&str) -> Op
     let mut groups: HashMap<&str, (usize, &SavedRun, bool)> = HashMap::new();
     let mut secrets: HashSet<&str> = HashSet::new();
     for run in runs {
-        if !(query.agents || run.actor == "you") || !in_scope(run) {
+        let here = query.server.as_ref().is_none_or(|server| run.instance == *server);
+        if !here || !(query.agents || run.actor == "you") || !in_scope(run) {
             continue;
         }
         let secret = if query.faults.hides_by_stars { run.command.contains("****") } else { run.masked };
@@ -419,6 +472,46 @@ mod tests {
         let window = vec![run("make", "/R", 5 * MIN, 0, "you", false), run("make", "/R", MIN, 0, "you", false)];
         let runs = merge(saved, window, false);
         assert_eq!(list(&runs, &query("make"), &repository_of).rows[0].count, 2);
+    }
+
+    #[test]
+    fn this_server_only_leaves_the_other_servers_runs_out() {
+        let on = |server: &str, ago, exit, masked| SavedRun {
+            instance: server.into(),
+            ..run("make", "/R", ago, exit, "you", masked)
+        };
+        let secret = SavedRun { command: "export K=****".into(), ..on("work", MIN, 0, true) };
+        let runs = vec![on("main", 9 * MIN, 1, false), on("main", 5 * MIN, 0, false), on("work", MIN, 2, false), secret];
+        let all = list(&runs, &query("make"), &repository_of);
+        assert_eq!((all.rows[0].count, all.rows[0].latest.exit_code, all.hidden_secrets), (3, Some(2), 1));
+        let here = list(&runs, &Query { server: Some("main".into()), ..query("make") }, &repository_of);
+        assert_eq!((here.rows[0].count, here.rows[0].latest.exit_code, here.hidden_secrets), (2, Some(0), 0));
+        // Alt+F judges the latest run on this server.
+        let good = Query { server: Some("main".into()), hide_failed: true, ..query("make") };
+        assert_eq!(list(&runs, &good, &repository_of).rows.len(), 1);
+        assert!(several_servers(&runs, "main") && !several_servers(&runs[..2], "main"));
+        assert!(ran_elsewhere(&runs, "make", "main") && !ran_elsewhere(&runs[..2], "make", "main"));
+    }
+
+    #[test]
+    fn the_texts_name_servers_only_when_they_are_the_reason() {
+        assert_eq!(server_shown("build-runner"), "build-runner");
+        assert_eq!(server_shown("build-runner-nightly"), "build-runner\u{2026}");
+        assert_eq!(
+            empty_text(Scope::Everywhere, true),
+            "No command matches on this server.\nAlt+V searches every server."
+        );
+        assert_eq!(
+            empty_text(Scope::Repository, true),
+            "No command matches in this repository on this server.\nAlt+V searches every server."
+        );
+        assert_eq!(empty_text(Scope::Folder, false), "No command matches in this folder.\nAlt+S searches more widely.");
+        assert_eq!(
+            delete_question(3, true),
+            "Delete all 3 saved runs of this command, on every server? Shift+Delete again deletes; any other key keeps \
+             them."
+        );
+        assert!(!delete_question(1, true).contains("server"));
     }
 
     #[test]

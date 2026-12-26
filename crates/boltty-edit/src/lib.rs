@@ -15,6 +15,7 @@ mod platform;
 compile_error!("boltty-edit disk storage currently requires Linux");
 
 use std::{
+    borrow::Cow,
     cell::OnceCell,
     fmt,
     ops::Range,
@@ -471,19 +472,37 @@ impl Document {
     }
 
     /// Atomically replace the resolved target, never the original symlink.
-    /// Undo history survives save. A failed save conservatively latches conflict;
-    /// a post-rename sync error can mean bytes were written but durability failed.
+    /// Undo history survives save. After an error the file is looked at again:
+    /// - it is still what was last read or saved: the error is returned, and the next save can work;
+    /// - it holds exactly this text (the error came after the rename): it is saved;
+    /// - it holds anything else, or cannot be read: the conflict is latched.
     pub fn save(&mut self) -> Result<()> {
         if self.read_only {
             return Err(Error::ReadOnly);
         }
         self.require_current_disk()?;
         let disk = self.disk.as_mut().ok_or(Error::NoPath)?;
-        if let Err(error) = disk.save(&self.text) {
-            self.mark_conflict();
-            return Err(error);
+        match disk.save(&self.text) {
+            Ok(()) => Ok(()),
+            Err(error) => self.after_failed_save(error),
         }
-        Ok(())
+    }
+
+    /// What `error` from a save comes to, by what the file holds now (see `save`). A conflict found while saving
+    /// is not taken back when the old bytes return.
+    fn after_failed_save(&mut self, error: Error) -> Result<()> {
+        if let Some(disk) = &mut self.disk
+            && !faults::on("save-error-latches")
+        {
+            if !matches!(error, Error::Conflict) && matches!(disk.matches(), Ok(true)) {
+                return Err(error);
+            }
+            if matches!(disk.holds(&self.text), Ok(true)) {
+                return Ok(());
+            }
+        }
+        self.mark_conflict();
+        Err(error)
     }
 
     /// Propose against current text, without changing text, selection or disk.
@@ -575,6 +594,17 @@ impl Document {
     }
 }
 
+/// `text` with every line end (CRLF, a lone CR or LF) as `newline`: for a paste, since terminals send a CR for each line
+/// end and the clipboard can hold any of them.
+pub fn with_line_ends<'a>(text: &'a str, newline: &str) -> Cow<'a, str> {
+    let as_is = if newline == "\n" { !text.contains('\r') } else { !text.contains(['\r', '\n']) };
+    if as_is || faults::on("paste-keeps-cr") {
+        return Cow::Borrowed(text);
+    }
+    let lines = text.replace("\r\n", "\n").replace('\r', "\n");
+    Cow::Owned(if newline == "\n" { lines } else { lines.replace('\n', newline) })
+}
+
 /// A clicked source location. Resolve relative paths against an explicit cwd.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Location {
@@ -616,5 +646,94 @@ impl Location {
             line,
             column,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, io, os::unix::fs::PermissionsExt};
+
+    /// A folder of this test's own holding `notes.txt` with "alpha\n", and that file open with an X typed at its start.
+    fn edited(name: &str) -> (PathBuf, PathBuf, Document) {
+        let folder = std::env::temp_dir().join(format!("boltty-edit-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir(&folder).unwrap();
+        let path = folder.join("notes.txt");
+        fs::write(&path, "alpha\n").unwrap();
+        let mut doc = Document::open(&path).unwrap();
+        doc.propose(5..6, "!\n").unwrap();
+        doc.edit(0..0, "X").unwrap();
+        (folder, path, doc)
+    }
+
+    fn mode(path: &Path, mode: u32) {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    fn refused() -> Error {
+        Error::Io(io::ErrorKind::StorageFull.into())
+    }
+
+    #[test]
+    fn a_save_refused_before_the_rename_can_be_repeated() {
+        let (folder, path, mut doc) = edited("refused");
+        // No new file can be made in the folder.
+        mode(&folder, 0o500);
+        let first = doc.save();
+        mode(&folder, 0o700);
+        assert!(matches!(first, Err(Error::Io(_))), "{first:?}");
+        assert_eq!(fs::read(&path).unwrap(), b"alpha\n");
+        assert_eq!(doc.hunks()[0].state, HunkState::Pending);
+        doc.save().unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"Xalpha\n");
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn an_error_after_the_rename_counts_as_saved() {
+        let (folder, path, mut doc) = edited("renamed");
+        // The new file goes in, but the folder cannot be opened to sync it.
+        mode(&folder, 0o300);
+        let first = doc.save();
+        mode(&folder, 0o700);
+        first.unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"Xalpha\n");
+        assert!(doc.refresh().unwrap());
+        doc.edit(0..0, "Y").unwrap();
+        doc.save().unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"YXalpha\n");
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_file_changed_while_the_save_failed_is_a_conflict() {
+        let (folder, path, mut doc) = edited("changed");
+        fs::write(&path, "other\n").unwrap();
+        assert!(matches!(doc.after_failed_save(refused()), Err(Error::Io(_))));
+        assert_eq!(doc.hunks()[0].state, HunkState::Stale);
+        assert!(matches!(doc.save(), Err(Error::Conflict)));
+        assert_eq!(fs::read(&path).unwrap(), b"other\n");
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_after_an_error_is_a_conflict() {
+        let (folder, path, mut doc) = edited("unreadable");
+        mode(&path, 0o000);
+        assert!(doc.after_failed_save(refused()).is_err());
+        mode(&path, 0o644);
+        assert!(matches!(doc.save(), Err(Error::Conflict)));
+        assert_eq!(fs::read(&path).unwrap(), b"alpha\n");
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn line_ends_become_the_files_own() {
+        let pasted = "one\rtwo\r\nthree\nfour\r\r";
+        assert_eq!(with_line_ends(pasted, "\n"), "one\ntwo\nthree\nfour\n\n");
+        assert_eq!(with_line_ends(pasted, "\r\n"), "one\r\ntwo\r\nthree\r\nfour\r\n\r\n");
+        assert_eq!(with_line_ends("one", "\r\n"), "one");
     }
 }

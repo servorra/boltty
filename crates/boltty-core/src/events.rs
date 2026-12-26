@@ -116,7 +116,7 @@ pub(super) struct Safety {
     /// The runner sessions (`boltty-cli run`), by their pane.
     pub runners: super::runner::Runners,
     /// The runner sessions an earlier build of this server handed over, until the server adopts them.
-    pub runners_handed: Mutex<Option<String>>,
+    pub runners_handed: Mutex<Option<super::runner::HandedRunners>>,
     /// Programs' notifications (OSC 9 and 777), masked, numbered from 1, the newest 64 kept for the window.
     notices: Mutex<(u64, std::collections::VecDeque<Value>)>,
     /// Questions programs ask through `boltty-cli hook ask`, open until a click, a timeout or Post-AI mode.

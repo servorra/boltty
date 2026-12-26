@@ -7,11 +7,11 @@ use std::rc::Rc;
 
 use boltty_core::{SessionList, SessionNames, SharedPaneSize};
 use boltty_state::attach::{Chord, PrefixKeys, SplitPane, StatusLine};
-use boltty_state::config::{Config, RESTORE_PROGRAM_BYTES, RESTORE_PROGRAMS_MOST, RestoreWhen, WindowTabs};
+use boltty_state::config::{Config, RESTORE_PROGRAM_BYTES, RESTORE_PROGRAMS_MOST, RestoreAgents, RestoreWhen, WindowTabs};
 use serde_json::{Value, json};
 
 use crate::control_record::Faults;
-use crate::settings::{PageContext, Removes, Row, whole_number};
+use crate::settings::{ButtonAction, Note, PageContext, Removes, Row, whole_number};
 
 /// The settings keys of the programs' rows, by place in `restore_programs`: one for each of the most it may hold.
 const PROGRAM_KEYS: [&str; 32] = [
@@ -67,6 +67,44 @@ fn program_text(text: &str) -> Result<Value, String> {
     Ok(Value::String(text.trim().to_owned()))
 }
 
+/// The choices of "Bring back coding agents", as the menu and the file name them.
+pub const RESTORE_AGENTS_CHOICES: [(&str, &str); 3] =
+    [("Off", "off"), ("Only those started from Boltty", "boltty"), ("Also those I typed", "typed")];
+
+/// The value `restore_agents` stores for `which`.
+pub fn restore_agents_value(which: RestoreAgents) -> &'static str {
+    match which {
+        RestoreAgents::Off => "off",
+        RestoreAgents::Boltty => "boltty",
+        RestoreAgents::Typed => "typed",
+    }
+}
+
+/// "Bring back coding agents", and under it the agents that have no command to come back with (none while no agent
+/// comes back).
+fn restore_agents_row(config: &Config) -> Row {
+    let now = restore_agents_value(config.restore_agents);
+    let text = RESTORE_AGENTS_CHOICES.iter().find(|(_, value)| *value == now).map_or(now, |(text, _)| *text);
+    let without = config.agents.iter().enumerate().filter(|(_, agent)| {
+        agent.resume_command.is_none() && agent.resume_conversation_command.is_none()
+    });
+    let notes = if config.restore_layout && config.restore_agents != RestoreAgents::Off {
+        without
+            .map(|(place, agent)| Note {
+                about: agent.name.clone(),
+                says: "No Resume command: comes back as a shell",
+                button: "Set in Agents",
+                action: ButtonAction::SetInAgents(place),
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    Row::menu("restore_agents", "Bring back coding agents", "Each comes back through its Resume command.", text)
+        .stores(json!(now))
+        .notes(notes)
+}
+
 /// Restore layout's switch: on Sessions, first in "After a restart" (General under a planted fault).
 pub fn restore_layout_row(config: &Config) -> Row {
     Row::switch("restore_layout", "Restore layout", "Bring back tabs, splits, names and folders.", config.restore_layout)
@@ -101,6 +139,7 @@ fn restore_rows(config: &Config, faults: Faults) -> Vec<Row> {
         )
         .within_saying(5, 600, "Save every takes a number from 5 to 600."),
     ]);
+    rows.push(restore_agents_row(config));
     let first = rows.remove(0);
     rows.insert(0, first.in_group("After a restart"));
     // The programs: one row each, its text editable (emptied, it goes), with Remove; then Add a program.
@@ -109,7 +148,7 @@ fn restore_rows(config: &Config, faults: Faults) -> Vec<Row> {
         let mut row = Row::field(
             PROGRAM_KEYS[index],
             if index == 0 { "Programs to start again" } else { "" },
-            if index == 0 { "A pane running exactly one of these gets it typed at its new prompt." } else { "" },
+            if index == 0 { "A pane running exactly one of these gets it typed at its new prompt. A pane's menu adds to this list." } else { "" },
             program.clone(),
             program_text,
         );

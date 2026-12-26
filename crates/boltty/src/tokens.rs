@@ -225,6 +225,8 @@ pub const MENU_ITEM_HEIGHT: f32 = 28.0;
 /// font file's advances) with its icon and "Ctrl+Shift+G" (JetBrains Mono 12 px, 86.4), needs 263 with the popover's
 /// padding and the row's padding and gaps; 272 is the next multiple of 8, so the label never ends in an ellipsis.
 pub const MENU_WIDTH: f32 = 272.0;
+/// The reason under a greyed row of the pane's menu.
+pub const MENU_REASON_TEXT: f32 = 10.5;
 /// The line style picker's width, from the approved mockup: its rows hold a style's name and "default".
 pub const LINE_STYLE_MENU_WIDTH: f32 = 200.0;
 /// Palette results.
@@ -467,11 +469,15 @@ pub const SETTINGS_TITLE_SIZE: f32 = 16.0;
 /// words and its control.
 pub const SETTINGS_ROW_MIN_HEIGHT: f32 = 64.0;
 pub const SETTINGS_ROW_PADDING_Y: f32 = 14.0;
+/// A box under a row that names what the row does not cover, at least.
+pub const SETTINGS_NOTE_HEIGHT: f32 = 32.0;
 pub const SETTINGS_CONTROL_GAP: f32 = SPACE_24;
 /// The dot before a changed setting's title (editor-plan.md 13.1): a circle in the focus ring's colour.
 pub const SETTINGS_CHANGED_DOT: f32 = 6.0;
 /// The AI help model editor's fields, wider than a Settings field so an endpoint fits (mockups/ai-help.html: 280).
 pub const AI_MODEL_FIELD_WIDTH: f32 = 280.0;
+/// The field of a command that names a pane's conversation: its example fits.
+pub const SETTINGS_CONVERSATION_WIDTH: f32 = 240.0;
 /// Between a row's title and its description.
 pub const SETTINGS_TITLE_GAP: f32 = 3.0;
 /// A group's label: the room above it (after the previous group) and under it.

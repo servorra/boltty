@@ -1053,7 +1053,9 @@ def main() -> int:
                     "SS12": lambda: check_ss12(win, agent_pane, probe),
                     "SS17": lambda: check_ss17(win, agent_pane, probe),
                 }
-                for cid in main_ids:
+                # SS17 looks at the agent's folder, which SS11 leaves; SS12 ends the agent the others need.
+                order = {"SS17": 0, "SS12": 2}
+                for cid in sorted(main_ids, key=lambda cid: order.get(cid, 1)):
                     if cid == "SS1":
                         continue
                     run_check(cid, dispatch[cid])

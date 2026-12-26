@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Gate for the Settings window's layout after Marc's Y26 (2026-11-25): the structure of the approved mockup
-(mockups/settings-approved-2026-11-04.html) with today's eight pages, dimmed
+(mockups/settings-approved-2026-11-04.html) with the pages of docs/settings.md, dimmed
 behind (Y31), and scaled down in narrow windows.
 
 Usage: gate_settings_layout.py [--app PATH] [--fault NAME] [--keep] [--only L1|L2|...]
@@ -32,12 +32,12 @@ Record contract (the window writes these; to go into RECORD.md with the rebuild)
     label "Open settings file".
 
 Expected results, fixed before the run (W x H the window's size):
-  L1 panel-place [M][R][Y36]: from the gear, with Ctrl+, and from the palette, and on each of the 8 pages,
+  L1 panel-place [M][R][Y36]: from the gear, with Ctrl+, and from the palette, and on each page,
      settings-panel is the same box: 780 wide, min(600, H - 24) high, centred (left = (W - 780) / 2, top =
      (H - height) / 2, each rounded either way).
   L2 section-list [M]: settings-nav is 200 wide (+-1) at the panel's left edge, as high as the panel; it holds
-     settings-nav-heading with text "Settings" above 7 list-row items labelled General, Appearance, Terminal, Editor,
-     Agents, History, Keys, top to bottom, each 32 high [M][Y36], each with a 16 x 16 icon [R], the open page's checked;
+     settings-nav-heading with text "Settings" above one list-row item for each page of docs/settings.md, in its
+     order, top to bottom, each 32 high [M][Y36], each with a 16 x 16 icon [R], the open page's checked;
      a click on "Keys" opens that page within 2 s (the settings line's "page" is "Keys", its item checked).
   L3 title-close [M]: settings-title's text is the open page's name (General when opened, Keys after L2's click);
      settings-header is 44 high [R]; an icon-button "Close" lies inside it; a click on it closes Settings within 2 s.
@@ -57,7 +57,7 @@ Expected results, fixed before the run (W x H the window's size):
   L7 descriptions-wrap [Y]: every settings-row-description on General lies wholly inside its row; after the window
      is made 640 x 480, every one still does, and at least one is taller than before (it wrapped, not cut).
   L8 narrow-window [R][Y]: in a 640 x 480 window settings-panel lies wholly inside the window at least 12 from
-     every edge [R margin], is narrower than 780, and the section list is still 200 wide; the 7 items still show.
+     every edge [R margin], is narrower than 780, and the section list is still 200 wide; every page's item still shows.
 
   L9 segment-contrast [R][M]: on the Appearance page, in the first row of segments (group row:*, one checked), the
      selected option must stand out two ways, each measured in the screenshot:
@@ -144,7 +144,20 @@ ROW_MIN_HEIGHT = 64  # [M]
 HAIRLINE = 1  # [R] at scale 1
 # AI help sits between Agents and History (AI help, Marc 2026-11-27); Post-AI mode hides it, which
 # scripts/ai-help/gate_ai_settings.py S5 checks.
-PAGES = ["General", "Appearance", "Terminal", "Editor", "Agents", "AI help", "History", "Keys"]
+# The pages in docs/settings.md, in its order.
+PAGES = [
+    "General",
+    "Accounts & models",
+    "Appearance",
+    "Terminal",
+    "Sessions",
+    "Servers",
+    "Editor",
+    "Agents",
+    "AI help",
+    "History",
+    "Keys",
+]
 FOOTER_TEXT = "Changes apply and save as you go."  # [M]
 OPEN_FILE = "Open settings file"  # [M]
 DIM_MAX = 0.60  # [M] the patch's brightness with Settings open, at most this share of it closed
@@ -950,7 +963,10 @@ def corners(theme, problems):
 
 
 def write_config(extra=""):
-    """A config.xml writer: one pane, top tabs, and the lines in `extra`."""
+    """A config.xml writer: one pane, top tabs, the dark theme unless `extra` names one (the system theme follows the
+    desktop, and there is none here), and the lines in `extra`."""
+    if "<theme>" not in extra:
+        extra = "  <theme>dark</theme>\n" + extra
 
     def write(folder):
         folder.mkdir(parents=True, exist_ok=True)

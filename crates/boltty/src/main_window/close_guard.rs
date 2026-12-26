@@ -9,10 +9,16 @@
 //! After `exit` in the last terminal the shell has already ended: the window stays on the editor, and Cancel opens
 //! a new shell beside it, in the folder the old one was in. Closing any other terminal keeps its editors, which
 //! move beside another pane. "Ask before closing" does not turn this off.
+//!
+//! The session server drops a window's tab as soon as its shells have ended, and the last tab can also go without this
+//! window's doing: closed by a command, moved to another window, merged into one. A window with unsaved files then
+//! keeps the view it had ([`MainWindow::strand`]) until they are answered. The planted fault `exit-loses-editor` lets
+//! it end with them.
 
 use gpui::{
     AnyElement, App, Context, Entity, IntoElement, ParentElement, Styled, Window, div, px,
 };
+use serde_json::json;
 
 use super::{MainWindow, SCREEN, close_question::Scope};
 use crate::{
@@ -51,6 +57,8 @@ pub(super) enum Hold {
     Panes(Vec<String>, Route),
     /// The last terminal, whose shell has already ended.
     Ended(String),
+    /// The last tab went elsewhere or was closed by someone else: there is nothing left here to close.
+    Gone,
 }
 
 /// One unsaved file: the editor pane that holds it, its tab and its name.
@@ -128,6 +136,12 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         let faults = self.kit.record().faults();
+        // What a stranded window still shows is not its own: it may run on in another window.
+        if self.stranded && route != Route::Finished {
+            self.closing = Some(Hold::Gone);
+            self.show_close_question(window, cx);
+            return Ok(());
+        }
         let unguarded = match route {
             Route::Key => faults.close_pane_unguarded(),
             Route::Palette => faults.palette_close_unguarded(),
@@ -269,8 +283,13 @@ impl MainWindow {
 
     /// Run on every status look: a file saved by hand, without the question, lets the held close go on too.
     pub(super) fn close_tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.closing.is_some() && self.unsaved_files(cx).is_empty() {
+        if !self.unsaved_files(cx).is_empty() {
+            return;
+        }
+        if self.closing.is_some() {
             self.finish_closing(window, cx);
+        } else if self.stranded {
+            self.after_change(window, cx);
         }
     }
 
@@ -291,8 +310,13 @@ impl MainWindow {
                 });
             }
             Hold::Ended(id) => {
-                self.act(window, cx, move |this, _, _| this.close_terminals(&[id]));
+                self.act(window, cx, move |this, _, _| this.close_ended(id));
             }
+            Hold::Gone => self.after_change(window, cx),
+        }
+        // No file is left in the way and no tab was opened meanwhile; the server may have ended with the last one.
+        if self.stranded {
+            cx.quit();
         }
         cx.notify();
     }
@@ -300,27 +324,109 @@ impl MainWindow {
     /// Cancel: the close is dropped. After a shell ended, a new one opens beside the editor in the same folder
     /// (the planted fault `cancel-after-exit-no-shell` leaves the ended pane alone).
     fn cancel_closing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let hold = self.closing.take();
-        if let Some(Hold::Ended(id)) = hold
-            && !self.kit.record().faults().cancel_after_exit_no_shell()
-        {
+        let ended = match self.closing.take() {
+            Some(Hold::Ended(id)) => Some(id),
+            _ => None,
+        };
+        if (ended.is_some() || self.stranded) && !self.kit.record().faults().cancel_after_exit_no_shell() {
             self.act(window, cx, move |this, window, cx| {
-                this.replace_ended_shell(&id, window, cx)
+                this.replace_lost_shell(ended, window, cx)
             });
         }
         cx.notify();
     }
 
-    /// A new tab whose shell starts in the folder of the pane `id`, whose shell ended, and that pane closed: the
-    /// editors beside it move beside the new one.
-    fn replace_ended_shell(
+    /// Whether the window has files to keep now that it has no tab left.
+    pub(super) fn keeps_unsaved(&self, cx: &App) -> bool {
+        !self.workspace.groups.is_empty()
+            && !self.kit.record().faults().is("exit-loses-editor")
+            && !self.unsaved_files(cx).is_empty()
+    }
+
+    /// The server has no tab left for this window, whose editors hold unsaved files: the tab last shown stays in view
+    /// with the editors, taking no keys (it may run on in another window), and the files are asked about. `revision`
+    /// is the empty workspace's, so the window waits for the next change instead of asking for this one again.
+    pub(super) fn strand(&mut self, revision: u64, window: &mut Window, cx: &mut Context<Self>) {
+        self.workspace.revision = revision;
+        if self.stranded && self.closing.is_some() {
+            return;
+        }
+        let shown = self.workspace.active.min(self.workspace.groups.len() - 1);
+        self.workspace.groups = vec![self.workspace.groups.swap_remove(shown)];
+        self.workspace.active = 0;
+        self.stranded = true;
+        for id in self.workspace.groups[0].layout.leaves() {
+            if let Some((pane, _)) = self.panes.get(&id) {
+                pane.update(cx, |pane, _| pane.set_blocked(true, false));
+            }
+        }
+        if self.closing.is_none() {
+            self.closing = Some(Hold::Gone);
+            self.show_close_question(window, cx);
+        }
+    }
+
+    /// Keeps the folder of the shown tab from a look at the server.
+    pub(super) fn remember_folder(&mut self, paths: &std::collections::BTreeMap<String, String>) {
+        let shown = self.workspace.groups.get(self.workspace.active);
+        if let Some(path) = shown.and_then(|group| paths.get(&group.focus)) {
+            self.last_folder = Some(path.clone());
+        }
+    }
+
+    /// A stranded window's group went with its last tab: before it opens another tab it takes a new group, or the tab
+    /// would open in another window.
+    pub(super) fn take_new_group(&mut self) -> Result<(), String> {
+        let Some(own) = self.windows.own.clone().filter(|_| self.stranded) else {
+            return Ok(());
+        };
+        self.windows.refresh(&self.client);
+        if self.windows.groups.iter().any(|group| group.id == own && group.open) {
+            return Ok(());
+        }
+        let Some(client) = self.client.client_id() else {
+            return Ok(());
+        };
+        let own = self
+            .client
+            .name_client_window(&client, "new")
+            .map_err(|error| format!("opening a tab in this window: {}", error.message))?;
+        self.windows.own = Some(own);
+        self.windows.refresh(&self.client);
+        self.record_session_window();
+        Ok(())
+    }
+
+    /// Closes the pane `id`, whose shell ended, if the server still has it.
+    fn close_ended(&mut self, id: String) -> Result<(), String> {
+        match self.close_terminals(std::slice::from_ref(&id)) {
+            Err(why) if self.client.exchange(3, "terminal_info", &json!({"tab_id": id})).is_ok() => Err(why),
+            _ => Ok(()),
+        }
+    }
+
+    /// A new tab whose shell starts in the folder of the one that is gone, whose editors move beside the new one.
+    /// `ended` is the pane whose shell ended, which is closed then.
+    fn replace_lost_shell(
         &mut self,
-        id: &str,
+        ended: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let (rows, cols) = self.pane_size(Some(id), cx);
-        let new = self.spawn_terminal(Some(id), rows, cols)?;
+        if self.server.lost() || self.client.is_closed() {
+            self.shell_on_next_server(window, cx);
+            return Ok(());
+        }
+        let lost = ended.clone().or_else(|| self.workspace.groups.first().map(|group| group.focus.clone()));
+        let (rows, cols) = self.pane_size(lost.as_deref(), cx);
+        let folder = lost
+            .and_then(|id| self.client.exchange(3, "terminal_cwd", &json!({"tab_id": id})).ok())
+            .and_then(|reply| reply["cwd"].as_str().map(str::to_owned))
+            .or_else(|| self.last_folder.clone());
+        self.worktrees.spawn_cwd = folder;
+        let new = self.spawn_terminal(None, rows, cols);
+        self.worktrees.spawn_cwd = None;
+        let new = new?;
         self.sync(window, cx)?;
         self.workspace.active = self
             .workspace
@@ -329,7 +435,7 @@ impl MainWindow {
             .position(|group| group.layout.contains(&new))
             .ok_or("the new tab is missing from the workspace")?;
         self.save()?;
-        self.close_terminals(&[id.to_owned()])
+        ended.map_or(Ok(()), |id| self.close_ended(id))
     }
 
     /// The text of the notice for the files still unsaved.
@@ -348,6 +454,7 @@ impl MainWindow {
                 format!("Closing this closes the window. Save or discard first: {names}.")
             }
             Hold::Ended(_) => format!("The shell ended. Save or discard first: {names}."),
+            Hold::Gone => format!("This window has no terminal left. Save or discard first: {names}."),
         }
     }
 

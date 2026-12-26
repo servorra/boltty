@@ -15,6 +15,7 @@ use gpui::{
 
 use super::{MainWindow, chord_of};
 use crate::{
+    clipboard_text::{self, is_paste},
     control_look::paint,
     controls::{Control, Group, Kind},
     icons::Icon,
@@ -119,6 +120,7 @@ impl MainWindow {
             .clone()
             .filter(|_| !chord.mods.ctrl && !chord.mods.alt);
         let result = match chord.key {
+            _ if is_paste(chord) => find.model.paste(&self.client, &clipboard_text::read(cx)),
             Key::Enter if !chord.mods.ctrl && !chord.mods.alt => {
                 find.model.step(&self.client, chord.mods.shift)
             }

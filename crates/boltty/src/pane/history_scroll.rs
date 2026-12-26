@@ -245,6 +245,7 @@ impl TerminalPane {
             if let Err(error) = self
                 .client
                 .scroll(&self.tab, i32::try_from(delta).unwrap_or(0))
+                && !self.client.is_closed()
             {
                 self.notice = Some(format!("scrolling: {}", error.message));
             }

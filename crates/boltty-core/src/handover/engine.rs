@@ -261,7 +261,10 @@ impl Engine {
         // The logs write everything queued first, and their writer looks sessions up, so this comes before the lock.
         let logs = self.logs_handover_state();
         // The planted fault `handover-drops-runners` hands no runner sessions over.
-        let runners = if crate::faults::planted("handover-drops-runners") { String::new() } else { self.runners_handover_state() };
+        let mut runners = self.save_runners();
+        if crate::faults::planted("handover-drops-runners") {
+            runners.panes.clear();
+        }
         let state = self.0.0.lock().unwrap();
         if !crate::faults::planted("handover-ignore-acp")
             && let Some(tab) = state.tabs.values().find(|tab| tab.agent.lock().unwrap().is_some())
@@ -302,7 +305,7 @@ impl Engine {
         // same folders, and a runner session stays one.
         if crate::handover::written_version() >= 6 {
             w.str(&logs);
-            w.str(&runners);
+            w.str(&runners.panes);
         }
         // The session settings are read again from the config by the new build; the clients' views belong to their
         // connections and are built again when they connect. Of the pane door only `started_from` is kept (after the
@@ -326,6 +329,14 @@ impl Engine {
         pane_door.save_carried(&mut w);
         if crate::handover::written_version() >= 7 {
             windows.save(&mut w);
+        }
+        // From version 8 on, the values kept on the sessions.
+        if crate::handover::written_version() >= 8 {
+            clients.save_values(&mut w);
+        }
+        // From version 9 on, the runs of the runner sessions and their queues.
+        if crate::handover::written_version() >= 9 {
+            w.bytes(&runners.runs);
         }
         let fds = released.iter().map(|(_, _, back)| back.master.as_raw_fd()).collect();
         drop(state);
@@ -364,7 +375,7 @@ fn restore_engine(r: &mut Reader<'_>, mut fds: Option<&mut Vec<RawFd>>) -> Resul
         let next_tab = r.u64()?;
         let next_command = r.u64()?;
         let workspace = restore_serde(r, "workspace")?;
-        let clients = super::sessions::Clients::restore(r)?;
+        let mut clients = super::sessions::Clients::restore(r)?;
         let roots = r.seq(5, |r| Ok((r.i32()?, r.option(Reader::u64)?)))?;
         // Every tab's access switch, made as the events refer to them and given to the tab when it is read.
         let switches: RefCell<BTreeMap<String, Arc<AtomicBool>>> = RefCell::new(BTreeMap::new());
@@ -375,7 +386,7 @@ fn restore_engine(r: &mut Reader<'_>, mut fds: Option<&mut Vec<RawFd>>) -> Resul
         // What the logs and the runner sessions need, kept until the server starts them (`start_logs`,
         // `adopt_handed_runners`).
         *safety.logs_handed.lock().unwrap() = Some(logs).filter(|state| !state.is_empty());
-        *safety.runners_handed.lock().unwrap() = Some(runners).filter(|state| !state.is_empty());
+        let mut runners = super::runner::HandedRunners::of_panes(&runners);
         let focus = Arc::new(Mutex::new(None));
         let mut adopt = Vec::new();
         let tabs = r.seq(64, |r| {
@@ -397,6 +408,17 @@ fn restore_engine(r: &mut Reader<'_>, mut fds: Option<&mut Vec<RawFd>>) -> Resul
         } else {
             super::window_groups::Windows::before_groups(tabs.iter().map(|(id, _)| id.clone()), now)
         };
+        // From version 8 on, the values kept on the sessions; an older build kept none.
+        if version >= 8 {
+            clients.restore_values(r)?;
+        }
+        // From version 9 on, the runs; an older build's runner sessions come without any.
+        if version >= 9 {
+            let mut runs = Reader::new(r.bytes()?);
+            runners.restore_runs(&mut runs)?;
+            runs.finish()?;
+        }
+        *safety.runners_handed.lock().unwrap() = Some(runners);
         if fds.is_none() {
             return Ok((version, None));
         }
@@ -452,6 +474,7 @@ fn save_tab(w: &mut Writer, tab: &Tab, carried: Option<(&Arc<Command>, &Released
         pane_signal: _,
         reader_cache: _,
         side: _,
+        reports,
     } = tab;
     w.str(id);
     w.bool(allowed.load(Ordering::Acquire));
@@ -481,6 +504,10 @@ fn save_tab(w: &mut Writer, tab: &Tab, carried: Option<(&Arc<Command>, &Released
     save_string_opt(w, agent_tool.lock().unwrap().as_deref());
     ai.lock().unwrap().save(w);
     w.bool(tool_armed.load(Ordering::Acquire));
+    // From version 10 on, the terminal's token and its programs' resume reports: they go on using the token.
+    if crate::handover::written_version() >= 10 {
+        reports.lock().unwrap().save(w);
+    }
 }
 
 type Carried = (Arc<Command>, Released);
@@ -531,6 +558,7 @@ fn restore_tab(
         pane_signal: Arc::new(window_changes::WindowSignal::new()),
         reader_cache: Mutex::new(None),
         side: AtomicBool::new(false),
+        reports: Mutex::default(),
     };
     let current = restore_string_opt(r)?;
     let all = r.seq(64, |r| restore_command(r, &tab).map(|command| (command.id.clone(), Arc::new(command))))?;
@@ -555,6 +583,10 @@ fn restore_tab(
     tab.agent_tool = Mutex::new(restore_string_opt(r)?);
     tab.ai = Mutex::new(ai_help::Conversation::restore(r)?);
     tab.tool_armed = AtomicBool::new(r.bool()?);
+    // A terminal an older build opened has no token until its shell is a new one.
+    if version >= 10 {
+        tab.reports = Mutex::new(crate::program_resume::Reports::restore(r)?);
+    }
     Ok((Arc::new(tab), carried))
 }
 

@@ -2,6 +2,8 @@
 //! is not installed is listed greyed, never hidden), narrowed by what is typed, and where the new pane opens. The
 //! window draws it and starts the picked tool; this holds what is listed and what the keys do to it.
 
+use crate::field_paste;
+
 /// One configured agent tool as the picker lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentChoice {
@@ -46,6 +48,11 @@ impl AgentPicker {
     /// Adds typed text to the query. Control characters are not part of a name and are left out.
     pub fn type_text(&mut self, text: &str) {
         self.query.extend(text.chars().filter(|c| !c.is_control()));
+    }
+
+    /// The clipboard's text after the query; see [`field_paste::paste`].
+    pub fn paste(&mut self, text: &str) -> Result<bool, String> {
+        field_paste::paste(&mut self.query, &mut false, text, &field_paste::LINE)
     }
 
     /// Removes the query's last character; false when there was none.

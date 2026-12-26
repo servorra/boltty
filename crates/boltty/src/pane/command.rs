@@ -183,7 +183,12 @@ impl TerminalPane {
             .snapshot
             .as_ref()
             .is_some_and(|s| s.modes & MODE_ALT_SCREEN != 0);
-        pane_input::decide(&self.blocks["prompt"], alternate, sent_seq, line, &rules)
+        let decided =
+            pane_input::decide(&self.blocks["prompt"], alternate, sent_seq, line, &rules);
+        match &self.input {
+            Some(input) => input.model.after_handover(&self.blocks, decided),
+            None => decided,
+        }
     }
 
     fn input_aside(&self) -> Option<Aside> {
@@ -553,7 +558,8 @@ impl TerminalPane {
             return;
         };
         let typed = !chord.mods.ctrl && !chord.mods.alt && matches!(chord.key, Key::Char(_));
-        if typed {
+        // Ctrl+Space and Alt+Space are no keys of the input either.
+        if typed || chord.key == Key::Char(' ') {
             return;
         }
         cx.stop_propagation();

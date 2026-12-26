@@ -38,9 +38,48 @@ pub enum Item {
     AgentAccess,
     /// The pane's Classic mode: the shell's own prompt, no editing line, no agent support.
     ClassicMode,
+    /// Puts the running command on `restore_programs`, or takes it off.
+    StartAgain,
     Reset,
     ResetClear,
     ClosePane,
+}
+
+/// Whether the pane's running command starts again after a restart, and whether that can be changed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StartAgain {
+    /// The command as `restore_programs` holds it, when it has one line to hold.
+    pub command: Option<String>,
+    /// It is on the list.
+    pub on: bool,
+    /// Why it cannot go on the list.
+    pub why: Option<&'static str>,
+}
+
+impl StartAgain {
+    /// From the server's answer to `restore_program_check` and the list in the settings.
+    pub fn of(answer: &serde_json::Value, programs: &[String]) -> Self {
+        let command = answer["command"].as_str().map(str::to_owned);
+        let on = command.as_ref().is_some_and(|command| programs.contains(command));
+        let why = if on { None } else { answer["reason"].as_str().map(reason_text) };
+        // Without a command there is nothing to put on the list, whatever the answer.
+        let why = why.or((command.is_none() && !on).then(|| reason_text("line_unknown")));
+        StartAgain { command, on, why }
+    }
+}
+
+/// A reason of `restore_program_check` as the menu words it.
+fn reason_text(reason: &str) -> &'static str {
+    match reason {
+        "nothing_running" => "Nothing is running here.",
+        "agent" => "Agents come back by their Resume command.",
+        "several_lines" => "More than one line, so it cannot be saved.",
+        "control_character" => "It holds a control character, so it cannot be saved.",
+        "too_long" => "Longer than 256 bytes, so it cannot be saved.",
+        "secret" => "It holds a secret, so it is not saved.",
+        "list_full" => "The list already holds 32 programs.",
+        _ => "Boltty cannot tell how this was typed.",
+    }
 }
 
 /// A finished command block under the pointer.
@@ -64,6 +103,8 @@ pub struct Context {
     pub access: bool,
     /// The pane is Classic: no agent is started there and its agent access stays off.
     pub classic: bool,
+    /// The running command's place on Programs to start again; None when the server cannot say.
+    pub again: Option<StartAgain>,
 }
 
 /// One row: what it does, its label, the shortcut shown at its right end (empty for none), and whether it can act.
@@ -73,6 +114,8 @@ pub struct Row {
     pub label: &'static str,
     pub keys: &'static str,
     pub enabled: bool,
+    /// Why a greyed row cannot act, shown under it.
+    pub why: Option<&'static str>,
 }
 
 /// Rows drawn together, with a line between sections; some have a heading.
@@ -88,6 +131,7 @@ fn row(item: Item, label: &'static str, keys: &'static str, enabled: bool) -> Ro
         label,
         keys,
         enabled,
+        why: None,
     }
 }
 
@@ -153,6 +197,11 @@ pub fn sections(context: &Context) -> Vec<Section> {
         if context.classic { "On" } else { "Off" },
         true,
     ));
+    if let Some(again) = &context.again {
+        let state = if again.on { "On" } else { "Off" };
+        let row = row(Item::StartAgain, "Start this again after a restart", state, again.why.is_none());
+        tools.push(Row { why: again.why, ..row });
+    }
     sections.push(section(tools));
     sections.push(section(vec![
         row(Item::Reset, "Reset terminal", "", true),
@@ -399,6 +448,23 @@ mod tests {
         );
         assert_eq!(menu.sections()[2].heading, Some("This command"));
         assert_eq!(menu.row(14).map(|row| row.keys), Some("On"));
+    }
+
+    #[test]
+    fn start_again_follows_classic_mode_and_a_listed_command_is_never_greyed() {
+        let programs = ["make watch".to_owned()];
+        let row = |answer: serde_json::Value| {
+            let again = Some(StartAgain::of(&answer, &programs));
+            let menu = Menu::new(Context { again, ..Context::default() });
+            let rows: Vec<Row> = menu.sections().iter().flat_map(|section| section.rows.clone()).collect();
+            let at = rows.iter().position(|row| row.item == Item::ClassicMode).unwrap();
+            assert_eq!(rows[at + 1].item, Item::StartAgain);
+            (rows[at + 1].keys, rows[at + 1].enabled, rows[at + 1].why)
+        };
+        assert_eq!(row(json!({"command": "make", "reason": null})), ("Off", true, None));
+        assert_eq!(row(json!({"command": "make watch", "reason": "list_full"})), ("On", true, None));
+        assert_eq!(row(json!({"command": null, "reason": "nothing_running"})), ("Off", false, Some("Nothing is running here.")));
+        assert_eq!(row(json!({"command": "a", "reason": "secret"})), ("Off", false, Some("It holds a secret, so it is not saved.")));
     }
 
     #[test]

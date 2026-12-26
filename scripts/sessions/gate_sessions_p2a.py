@@ -22,7 +22,8 @@ Normal use:
   C1  new -d -s work -c DIR -- sh -c 'pwd; sleep 60': exit 0, stdout the id session_get gives; has work: exit 0, no
       output; capture work: a screen line equal to DIR
   C1b ls: alpha, beta, "build 2", one per line in tab order; under session_list all the unnamed tab first as
-      "(ID) TITLE" with the owner's title; ls --json equals the owner's session_list result
+      "(ID) TITLE" with the owner's title; ls --json equals the owner's session_list result with facts; without
+      facts that result has the id and the name (and a title under all), nothing else
   C1c rename alpha gamma: exit 0; rename beta gamma: exit 1 "boltty-cli: another session has that name"; kill gamma:
       exit 0, gamma gone, beta kept
   C1d detach beta while a window shows it: exit 0; the window's record has a detached-cover within 2 s
@@ -323,6 +324,9 @@ def c1b(suite: Suite, expect: Expect) -> None:
             first = h.tab()
             make(h.owner, "alpha", "beta", "build 2")
             listing = h.owner.call(3, "session_list")
+            # A caller that does not ask for the facts gets what it always got.
+            keys = {key for session in listing["sessions"] for key in session}
+            expect.equal(f"fields without facts ({value})", keys - {"title"}, {"tab_id", "name"})
             done = suite.cli(h, "ls")
             if value == "named":
                 expect.equal("ls", (done.returncode, done.stdout), (0, "alpha\nbeta\nbuild 2\n"))
@@ -334,7 +338,7 @@ def c1b(suite: Suite, expect: Expect) -> None:
                 parsed = json.loads(as_json.stdout)
             except ValueError:
                 parsed = as_json.stdout
-            expect.equal(f"ls --json ({value})", parsed, listing)
+            expect.equal(f"ls --json ({value})", parsed, h.owner.call(3, "session_list", facts=True))
 
 
 def c1c(suite: Suite, expect: Expect) -> None:
@@ -1323,6 +1327,17 @@ def s8(suite: Suite, expect: Expect) -> None:
             expect.equal(f"{bad}: in force", state_of(win.owner).get("effective"), "verbs_and_ask")
 
 
+def in_force(effective: str, pending: str | None) -> dict[str, Any]:
+    """What pane_commands_state answers; attach_forward_clipboard, which waits for a yes in the same way, is off and
+    stays off in these checks."""
+    return {
+        "effective": effective,
+        "pending": pending,
+        "forward_clipboard": False,
+        "forward_clipboard_pending": False,
+    }
+
+
 def s9(suite: Suite, expect: Expect) -> None:
     with suite.server_on({"pane_commands": "off"}) as h:
         p = shell_session(h, "p")
@@ -1335,25 +1350,25 @@ def s9(suite: Suite, expect: Expect) -> None:
         new = {"v": 4, "op": "session_new", "name": "n", "argv": ["sleep", "100"]}
         for value in ("verbs_and_ask", "verbs", "ask_every_time"):
             edit_config(h.owner, h.config_path, value)
-            expect.equal(f"edit to {value}", state_of(h.owner), {"effective": "off", "pending": value})
+            expect.equal(f"edit to {value}", state_of(h.owner), in_force("off", value))
             expect.equal(f"{value}: the pane", error_of(agent.call(new)), ("permission_denied", OFF))
             for label, who in (("pane", agent), ("setsid helper", helper)):
                 reply = who.call({"v": 3, "op": "pane_commands_confirm", "value": value})
                 expect.equal(f"{value}: confirm by the {label}", code_of(reply), "permission_denied")
             h.owner.call(3, "pane_commands_confirm", value=value)
-            expect.equal(f"{value}: confirmed", state_of(h.owner), {"effective": value, "pending": None})
+            expect.equal(f"{value}: confirmed", state_of(h.owner), in_force(value, None))
             edit_config(h.owner, h.config_path, "off")
-            expect.equal(f"{value} to off", state_of(h.owner), {"effective": "off", "pending": None})
+            expect.equal(f"{value} to off", state_of(h.owner), in_force("off", None))
         for tighter in ("verbs", "ask_every_time"):
             confirmed(h.owner, h.config_path, "verbs_and_ask")
             edit_config(h.owner, h.config_path, tighter)
-            expect.equal(f"verbs_and_ask to {tighter}", state_of(h.owner), {"effective": tighter, "pending": None})
+            expect.equal(f"verbs_and_ask to {tighter}", state_of(h.owner), in_force(tighter, None))
         for first, then in (("verbs", "ask_every_time"), ("ask_every_time", "verbs")):
             confirmed(h.owner, h.config_path, first)
             edit_config(h.owner, h.config_path, then)
-            expect.equal(f"{first} to {then}", state_of(h.owner), {"effective": first, "pending": then})
+            expect.equal(f"{first} to {then}", state_of(h.owner), in_force(first, then))
     with suite.server_on({"pane_commands": "verbs"}) as h:
-        expect.equal("a server started with verbs", state_of(h.owner), {"effective": "verbs", "pending": None})
+        expect.equal("a server started with verbs", state_of(h.owner), in_force("verbs", None))
 
 
 def s10(suite: Suite, expect: Expect) -> None:
@@ -1607,12 +1622,12 @@ def w6(suite: Suite, expect: Expect) -> None:
         expect.equal("buttons", labels, ["Keep \u201cNothing\u201d", "Allow"])
         win.click_control(win.buttons(group="pane-commands-loosen", label="Keep \u201cNothing\u201d")[0])
         expect.that(wait(lambda: win.config_values().get("pane_commands") == "off", 3), "Keep did not write off back")
-        expect.equal("after Keep", state_of(win.owner), {"effective": "off", "pending": None})
+        expect.equal("after Keep", state_of(win.owner), in_force("off", None))
         write_config(config, {"pane_commands": "verbs_and_ask"})
         need(wait(lambda: win.buttons(group="pane-commands-loosen", label="Allow"), 5), "no Allow the second time")
         win.click_control(win.buttons(group="pane-commands-loosen", label="Allow")[0])
         expect.that(
-            wait(lambda: state_of(win.owner) == {"effective": "verbs_and_ask", "pending": None}, 3),
+            wait(lambda: state_of(win.owner) == in_force("verbs_and_ask", None), 3),
             f"after Allow {state_of(win.owner)}",
         )
 
@@ -1635,7 +1650,7 @@ def w7(suite: Suite, expect: Expect) -> None:
         expect.that(
             wait(lambda: win.config_values().get("pane_commands") == "verbs_and_ask", 3), "the row did not write it"
         )
-        expect.equal("applied at once", state_of(win.owner), {"effective": "verbs_and_ask", "pending": None})
+        expect.equal("applied at once", state_of(win.owner), in_force("verbs_and_ask", None))
         write_config(Path(win.config_path), {"pane_commands": "off"})
         time.sleep(1)
         write_config(Path(win.config_path), {"pane_commands": "ask_every_time"})
@@ -1715,6 +1730,8 @@ FAULTS: dict[str, list[str]] = {
     "card-takes-keys": ["W2"],
     "keep-not-written": ["W6"],
     "settings-no-confirm": ["W7"],
+    "view-change-unseen": ["C1d", "W1"],
+    "question-keeps-keyboard": ["W2"],
 }
 
 

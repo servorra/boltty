@@ -13,15 +13,15 @@ use std::{
         Mutex,
         atomic::{AtomicBool, AtomicI32, Ordering},
     },
+    time::{Duration, Instant},
 };
 
 const INPUT: RawFd = libc::STDIN_FILENO;
 const OUTPUT: RawFd = libc::STDOUT_FILENO;
 
-/// What leaving writes after the client's own last byte: the alternate screen left, every mode the client may have
-/// turned on turned off again, colours and the cursor's shape reset, the cursor shown. CAN first ends any sequence a
-/// frame left half written.
-const RESTORE: &[u8] = b"\x18\x1b[0m\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1004l\x1b[?2004l\
+/// What leaving writes after [`keyboard_back`]: the alternate screen left, every mode the client may have turned on
+/// turned off again, colours and the cursor's shape reset, the cursor shown.
+const RESTORE: &[u8] = b"\x1b[0m\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1004l\x1b[?2004l\
 \x1b[?1l\x1b[0 q\x1b[?25h\x1b[?1049l";
 
 /// The terminal's settings before attaching and its file status flags, kept where the signal and panic paths reach
@@ -41,6 +41,66 @@ extern "C" fn on_signal(signal: libc::c_int) {
         RESIZED.store(true, Ordering::Release);
     } else {
         SIGNALLED.store(signal, Ordering::Release);
+    }
+}
+
+/// Whether the terminal holds keyboard flags the client pushed, and a modifyOtherKeys level it set.
+static FLAGS_PUSHED: AtomicBool = AtomicBool::new(false);
+static OTHER_KEYS_SET: AtomicBool = AtomicBool::new(false);
+/// Whether the client ever asked the terminal for either.
+static KEYBOARD_ASKED: AtomicBool = AtomicBool::new(false);
+/// The planted fault `attach-keys-left`: the terminal keeps the pane's keyboard mode on every way out.
+pub(super) static KEYS_LEFT: AtomicBool = AtomicBool::new(false);
+/// How long leaving waits for the terminal to read what is queued before it is dropped, when a keyboard mode the
+/// client asked for may be in it: dropping that would leave the client's undoing one step too many.
+const KEYBOARD_WAIT: Duration = Duration::from_secs(1);
+
+/// The bytes leaving starts with: CAN, which ends any sequence a frame left half written, then what undoes the
+/// keyboard mode the client asked for. The flags are popped, never set to 0: the terminal's shell may have its own.
+/// That happens on the alternate screen, where they were pushed, since some terminals keep them per screen.
+fn keyboard_back() -> Vec<u8> {
+    let mut bytes = b"\x18".to_vec();
+    if KEYS_LEFT.load(Ordering::Acquire) {
+        return bytes;
+    }
+    if FLAGS_PUSHED.load(Ordering::Acquire) {
+        bytes.extend_from_slice(KeyboardStep::Pop.bytes().as_slice());
+    }
+    if OTHER_KEYS_SET.load(Ordering::Acquire) {
+        bytes.extend_from_slice(KeyboardStep::OtherKeys(0).bytes().as_slice());
+    }
+    bytes
+}
+
+/// One change of the terminal's keyboard mode.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum KeyboardStep {
+    /// Kitty's flags pushed on the terminal's stack.
+    Push(u8),
+    /// The flags the client pushed taken off again.
+    Pop,
+    /// xterm's modifyOtherKeys; 0 gives the terminal its own level back.
+    OtherKeys(u8),
+}
+
+impl KeyboardStep {
+    fn bytes(self) -> Vec<u8> {
+        match self {
+            Self::Push(flags) => format!("\x1b[>{flags}u").into_bytes(),
+            Self::Pop => b"\x1b[<u".to_vec(),
+            Self::OtherKeys(0) => b"\x1b[>4m".to_vec(),
+            Self::OtherKeys(level) => format!("\x1b[>4;{level}m").into_bytes(),
+        }
+    }
+
+    /// Notes that the terminal has been sent this whole step, for every way out.
+    fn sent(self) {
+        KEYBOARD_ASKED.store(true, Ordering::Release);
+        match self {
+            Self::Push(_) => FLAGS_PUSHED.store(true, Ordering::Release),
+            Self::Pop => FLAGS_PUSHED.store(false, Ordering::Release),
+            Self::OtherKeys(level) => OTHER_KEYS_SET.store(level != 0, Ordering::Release),
+        }
     }
 }
 
@@ -124,7 +184,8 @@ pub(super) fn restore_after(way: Way, line: &str) {
     // The restore and the last line go as one piece while the terminal is still raw, so `\r\n` is written as it is.
     // SAFETY: the saved values are the terminal's own from before.
     unsafe { libc::fcntl(OUTPUT, libc::F_SETFL, flags | libc::O_NONBLOCK) };
-    let mut bytes = RESTORE.to_vec();
+    let mut bytes = keyboard_back();
+    bytes.extend_from_slice(RESTORE);
     if !line.is_empty() {
         bytes.extend_from_slice(format!("{line}\r\n").as_bytes());
     }
@@ -140,10 +201,12 @@ fn write_all_blocking(bytes: &[u8]) {
 
 /// Writes `all` whole. With `drop_stale`, the first time the terminal takes no more, the output queued for it is
 /// dropped (frames it has not read yet, made useless by leaving) and `all` is written again from its start, since
-/// the drop may have taken its first part too; CAN at the start of [`RESTORE`] ends a sequence the drop cut. So
-/// leaving does not wait for a slow reader to catch up.
+/// the drop may have taken its first part too; CAN at its start ends a sequence the drop cut. So leaving does not wait
+/// for a slow reader to catch up, except for [`KEYBOARD_WAIT`] when the client changed the keyboard mode.
 fn write_all(all: &[u8], mut drop_stale: bool) {
     let mut bytes = all;
+    let patience = if KEYBOARD_ASKED.load(Ordering::Acquire) { KEYBOARD_WAIT } else { Duration::ZERO };
+    let drop_from = Instant::now() + patience;
     while !bytes.is_empty() {
         // SAFETY: writes from a live slice.
         let n = unsafe { libc::write(OUTPUT, bytes.as_ptr().cast(), bytes.len()) };
@@ -154,7 +217,7 @@ fn write_all(all: &[u8], mut drop_stale: bool) {
         let error = io::Error::last_os_error();
         match error.kind() {
             io::ErrorKind::Interrupted => {}
-            io::ErrorKind::WouldBlock if drop_stale => {
+            io::ErrorKind::WouldBlock if drop_stale && Instant::now() >= drop_from => {
                 drop_stale = false;
                 // SAFETY: discards output queued on the client's own terminal.
                 unsafe { libc::tcflush(OUTPUT, libc::TCOFLUSH) };
@@ -175,8 +238,10 @@ struct Piece {
     /// The screen row it draws, or None for the trailing cursor and mode bytes.
     row: Option<usize>,
     bytes: Vec<u8>,
-    /// Sent even when a newer frame comes first: a program's copy passed on.
+    /// Sent even when a newer frame comes first: a program's copy passed on, a keyboard mode.
     keep: bool,
+    /// The keyboard step it is.
+    keyboard: Option<KeyboardStep>,
 }
 
 /// Sends frames to the terminal without blocking. It knows the rows the terminal has whole, so a frame sends only
@@ -188,6 +253,8 @@ pub(super) struct Writer {
     queue: VecDeque<Piece>,
     /// How much of the front piece is written.
     written: usize,
+    /// The keyboard mode last asked for: Kitty's flags and the modifyOtherKeys level.
+    keyboard: (u8, u8),
     /// The planted fault `attach-queues-frames`: every frame is queued in full and nothing is dropped.
     pub(super) keep_all: bool,
 }
@@ -207,15 +274,31 @@ impl Writer {
         }
         for (row, bytes) in rows.into_iter().enumerate() {
             if self.keep_all || self.shown[row].as_ref() != Some(&bytes) {
-                self.queue.push_back(Piece { row: Some(row), bytes, keep: false });
+                self.queue.push_back(Piece { row: Some(row), bytes, keep: false, keyboard: None });
             }
         }
-        self.queue.push_back(Piece { row: None, bytes: tail, keep: false });
+        self.queue.push_back(Piece { row: None, bytes: tail, keep: false, keyboard: None });
     }
 
     /// Queues the client's own sequence that no newer frame may drop (a program's copy passed on).
     pub(super) fn keep(&mut self, bytes: Vec<u8>) {
-        self.queue.push_back(Piece { row: None, bytes, keep: true });
+        self.queue.push_back(Piece { row: None, bytes, keep: true, keyboard: None });
+    }
+
+    /// Asks the terminal for the keyboard mode `flags` (Kitty's) and `other` (modifyOtherKeys), unless it was asked
+    /// for already. Values the protocols do not have are cut to those they do.
+    pub(super) fn keyboard(&mut self, flags: u8, other: u8) {
+        let (flags, other) = (flags & 31, other.min(2));
+        let (old_flags, old_other) = std::mem::replace(&mut self.keyboard, (flags, other));
+        let mut steps = Vec::new();
+        if flags != old_flags {
+            steps.extend((old_flags != 0).then_some(KeyboardStep::Pop));
+            steps.extend((flags != 0).then_some(KeyboardStep::Push(flags)));
+        }
+        steps.extend((other != old_other).then_some(KeyboardStep::OtherKeys(other)));
+        for step in steps {
+            self.queue.push_back(Piece { row: None, bytes: step.bytes(), keep: true, keyboard: Some(step) });
+        }
     }
 
     /// Forgets what the terminal shows, so the next frame draws every row (after the terminal was cleared).
@@ -238,6 +321,9 @@ impl Writer {
                     if let Some(slot) = self.shown.get_mut(row) {
                         *slot = bytes;
                     }
+                }
+                if let Some(step) = piece.keyboard {
+                    step.sent();
                 }
                 self.queue.pop_front();
                 self.written = 0;
@@ -269,6 +355,9 @@ impl Writer {
         if self.keep_all {
             for piece in self.queue.drain(..) {
                 write_all_blocking(&piece.bytes[self.written..]);
+                if let Some(step) = piece.keyboard {
+                    step.sent();
+                }
                 self.written = 0;
             }
         }

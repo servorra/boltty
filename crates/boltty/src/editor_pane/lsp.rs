@@ -18,6 +18,7 @@ use std::{
 use boltty_editor::Language;
 use boltty_lsp::{Answer, Client, CodeAction, FileEdit, Location, Pending, ServerConfig};
 use boltty_state::editor_config::{EditorSettings, LanguageServer};
+use boltty_state::field_paste::{LINE, paste};
 use gpui::{
     AnyElement, Context, FontWeight, HighlightStyle, IntoElement, ParentElement, Styled,
     StyledText, Task, Window, anchored, deferred, div, point, px,
@@ -27,6 +28,7 @@ use serde_json::json;
 use super::{EditorView, SCREEN, escaped, language_name};
 use crate::control_record::RoundedSurface;
 use crate::{
+    clipboard_text,
     control_look::paint,
     controls::{Control, Group, Kind},
     icons::Icon,
@@ -43,6 +45,10 @@ const RESTART_SHOWN: Duration = Duration::from_millis(500);
 const COMPLETION_ROWS: usize = 12;
 /// Control ids, per editor slot: 100 each.
 const LSP_IDS: u32 = 26_000;
+/// Among the popups' ids: the rename field, and the code actions with the most of them shown.
+const RENAME_ID: u32 = 25;
+const ACTION_IDS: u32 = 30;
+const ACTION_ROWS: usize = 10;
 const COMPLETION_GROUP: Group = Group::vertical("editor-completion");
 const ACTIONS_GROUP: Group = Group::vertical("editor-code-actions");
 const PROBLEMS_GROUP: Group = Group::vertical("editor-problems");
@@ -330,6 +336,8 @@ pub(super) struct LspView {
     actions: Option<Actions>,
     format: Option<Format>,
     server_card: bool,
+    /// The code actions were open at the last frame.
+    actions_drawn: bool,
     /// The missing-server notice was closed in this pane.
     notice_closed: bool,
     /// The editor bar's newest notice ("Formatting timed out").
@@ -845,6 +853,9 @@ impl EditorView {
                     rename.all = false;
                 }
                 "ctrl+a" => rename.all = true,
+                "ctrl+v" | "ctrl+shift+v" if rename.pending.is_none() => {
+                    self.notice = paste(&mut rename.text, &mut rename.all, &clipboard_text::read(cx), &LINE).err();
+                }
                 "enter" if rename.pending.is_none() => {
                     let tab = &self.tabs[self.active];
                     if let Some(client) = &tab.lsp.client {
@@ -895,20 +906,7 @@ impl EditorView {
             }
         }
         if chord == "escape" {
-            let open = self.lsp.completion.is_some()
-                || self.lsp.hover.is_some()
-                || self.lsp.signature.is_some()
-                || self.lsp.error_card.is_some()
-                || self.lsp.actions.is_some()
-                || self.lsp.server_card
-                || self.lsp.peek;
-            self.lsp.completion = None;
-            self.lsp.hover = None;
-            self.lsp.signature = None;
-            self.lsp.error_card = None;
-            self.lsp.actions = None;
-            self.lsp.server_card = false;
-            self.lsp.peek = false;
+            let open = self.lsp_escape();
             if open {
                 cx.notify();
             }
@@ -997,6 +995,44 @@ impl EditorView {
             }
             _ => false,
         }
+    }
+
+    /// Called before each frame, since a click gives the keyboard to the rename field and to a code action. The code
+    /// gets it back from the field at once, because the field's text comes through the code's input, and from an
+    /// action when the menu is gone; else the next keys would go to the terminal.
+    pub fn settle_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self.lsp.actions.as_ref().is_some_and(|actions| !actions.items.is_empty());
+        let gone = std::mem::replace(&mut self.lsp.actions_drawn, open) && !open;
+        let ids = LSP_IDS + 100 * self.slot + 60;
+        let (field, actions) = (ids + RENAME_ID, ids + ACTION_IDS);
+        if (self.kit.has_focus_in(field..field + 1, window)
+            || gone && self.kit.has_focus_in(actions..actions + ACTION_ROWS as u32, window))
+            && !self.faults.is("editor-popup-keeps-keyboard")
+        {
+            window.focus(&self.focus, cx);
+        }
+    }
+
+    /// Closes the rename field, else every popup and card of the language server. False when none was open.
+    pub(super) fn lsp_escape(&mut self) -> bool {
+        if self.lsp.rename.take().is_some() {
+            return true;
+        }
+        let open = self.lsp.completion.is_some()
+            || self.lsp.hover.is_some()
+            || self.lsp.signature.is_some()
+            || self.lsp.error_card.is_some()
+            || self.lsp.actions.is_some()
+            || self.lsp.server_card
+            || self.lsp.peek;
+        self.lsp.completion = None;
+        self.lsp.hover = None;
+        self.lsp.signature = None;
+        self.lsp.error_card = None;
+        self.lsp.actions = None;
+        self.lsp.server_card = false;
+        self.lsp.peek = false;
+        open
     }
 
     /// Text typed while the rename field is open goes into it; true when it did.
@@ -1535,8 +1571,8 @@ impl EditorView {
         };
         let language = language_name(tab.editor.language());
         let text = format!(
-            "No language server for {language}, so no completions, errors or rename; colours still work. \
-             Install {command} and put it on PATH, or set its command in Settings."
+            "No language server for {language}, so no completions, errors or rename; colours, folding and the \
+             outline still work. Install {command} and put it on PATH, or set its command in Settings."
         );
         let ids = LSP_IDS + 100 * self.slot + 10;
         let settings = cx.entity();
@@ -1688,7 +1724,7 @@ impl EditorView {
         let above = point(caret.x, caret.y - px(line * 1.6));
         let mut out = Vec::new();
         let card = |content: gpui::Div, width: f32, colors: &boltty_state::themes::Colors| {
-            content
+            crate::popover::keeps_mouse(content)
                 .w(px(width))
                 .flex()
                 .flex_col()
@@ -1884,7 +1920,7 @@ impl EditorView {
         // Rename.
         if let Some(rename) = &self.lsp.rename {
             let caret_colour = paint(self.colors.foreground, 1.0);
-            let field = Control::new(Kind::Field, ids + 25, "Rename")
+            let field = Control::new(Kind::Field, ids + RENAME_ID, "Rename")
                 .group(RENAME_GROUP)
                 .field_text(rename.text.clone())
                 .content(
@@ -1921,11 +1957,11 @@ impl EditorView {
             .filter(|actions| !actions.items.is_empty())
         {
             let mut menu = div().relative();
-            for (index, action) in actions.items.iter().enumerate().take(10) {
+            for (index, action) in actions.items.iter().enumerate().take(ACTION_ROWS) {
                 let entity = cx.entity();
                 let control = Control::new(
                     Kind::MenuItem,
-                    ids + 30 + index as u32,
+                    ids + ACTION_IDS + index as u32,
                     escaped(&action.title),
                 )
                 .group(ACTIONS_GROUP)

@@ -25,7 +25,7 @@ use std::{
 
 use boltty_api::Client;
 use boltty_client::lifecycle;
-use boltty_state::keys::{Chord, Key, Mods};
+use boltty_state::keys::Key;
 use gpui::{
     AnyElement, App, Context, FontWeight, IntoElement, KeyDownEvent, ParentElement, Styled, Task,
     Window, div, px,
@@ -552,6 +552,10 @@ impl MainWindow {
     fn apply_reconnect(&mut self, back: Back, window: &mut Window, cx: &mut Context<Self>) {
         match back {
             Back::Same { client, sized, links } => {
+                self.server_answers_again();
+                if self.kit.record().faults().is("gap-notice-stays") {
+                    self.notice = Some("reading the workspace: Connection closed".to_owned());
+                }
                 self.windows.own = client.window().or(self.windows.own.take());
                 self.use_client(client, cx);
                 let mut linked = Vec::new();
@@ -573,6 +577,7 @@ impl MainWindow {
                 cx.notify();
             }
             Back::Unfinished(client) => {
+                self.server_answers_again();
                 self.name_as_before(&client);
                 self.use_client(client, cx);
                 self.relink_panes(window, cx);
@@ -584,6 +589,37 @@ impl MainWindow {
                 cx.notify();
             }
             Back::Nobody => {}
+        }
+    }
+
+    /// The server the window took for stopped answers after all: it did not for longer than a request waits, or it
+    /// started afresh in the same process, ending its shells, and restored its tabs before it listened. The planted
+    /// fault `lost-stays-lost` leaves it at that.
+    fn server_answers_again(&mut self) {
+        if !self.server.lost || self.kit.record().faults().is("lost-stays-lost") {
+            return;
+        }
+        self.server.lost = false;
+        if self.notice.as_deref() == Some(LOST_TEXT) {
+            self.notice = None;
+        }
+    }
+
+    /// Whether the window's connection has closed and its reconnect is still to come: what the window reads for itself
+    /// fails then, is read again on the new connection, and is no news. A server that does not come back is, and
+    /// [`Self::apply_reconnect`] says it.
+    pub(super) fn reconnect_due(&self) -> bool {
+        self.client.is_closed() && !self.server.lost
+    }
+
+    /// Called before each frame: something the person asked for that met a closing connection says so in words of its
+    /// own. Whether the server still did it is not known.
+    pub(super) fn settle_notice(&mut self) {
+        if self.server.lost || self.kit.record().faults().is("gap-notice-stays") {
+            return;
+        }
+        if let Some(said) = self.notice.as_deref().and_then(crate::pane::cut_off) {
+            self.notice = Some(said);
         }
     }
 
@@ -742,6 +778,45 @@ impl MainWindow {
         self.after_change(window, cx);
     }
 
+    /// For a window whose last tab went and took the session server with it, with unsaved files still in its editors:
+    /// joins the server that answers now, else starts one, and opens a shell in the folder of the lost one. A server
+    /// another window started meanwhile keeps its shells.
+    pub(super) fn shell_on_next_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.server.busy = true;
+        let (socket, config, overrides) = (self.server.socket.clone(), self.config_file.clone(), self.overrides);
+        cx.spawn_in(window, async move |this, cx| {
+            let next = cx
+                .background_executor()
+                .spawn(async move {
+                    match lifecycle::running(&socket)? {
+                        Some(server) => {
+                            let hello = server.client.exchange(3, "hello", &json!({})).map_err(|e| e.message)?;
+                            Ok((server.client, hello))
+                        }
+                        None => lifecycle::start(&socket, config.as_deref(), overrides),
+                    }
+                })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.server.busy = false;
+                match next {
+                    Ok((client, hello)) => {
+                        this.name_as_before(&client);
+                        // The new server counts its panes from the start again: one of the old server's must not stand in
+                        // for the new pane of the same name.
+                        this.panes.clear();
+                        this.worktrees.spawn_cwd = this.last_folder.clone();
+                        this.adopt_server(client, &hello, window, cx);
+                        this.worktrees.spawn_cwd = None;
+                    }
+                    Err(why) => this.notice = Some(format!("starting the session server: {why}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// One new tab on a server without tabs, under the windows' startup lock, so two windows open one between them.
     fn first_tab_on_new_server(
         &mut self,
@@ -879,7 +954,7 @@ impl MainWindow {
             let outcome = cx
                 .background_executor()
                 .spawn(async move {
-                    let restarted = boltty_client::servers::restart_at(&socket, &name, false, config.as_deref())?;
+                    let restarted = boltty_client::servers::restart_at(&socket, &name, Default::default(), config.as_deref())?;
                     let back = lifecycle::running(&socket).map_err(|why| vec![why])?;
                     Ok::<_, Vec<String>>((restarted, back.map(|server| server.client)))
                 })
@@ -912,6 +987,7 @@ impl MainWindow {
 
     /// Update the session server, from the palette or the app menu: the server moves to the installed build and keeps
     /// its shells, or says why not; with `keep_shells_on_upgrade` off it says how many would end, and the window asks.
+    /// An older server that would lose commands `boltty-cli run` started is not updated while there are any.
     pub(super) fn update_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.asking() || self.server.busy {
             return;
@@ -926,10 +1002,18 @@ impl MainWindow {
         cx.notify();
         let (client, socket, pid) = (self.client.clone(), self.server.socket.clone(), self.server.pid);
         let window_only = self.kit.record().faults().is("question-counts-window");
+        let command = format!("{} update-server", boltty_client::servers::cli_for(&self.instance.name));
         cx.spawn_in(window, async move |this, cx| {
             let outcome = cx
                 .background_executor()
                 .spawn(async move {
+                    match boltty_client::runs::lost_by_update(&socket) {
+                        Ok(None) => {}
+                        Ok(Some(reason)) => {
+                            return Updated::Failed(format!("{reason} {}", boltty_client::runs::go_ahead(&command)));
+                        }
+                        Err(why) => return Updated::Failed(why),
+                    }
                     let image = client.exchange(3, "hello", &json!({})).map(|hello| hello["image"].clone()).unwrap_or_default();
                     match client.exchange(3, "update_server", &json!({})) {
                         Ok(_) => Updated::Kept(wait_back(&socket, pid, &image)),
@@ -1100,20 +1184,7 @@ impl MainWindow {
         if self.server_ask.is_none() {
             return false;
         }
-        // A button takes Space, which the window's chords leave out: it is the plain space here.
-        let modifiers = &event.keystroke.modifiers;
-        let chord = chord_of(&event.keystroke).or_else(|| {
-            (event.keystroke.key == "space").then(|| {
-                Chord::new(
-                    Mods {
-                        ctrl: modifiers.control,
-                        shift: modifiers.shift,
-                        alt: modifiers.alt,
-                    },
-                    Key::Char(' '),
-                )
-            })
-        });
+        let chord = chord_of(&event.keystroke);
         let plain = chord.filter(|chord| !chord.mods.ctrl && !chord.mods.alt);
         match plain.map(|chord| chord.key) {
             Some(Key::Escape) => {
@@ -1211,7 +1282,7 @@ impl MainWindow {
             });
             self.kit.build(SCREEN, control, window, cx)
         });
-        let card = div()
+        let card = crate::popover::keeps_mouse(div())
             .relative()
             .flex()
             .flex_col()

@@ -36,7 +36,8 @@ tool "Pi" running `pi`, a link to cat on the window's PATH, agent_pane_access re
                          pane's grid has fewer rows and fewer columns.
   L7  line-height        Appearance, Line height 1.5: fewer rows, the same columns.
   L8  cell-width         Appearance, Cell width 1.5: fewer columns, the same rows.
-  L9  notify-after       General, Notify after 2 (from 10): `sleep 1` gives no notice within 3 s of its end, then
+  L9  notify-after       In a tab that is not in front (the focused terminal gives no notice, docs/getting-started.md).
+                         General, Notify after 2 (from 10): `sleep 1` gives no notice within 3 s of its end, then
                          `sleep 3` gives one within 2 s of its end. The notice is the main window's "notice" landmark
                          (a nonzero box). Before the change, `sleep 3` gives none.
   L10 agent-access       Agents, New agent panes "Off": Ctrl+Shift+G, then Return in the picker, opens a new pane whose
@@ -491,6 +492,20 @@ def grid_change(win, path, number, act, key, value, relation, words):
 
 
 def l9_notify(win, path):
+    """L9 in a second tab of its own, closed again: the later checks look at the first."""
+    # A command in the focused terminal gives no notice (docs/getting-started.md), so a second tab takes the focus.
+    win.new_tab()
+    time.sleep(1.5)
+    try:
+        notify_after(win, path)
+    finally:
+        close_settings(win)
+        win.owner.call(1, "close_tab", tab_id=win.pane_of(1))
+        until(lambda: len(win.workspace()["groups"]) == 1, "the second tab closed", 5)
+        time.sleep(1.0)
+
+
+def notify_after(win, path):
     def notice_shown():
         box = landmark(win, "notice")
         return bool(box) and box != ABSENT

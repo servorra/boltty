@@ -23,6 +23,8 @@ libc = "=0.2.191"
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 base64 = "=0.23.1"
+# SHA-256 of the programs' resume reports (OSC 7577), the version oo7 already brings. MIT OR Apache-2.0.
+sha2 = "=0.11.0"
 
 # Linux links the system libsqlite3 (Fedora rule); other platforms bundle it, and so does the static musl build
 # (scripts/build-programs.sh --static), which has no shared library to link.

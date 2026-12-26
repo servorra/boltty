@@ -17,10 +17,10 @@ const USAGE: &str = "usage: boltty-cli [--instance NAME] COMMAND
   instance list|new|remove|profile|enable|disable: the session server instances (--instance NAME picks one for any command)
   windows [--json] | windows move SESSION ID|new | windows merge ID | windows end ID: the server's windows
   connect HOST [SESSION]: a window for the session server on HOST, over ssh (SESSION shown first); without a display, its version, pid and pane count, or SESSION attached in this terminal
-  update-server [--end-shells] [--socket PATH]: move the session server to the installed build, keeping its shells
+  update-server [--end-shells] [--drop-runs] [--socket PATH]: move the session server to the installed build, keeping its shells
   attach [NAME] [-d] [--socket PATH]: show a session in this terminal (no name: the picker)
-  new [-d] [-s NAME] [-c DIR] [-- COMMAND...]: a new session; has, ls, rename, kill, detach, send, capture, wait, close, switch, access
-  run SESSION [--new] [-c DIR] [-t SECONDS] [--no-wait] (-- COMMAND... | -): run a command in a runner session and wait for it; --result SESSION
+  new [-d] [-s NAME] [-c DIR] [--size WxH] [-- COMMAND...]: a new session; has, ls, value, rename, kill, detach, send, capture, wait, close, switch, access
+  run SESSION [--new [--size WxH]] [-c DIR] [-t SECONDS] [--no-wait] (-- COMMAND... | -): run a command in a runner session and wait for it; --result SESSION [ID]
   history [path|list|search|show|export|delete|clear]: saved command history
   agent [--tab] NAME [DIR]: start an agent tool in a new pane (--list shows them)
   mcp [--socket PATH] [--config PATH] [--post-ai]: the agent-only MCP server

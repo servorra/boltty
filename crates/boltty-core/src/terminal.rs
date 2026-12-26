@@ -157,6 +157,8 @@ struct Observer {
     prompt_waiting: bool,
     /// Notifications the program sent (OSC 9 or OSC 777 notify), title and body, not yet taken by the tab.
     notices: Vec<(String, String)>,
+    /// Resume reports a program sent (OSC 7577), what follows `7577;`, until the tab takes them with the same output.
+    reports: Vec<Vec<u8>>,
     /// The last prompt's A mark said `redraw=1`: the shell draws its prompt line again after a resize (bash's
     /// readline and zsh's line editor do, from the row the cursor is on), so a resize clears that line first.
     prompt_redraws: bool,
@@ -319,6 +321,10 @@ impl Observer {
             if self.notices.len() < MAX_PENDING_NOTICES {
                 self.notices.push(notice);
             }
+            return;
+        }
+        if params.first() == Some(&b"7577".as_slice()) {
+            self.reports.push(params[1..].join(&b';'));
             return;
         }
         if params.first() == Some(&b"7".as_slice()) {
@@ -510,6 +516,10 @@ impl Terminal {
     /// The window title the program set last (OSC 0 or 2), unmasked; None when it set none or reset it.
     pub(crate) fn title(&self) -> Option<String> {
         self.title.lock().unwrap().clone()
+    }
+    /// The resume reports the program sent since the last call, as they came.
+    pub(crate) fn take_reports(&mut self) -> Vec<Vec<u8>> {
+        std::mem::take(&mut self.observer.reports)
     }
     /// The notifications the program sent since the last call, title and body, unmasked: the caller masks them.
     pub(crate) fn take_notices(&mut self) -> Vec<(String, String)> {
@@ -1235,6 +1245,13 @@ impl Terminal {
             block_id: b.block_id.clone(), complete: b.complete, exit_code: b.exit_code, duration_ms: b.duration_ms,
             focused_tab_at_completion: b.focused_tab_at_completion.clone(),
         }).collect()
+    }
+    /// The command line of the last block and from when to when it ran, in Unix milliseconds, once the shell's marks
+    /// ended it.
+    pub(crate) fn last_command(&self) -> Option<(&str, std::ops::Range<i64>)> {
+        let block = self.observer.blocks.back().filter(|block| block.complete && self.observer.active.is_none())?;
+        let ended = block.started_unix_ms.saturating_add(i64::try_from(block.duration_ms?).ok()?);
+        Some((block.command.as_deref()?, block.started_unix_ms..ended))
     }
     /// The command line of the block running now, the innermost one when a shell runs inside another's command. None
     /// when no block is open or its command is not known. Copies no block's output, which `blocks` does.

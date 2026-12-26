@@ -9,12 +9,12 @@ use std::{
     time::Duration,
 };
 
-use boltty_edit::{Document, HunkState, Location, Selection};
+use boltty_edit::{Document, HunkState, Location, Selection, with_line_ends};
 use crossterm::{
     cursor::Show,
     event::{self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
     execute,
-    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
+    terminal::{disable_raw_mode, enable_raw_mode, Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen},
 };
 use ratatui::{
     backend::{CrosstermBackend, TestBackend},
@@ -128,11 +128,12 @@ fn interactive(editor: &mut Editor) -> Result<(), String> {
     let _signals = platform::SignalGuard::install()?;
     let _guard = TerminalGuard;
     enable_raw_mode().map_err(|e| e.to_string())?;
-    execute!(io::stdout(), EnterAlternateScreen, EnableBracketedPaste)
+    // Cleared here, not with Terminal::clear, which first asks the terminal where its cursor is and fails after two
+    // seconds on one that does not answer.
+    execute!(io::stdout(), EnterAlternateScreen, EnableBracketedPaste, Clear(ClearType::All))
         .map_err(|e| e.to_string())?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))
         .map_err(|e| e.to_string())?;
-    terminal.clear().map_err(|e| e.to_string())?;
     loop {
         match platform::take_signal() {
             0 => (),
@@ -162,6 +163,7 @@ fn interactive(editor: &mut Editor) -> Result<(), String> {
                 }
             }
             Event::Paste(text) if !editor.confirm => {
+                let text = with_line_ends(&text, editor.newline());
                 if let Some(query) = &mut editor.find { query.push_str(&text); }
                 else if let Err(e) = editor.replace(&text) { editor.status = e; }
             }
@@ -174,6 +176,11 @@ impl Editor {
     fn range(&self) -> Range<usize> {
         let s = self.doc.selection();
         s.anchor.min(s.cursor)..s.anchor.max(s.cursor)
+    }
+
+    /// The line end Enter and a paste put into the file.
+    fn newline(&self) -> &'static str {
+        if self.doc.text().contains("\r\n") { "\r\n" } else { "\n" }
     }
 
     fn replace(&mut self, text: &str) -> Result<(), String> {
@@ -245,8 +252,7 @@ impl Editor {
             }
             KeyCode::Tab => self.replace("\t")?,
             KeyCode::Enter => {
-                let newline = if self.doc.text().contains("\r\n") { "\r\n" } else { "\n" };
-                self.replace(newline)?;
+                self.replace(self.newline())?;
             }
             KeyCode::Backspace | KeyCode::Delete => {
                 let mut range = self.range();
@@ -464,8 +470,9 @@ fn render(frame: &mut Frame<'_>, editor: &Editor) {
 }
 
 fn capture(editor: &Editor, path: PathBuf) -> Result<(), String> {
-    let mut terminal = Terminal::new(TestBackend::new(80, 24)).map_err(|e| e.to_string())?;
-    terminal.draw(|frame| render(frame, editor)).map_err(|e| e.to_string())?;
+    // The test backend draws into memory, so neither call can fail.
+    let Ok(mut terminal) = Terminal::new(TestBackend::new(80, 24));
+    let Ok(_) = terminal.draw(|frame| render(frame, editor));
     let buffer = terminal.backend().buffer();
     let mut output = String::new();
     for y in 0..24 {

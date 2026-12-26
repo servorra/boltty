@@ -79,7 +79,8 @@ popover object while it is open.
   Post-AI mode) and `⋯` on quiet blocks, `Copy`, `Rerun` and `Ask agent` on cards; written only on the pane that last
   had the keyboard. While the Editor command input shows, landmark `command-input` (index 0, on the pane that last
   had the keyboard) has the input's box and the fields `"takes_keys"` (true while the input takes the keys),
-  `"aside"` (null while it takes them, else `"running"`, `"full-screen"`, `"no-marks"` or `"secret"`), `"text"` (the
+  `"aside"` (null while it takes them, else `"running"`, `"full-screen"`, `"no-marks"`, `"secret"` or
+  `"shell-search"`), `"aside_text"` (the words drawn in its place then, else null), `"text"` (the
   input's text, lines joined with `\n`) and `"ghost"` (the grey ghost text after the caret, `""` when there is none);
   `scripts/repl-input/gate_repl_input.py` reads it. The input's fact chips are landmarks `input-chip`
   (index the pane's reading-order place x 4, plus 0 folder, 1 branch, 2 shell) with the fields `"kind"` (`folder`,
@@ -244,6 +245,8 @@ page's rows follow as controls. Everything below is new for G4 unless marked Y26
 - **`visible`** (every control of the `settings` screen): true when the control's whole box is inside the body (below
   the header, above the panel's bottom edge). A control scrolled out still has its line, with the box it would have,
   and `visible: false`; Tab to it scrolls it into view. A gate scrolls with the wheel (X buttons 4 and 5) and reads again.
+- **`popover-input` landmark**: the line typed into in the palette, the host picker and the agent picker; its `"text"` is
+  what was typed, empty while the placeholder shows.
 - **`error-banner` landmark**: `{"record":"landmark","name":"error-banner","index":0,"box":[x,y,w,h],"text":TEXT}`;
   the box is `[0,0,0,0]` and `text` empty when no banner is shown. `text` is the words on screen, such as
   `config.xml line 4: unexpected end of element`. Landmarks may carry `text` from now on.

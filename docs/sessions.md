@@ -75,7 +75,7 @@ boltty-cli --instance agents run build --new -- make
 boltty-cli --instance agents capture build
 ```
 
-A driver may use every session command (`new`, `ls`, `has`, `rename`, `send`, `capture`, `wait`, `detach`, `run`,
+A driver may use every session command (`new`, `ls`, `has`, `value`, `rename`, `send`, `capture`, `wait`, `detach`, `run`,
 `kill`) and may start the server when it is stopped, and nothing else: no `server stop`, no profile, no AI help,
 no windows. It must still be in a live pane: a program that left its pane, or whose pane closed, gets nothing.
 A connection belongs to the program that opened it: when that program ends or its pane closes, the connection is refused
@@ -87,6 +87,21 @@ With such a server one case is not told apart: a program that left its pane's se
 took it over when the pane's first program ended still counts as in that pane. Update every instance to close it.
 Driving does not pass through: `c` driving `b` driving `a` does not let `c` drive `a`. Taking an instance off
 `driven_from` takes effect at once, also for a connection already open.
+
+### Values on a session
+
+A script that manages sessions can keep small notes on them, such as which conversation or task a session belongs to:
+
+```sh
+boltty-cli value build task 1234
+boltty-cli value build task          # prints 1234
+boltty-cli value build task ""       # takes it away
+```
+
+A key has 1 to 64 letters, digits, `.`, `_` and `-` and starts with a letter or digit. A value has at most 4,096 bytes and
+no control characters, and a session holds 32. `ls --json` lists them all under `values`. They stay when the session is
+renamed and when the server is updated, and go when the session ends; a restart of the computer or `server reset` drops
+them. Boltty only keeps them: it never types, runs or logs a value, and no program in a pane is given one.
 
 ### Logs
 
@@ -136,8 +151,8 @@ echo 'make test' | boltty-cli --instance agents run build -
 ```
 
 A runner session has no shell: each run is its pane's program. It stays a runner session through `update-server` and
-`server restart`; a run still waiting its turn then is not carried, and its caller loses the server. Watch one with
-`boltty-cli attach build`. See
+`server restart`: the run that goes keeps going, the ones that wait follow, and their callers get their results. Watch
+one with `boltty-cli attach build`. See
 [Command line](cli.md#run).
 
 ### Start it with your login
@@ -230,7 +245,8 @@ copies, `q` leaves), or emacs's with `copy_keys`. All of them are in [copy mode]
 ### Extended keys
 
 A program in the window's panes can ask to tell `Shift+Enter` from `Enter`, or `Ctrl+I` from `Tab`, which coding agents
-use for a new line in their prompt. In an attached terminal, keys arrive as that terminal sends them. See
+use for a new line in their prompt. An attached terminal is asked for the same keys while it shows
+such a pane, if it knows them. See
 [extended keys](terminal.md#extended-keys).
 
 ## Updates keep your shells
@@ -242,9 +258,15 @@ boltty-cli update-server
 ```
 
 Your shells, the programs in them, their screens and their history stay, and open windows reconnect by themselves,
-each to its own tabs; closed windows stay closed, with their shells running. The
+each to its own tabs; closed windows stay closed, with their shells running. What you type meanwhile reaches the program
+once the new build has it. In the one update from a server before 2.7 a key can get lost, so do not type during it. The
 palette's **Update the session server** does the same. The update is refused, and changes nothing, while a coding agent
-runs in Blocks view: update between its turns. `boltty-cli server restart` does the same handover; `boltty-cli server reset` is the other way, and it ends every
+runs in Blocks view (update between its turns). Commands started by `boltty-cli run` go on, with those that wait.
+A server from before 2.7 would lose those commands. While there are any it is not updated, unless you add `--drop-runs`:
+the one that runs then goes on without its result and its log record, and those that wait never start. Use the new
+`boltty-cli` or a new window for that update: a window from before the upgrade does not look. A command that starts at
+that very moment is lost.
+`boltty-cli server restart` does the same handover; `boltty-cli server reset` is the other way, and it ends every
 shell.
 See [update-server](cli.md#update-server).
 
@@ -259,7 +281,7 @@ server brings back what it can when it starts again:
 | The windows: each open one waits for a window to show it, each closed one stays in Reopen closed window | |
 | Each pane's last 2,000 lines of output, with known secrets masked | A full-screen program's screen |
 | Programs on your **Programs to start again** list | Any command that is not on the list |
-| Agents that have a **Resume command** | Agents without one: their pane comes back as a shell |
+| Agents that have a **Resume command**, started from Boltty or typed by you | Agents without one: their pane comes back as a shell |
 
 Listed programs and agents start when you first connect, so nothing runs unseen; those in a window that was closed wait
 until you reopen it. A secret that Boltty does not

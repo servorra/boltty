@@ -434,6 +434,8 @@ pub(crate) struct Tab {
     /// A pane's side shell (`side_shell_open`): reached by the owner alone, never by an agent; its commands stay out
     /// of saved history, the recent commands and the notices.
     side: AtomicBool,
+    /// The token of the terminal's programs and what they reported about starting them again.
+    reports: Mutex<crate::program_resume::Reports>,
 }
 impl Tab {
     #[allow(clippy::too_many_arguments)]
@@ -475,6 +477,7 @@ impl Tab {
             pane_signal: Arc::new(window_changes::WindowSignal::new()),
             reader_cache: Mutex::new(None),
             side: AtomicBool::new(false),
+            reports: Mutex::default(),
         }
     }
     /// The command the window started in this tab (its shell) has exited and been read to the end: the window closes
@@ -586,7 +589,7 @@ impl Tab {
     }
     pub fn feed(&self, command: &str, bytes: &[u8]) {
         *self.last_output.lock().unwrap() = Instant::now();
-        let (responses,starts,notices)={
+        let (responses,starts,notices,reports)={
             let mut terminal=self.terminal.lock().unwrap();
             let responses=terminal.feed_masked(command,bytes,&|lines,wraps,cursor| {
                 // While the policy is held a command is kept as typed: every later reader masks it.
@@ -599,8 +602,9 @@ impl Tab {
             {
                 logs.marked(&self.id);
             }
-            (responses,terminal.take_command_starts(),terminal.take_notices())
+            (responses,terminal.take_command_starts(),terminal.take_notices(),terminal.take_reports())
         };
+        self.take_reports(bytes, reports);
         // A side shell's commands and notices are the user's alone: nothing of them is recorded or saved.
         let side = self.side.load(Ordering::Acquire);
         let (starts, notices) = if side {
@@ -642,6 +646,20 @@ impl Tab {
                 let _ = p.input(r);
             }
         }
+    }
+    /// Takes the resume reports that came with the output `bytes`.
+    fn take_reports(&self, bytes: &[u8], reports: Vec<Vec<u8>>) {
+        if !reports.is_empty() && !crate::faults::report_in_pieces(bytes) {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |now| now.as_secs());
+            let process = self.process.lock().unwrap();
+            let look = |pid| process.as_ref()?.member(pid);
+            let mut kept = self.reports.lock().unwrap();
+            for report in reports {
+                kept.take(&report, now, &look);
+            }
+        }
+        // After the reports: output can bring one and what follows it at once.
+        crate::faults::plant_reports(bytes, &self.reports);
     }
     pub fn eof(&self, _: &str) {
         self.terminal.lock().unwrap().eof();
@@ -795,6 +813,12 @@ impl Engine {
     /// The server's logs, once started.
     pub fn logs(&self) -> Option<crate::logs::Logs> {
         self.0.1.logs.get().cloned()
+    }
+    /// Writes the log records queued so far to their files; the logs go on.
+    pub(crate) fn flush_logs(&self) {
+        if let Some(logs) = self.0.1.logs.get() {
+            logs.flush();
+        }
     }
     /// Writes every queued log line out and ends the logs' writer (the server stops).
     pub fn finish_logs(&self) {
@@ -992,6 +1016,7 @@ impl Engine {
         // The restore saves each pane's last output while the panes still exist (restore_support.rs).
         restore_support::before_stop(self);
         self.0.1.stop.store(true, Ordering::Release);
+        self.record_ended_runs();
         // Every long wait looks at `stopping` when it wakes and answers at once, so the client threads the server
         // joins next all end within one look.
         if !crate::faults::shutdown_skips_wait_wake() {
@@ -1195,6 +1220,9 @@ impl Engine {
     /// Owner-only operations. The transport must authenticate before calling.
     /// Deliberately separate from the unprivileged v1/v2 dispatcher.
     pub fn owner_request(&self, op: &str, args: &Value) -> Result<Value, CoreError> {
+        if faults::refused_after_update(op) {
+            return Err(error("invalid_request", format!("{op} is refused (planted fault)")));
+        }
         if let Some(result) = self.window_request(op, args) {
             return result;
         }
@@ -1206,7 +1234,8 @@ impl Engine {
             "tab_rename" => &["tab_id", "name", "handle"],
             "session_new" => &["name", "handle", "title", "cwd", "argv", "rows", "cols", "window"],
             "session_get" => &["name"],
-            "session_list" => &["windows"],
+            "session_list" => &["windows", "facts"],
+            "session_value" => &["tab_id", "key", "value"],
             "session_handles" | "pane_commands_state" | "session_access_list" => &[],
             "pane_commands_confirm" => &["value", "forward_clipboard"],
             "session_access_end" => &["tab_id"],
@@ -1227,6 +1256,7 @@ impl Engine {
             "side_shell_open" => &["tab_id", "argv", "cwd", "rows", "cols"],
             "side_shell_close" | "side_shell_cwds" => &["tab_id"],
             "agent_tool_set" => &["tab_id", "name"],
+            "restore_program_check" => &["tab_id"],
             "window_search" => &["tab_id", "query", "after", "backwards"],
             "clipboard_events" => &["tab_id", "write", "read"],
             "clipboard_reply" => &["tab_id", "request_id", "data"],
@@ -1236,7 +1266,7 @@ impl Engine {
             "history_forget" | "history_count" | "history_delete" => &["command"],
             "history_saved" => &["before"],
             "history_folders" => &["folders"],
-            "run_start" => &["session", "new", "cwd", "argv", "env"],
+            "run_start" => &["session", "new", "cwd", "argv", "env", "rows", "cols", "key"],
             "run_wait" => &["session", "run", "timeout_ms"],
             "run_output" => &["session", "run", "offset", "limit"],
             "profile_set" => &["profile"],
@@ -1262,9 +1292,17 @@ impl Engine {
                     None => false,
                     Some(value) => value.as_bool().ok_or_else(|| invalid("windows must be boolean"))?,
                 };
-                let list = self.session_list(true);
+                let facts = match args.get("facts") {
+                    None => false,
+                    Some(value) => value.as_bool().ok_or_else(|| invalid("facts must be boolean"))?,
+                };
+                let mut list = self.session_list(true);
+                if facts {
+                    list = self.session_list_facts(list);
+                }
                 return Ok(if windows { self.session_list_windows(list) } else { list });
             }
+            "session_value" => return self.session_value(args),
             "session_handles" => return Ok(self.session_handles()),
             "session_detach_others" => return self.session_detach_others(args),
             "session_detach" => return self.session_detach(args),
@@ -1803,6 +1841,7 @@ impl Engine {
                 Ok(json!({"members":members,"title":title}))
             }
             "permission_get" => Ok(json!({"allow_agent":tab.allowed.load(Ordering::Acquire)})),
+            "restore_program_check" => restore_support::program_check(tab_id),
             "agent_tool_set" => {
                 let name = string(args, "name")?;
                 if name.trim().is_empty() || name.len() > 256 || name.chars().any(char::is_control) {
@@ -1925,6 +1964,11 @@ impl Engine {
         let (argv, mut env) = trusted.then(|| crate::shell::integrate(&argv, tab_id)).flatten()
             .unwrap_or((argv, Vec::new()));
         env.extend(launch.env);
+        env.extend(restore_support::conversation_for(tab_id));
+        // The first program of a new terminal gets a token of its own; what the last one's programs said is over.
+        let reports = crate::program_resume::Reports::new(platform::user_id());
+        env.extend(reports.variable());
+        *tab.reports.lock().unwrap() = reports;
         if let Some(appearance) = launch.appearance {
             env.push(("BOLTTY_APPEARANCE".to_owned(), appearance.to_owned()));
         }

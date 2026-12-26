@@ -302,7 +302,7 @@ impl MainWindow {
             .client
             .exchange(3, "tab_rename", &json!({"tab_id": pane, "name": name}));
         self.notice = match reply {
-            Ok(_) => self.sync(window, cx).err(),
+            Ok(_) => self.sync(window, cx).err().filter(|_| !self.reconnect_due()),
             Err(error) => Some(format!("renaming the tab: {}", error.message)),
         };
     }

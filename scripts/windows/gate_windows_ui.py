@@ -22,7 +22,8 @@ or "SKIP ID name: why"):
   W5   move-merge          Move tab to new window keeps splits, focus, name, scrollback and pids; Move tab to
                            window resizes pane (SIGWINCH in STAND_IN) and closes empty source without keeping
                            it closed; Merge all windows moves open windows in most-recently-used order, leaves
-                           closed windows closed, asks nothing and shows the merge banner.
+                           closed windows closed, asks nothing and shows the merge banner; within 3 s the merged
+                           window is gone from the screen, and until then it lists no tab of another window.
   W6   reopen-at-start     Close C earlier, then close A and B within 5 s: starting Boltty with
                            reopen_windows=true reopens A and B while C stays closed; with reopen_windows=false
                            only B reopens.
@@ -46,6 +47,9 @@ or "SKIP ID name: why"):
   W16  titles-escaped      Duplicate project windows show "alpha" and "alpha 2"; multi-project shows
                            "beta, alpha"; untrusted characters (ESC, BEL, U+202E) are escaped in titles, menus,
                            dialogs and CLI output.
+  W18 show-here       A holds a1 and a2 and shows a2, B holds b1. `boltty-cli detach a2` covers A (landmark detached-cover)
+                      within 2 s; a click on Show here takes the cover off. From the click on, for 1.5 s, no record of A
+                      draws a side tab of B's; then A's side tabs are a1, a2 with a2 the shown one, and B's are b1.
   WC1  settings-s0         Settings > Sessions "Windows" group (window_tabs, reopen_windows): S0 round-trip in
                            config.xml, Reset to default removes key, Reset page to defaults resets both, bad
                            values show error-banner.
@@ -61,7 +65,7 @@ Planted faults (BOLTTY_CONTROL_FAULT, control-faults build):
   window-view-all W1                 closed-window-ends-shells W3       end-without-ask W4
   empty-closed-kept W4               move-loses-pane W5                 empty-source-kept-closed W5
   merge-takes-closed W5              emptied-window-stays W5            reopen-all-ignored W6
-  loose-tab-lost W7
+  loose-tab-lost W7                  merged-window-stays W5
   cli-new-wrong-window W7            numbers-global W8                  folds-shared-across-windows W8
   switcher-misses-other-windows W8   workspace-field-to-old-window W9   all-mode-shows-move W9
   old-server-move-enabled W9         new-window-drops-instance W14      window-mixes-instances W14
@@ -123,6 +127,7 @@ ORDER = (
     "W14",
     "W15",
     "W16",
+    "W18",
     "WC1",
     "WC2",
     "WC3",
@@ -141,6 +146,7 @@ NAMES = {
     "W14": "one-instance",
     "W15": "close-draft-guard",
     "W16": "titles-escaped",
+    "W18": "show-here",
     "WC1": "settings-s0",
     "WC2": "controls-gate",
     "WC3": "pixel-checks",
@@ -156,6 +162,7 @@ FAULTS: dict[str, tuple[str, ...]] = {
     "empty-source-kept-closed": ("W5",),
     "merge-takes-closed": ("W5",),
     "emptied-window-stays": ("W5",),
+    "merged-window-stays": ("W5",),
     "reopen-all-ignored": ("W6",),
     "loose-tab-lost": ("W7",),
     "cli-new-wrong-window": ("W7",),
@@ -171,6 +178,8 @@ FAULTS: dict[str, tuple[str, ...]] = {
     "window-close-drops-draft-guard": ("W15",),
     "duplicate-title-unnumbered": ("W16",),
     "window-title-raw": ("W16",),
+    "show-here-shows-all": ("W18",),
+    "view-change-unseen": ("W18",),
     "window-setting-ignored": ("WC1",),
     "closed-dialog-hit-mismatch": ("WC2",),
     "end-shells-wrong-focus": ("WC2",),
@@ -364,7 +373,8 @@ def check_w3(suite: Suite) -> None:
             return next(iter(now), None) if now else None
 
         rec_path = need(wait(new_child_rec, 8), "Reopen did not spawn a new window process")
-        wids = [w for w in rig.visible_windows() if w != rig.primary.wid]
+        # The window writes its record before it is on the screen.
+        wids = wait(lambda: [w for w in rig.visible_windows() if w != rig.primary.wid], 5) or []
         need(bool(wids), "reopened window did not map on Xvfb")
         reopened = copy_handle_for_child(rig.primary, rec_path, wids[-1])
         need(wait(lambda: reopened.session_window() and reopened.session_window()["window"] == wb, 8), "wrong reopened id")
@@ -506,7 +516,16 @@ def check_w5(suite: Suite) -> None:
         # (c) Merge all windows into A via app menu: asks nothing, D stays closed, banner exact.
         open_app_menu(rig.primary)
         merge_item = need(find_control(rig.primary, "app-menu", "Merge all windows"), "Merge all windows missing")
+        b_shown = b.wid
+        need(b_shown in rig.visible_windows(), f"B is not on screen before the merge: {rig.visible_windows()}")
         rig.primary.click_box(merge_item["box"])
+        end, gone, strange = time.monotonic() + 3.0, False, []
+        while time.monotonic() < end and not gone:
+            strange += [row for row in row_texts(b) if row == "a1"]
+            gone = b_shown not in rig.visible_windows()
+            time.sleep(0.05)
+        need(not strange, "the merged window B listed a1, a tab of window A")
+        need(gone, f"the merged window B still shows on screen after 3 s, with the rows {row_texts(b)}")
         need(not drawn(rig.primary.landmark("close-question")), "Merge all windows showed unexpected confirmation")
         need(wait(lambda: row_texts(rig.primary) == ["a1", "b1", "a2"], 5), f"A rows after merge: {row_texts(rig.primary)}")
         by_id = windows_by_id(rig.owner)
@@ -840,6 +859,41 @@ def check_w16(suite: Suite) -> None:
             need(ch not in res.stdout, f"raw control/bidi char {ch!r} leaked in boltty-cli windows stdout")
 
 
+def check_w18(suite: Suite) -> None:
+    with WindowRig(suite.check_folder("W18"), suite.app, fault=suite.args.fault, keep=suite.args.keep) as rig:
+        require_window_support(rig)
+
+        def newest(name: str, count: int) -> None:
+            until(lambda: len(rig.owner.call(3, "workspace_get")["groups"]) == count, f"{name} opens", 10)
+            rig.owner.call(3, "tab_rename", tab_id=rig.owner.call(3, "workspace_get")["groups"][-1]["focus"], name=name)
+
+        newest("a1", 1)
+        rig.primary.key("ctrl+shift+t")
+        newest("a2", 2)
+        b = rig.spawn_window("b", pos=(1220, 0))
+        newest("b1", 3)
+        a = rig.primary
+        need(wait(lambda: row_texts(a) == ["a1", "a2"] and row_texts(b) == ["b1"], 5), f"{row_texts(a)}, {row_texts(b)}")
+        need(wait(lambda: active_side_row_text(a) == "a2", 3), f"A shows {active_side_row_text(a)}")
+        done = run_cli(rig, suite.cli, "detach", "a2")
+        need((done.returncode, done.stderr) == (0, ""), f"detach a2: {done.returncode}, {done.stderr!r}")
+        need(wait(lambda: drawn(a.landmark("detached-cover")), 2), "A has no detached-cover")
+        button = need(wait(lambda: find_control(a, MAIN_SCREEN, "Show here", "detached"), 2), "no Show here")
+        mark = len(a.records())
+        a.click_box(button["box"])
+        need(wait(lambda: not drawn(a.landmark("detached-cover")), 3), "Show here leaves the cover")
+        time.sleep(1.5)
+        listed = {
+            str(line.get("text"))
+            for line in a.records()[mark:]
+            if line.get("record") == "landmark" and line.get("name") == "side-tab-row" and drawn(line)
+        }
+        need(listed <= {"a1", "a2"}, f"after Show here A's side tabs listed {sorted(listed)}, for a moment or longer")
+        need(row_texts(a) == ["a1", "a2"], f"A's side tabs are {row_texts(a)}")
+        need(active_side_row_text(a) == "a2", f"A shows {active_side_row_text(a)}, want a2")
+        need(row_texts(b) == ["b1"], f"B's side tabs are {row_texts(b)}")
+
+
 def check_wc1(suite: Suite) -> None:
     work = suite.check_folder("WC1")
     with WindowRig(work / "settings", suite.app, fault=suite.args.fault, keep=suite.args.keep) as rig:
@@ -1006,6 +1060,7 @@ CHECKS = {
     "W14": check_w14,
     "W15": check_w15,
     "W16": check_w16,
+    "W18": check_w18,
     "WC1": check_wc1,
     "WC2": check_wc2,
     "WC3": check_wc3,

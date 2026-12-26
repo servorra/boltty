@@ -9,8 +9,12 @@
 //!
 //! A pane shown by several clients takes one size, chosen by `shared_pane_size`: the grid of the client that typed in
 //! it last, or the smallest or largest grid of the clients showing it.
+#[path = "session_facts.rs"]
+mod facts;
 #[path = "handover/sessions.rs"]
 mod handover;
+
+pub use facts::{value_key, value_text};
 
 use super::{CoreError, Engine, State, error, fields, invalid, number, string};
 use crate::{faults, session::Workspace, tab_name};
@@ -198,6 +202,8 @@ pub(super) struct Clients {
     order: u64,
     /// Each session's handle, by a pane of it (`session_names = "title_and_handle"`).
     handles: BTreeMap<String, String>,
+    /// Each session's values, by a pane of it.
+    values: BTreeMap<String, facts::Values>,
     /// How many named clients have come and how many have gone since the server started, so a look a few times a
     /// second sees a client that came and went between two looks.
     arrived: u64,
@@ -578,20 +584,19 @@ impl Engine {
         }
     }
 
-    /// A pane closed: it has no sizes or handle left to keep, and its session's handle moves to another of its panes.
+    /// A pane closed: it has no sizes left to keep, and its session's handle and values move to another of its panes.
     pub(super) fn forget_pane(s: &mut State, pane: &str) {
         s.clients.panes.remove(pane);
         s.pane_door.started_from.remove(pane);
-        if let Some(handle) = s.clients.handles.remove(pane) {
-            let other = s
-                .workspace
-                .groups
-                .iter()
-                .find(|g| g.layout.contains(pane))
-                .and_then(|g| g.layout.leaves().into_iter().find(|leaf| leaf != pane));
-            if let Some(other) = other {
-                s.clients.handles.insert(other, handle);
-            }
+        let other = s
+            .workspace
+            .groups
+            .iter()
+            .find(|g| g.layout.contains(pane))
+            .and_then(|g| g.layout.leaves().into_iter().find(|leaf| leaf != pane));
+        s.clients.move_values(pane, other.as_ref());
+        if let (Some(handle), Some(other)) = (s.clients.handles.remove(pane), other) {
+            s.clients.handles.insert(other, handle);
         }
     }
 
@@ -885,6 +890,7 @@ impl Engine {
                 if let Some(view) = s.clients.views.get_mut(id) {
                     view.detached.insert(focus.clone());
                 }
+                Self::view_moved(&mut s, id);
             }
             s.workspace.revision += 1;
             (showing.len(), s.workspace.groups[index].layout.leaves())
@@ -923,6 +929,7 @@ impl Engine {
                 if let Some(view) = s.clients.views.get_mut(id) {
                     view.detached.insert(focus.clone());
                 }
+                Self::view_moved(&mut s, id);
             }
             s.workspace.revision += 1;
             showing.len()
@@ -952,7 +959,12 @@ impl Engine {
                 view.active = Some(own.unwrap_or(focus));
             }
             s.workspace.revision += 1;
-            self.workspace_view(&s)
+            Self::view_moved(&mut s, &client);
+            // The planted fault `show-here-shows-all` answers a window with every tab, as once.
+            match Self::request_window(&s) {
+                Some(id) if !faults::planted("show-here-shows-all") => self.window_view(&s, &id),
+                _ => self.workspace_view(&s),
+            }
         };
         self.apply_sizes();
         self.0.1.workspace_signal.notify();

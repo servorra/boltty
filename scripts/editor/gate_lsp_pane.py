@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Gates K1 to K11: the language server client in the editor pane (editor-plan.md section 12, K), in a real window,
+"""Gates K1 to K12: the language server client in the editor pane (editor-plan.md section 12, K), in a real window,
 with the fake language server (fake_lsp_server.py) set as Rust's server through the config's `language_servers`.
 
-Usage: gate_lsp_pane.py [--app PATH] [--fault NAME] [--only K1|...|K11] [--keep]
+Usage: gate_lsp_pane.py [--app PATH] [--fault NAME] [--only K1|...|K12] [--keep]
 
 Runs boltty (built with the control-faults feature) on a private Xvfb, 2000 x 1000 logical px, one terminal pane,
 cursor blink off, with the window chrome gates' harness (chrome_harness.RealWindow: scratch HOME and XDG folders). The
@@ -81,11 +81,13 @@ didChange; positions below are the editor's, 1-based):
                   Ctrl+Z gives "    bta;" (one undo step); F8, Ctrl+., "Run fake.apply" clicked: within 3 s the fake's
                   log holds a message in, workspace/executeCommand with command "fake.apply", and no process other
                   than the server's was started under the window.
+  K12 rename      basic: as K4, but the rename field is clicked before "first" is typed: main.rs's line 3 is
+      clicked     "    let one = proj::first();"; Ctrl+End, "zz" typed then: within 2 s the editor shows "zz".
 
 Planted faults (BOLTTY_CONTROL_FAULT; each must fail exactly its check):
   completion-unfiltered K1, hover-raw-markdown K2, diag-off-by-one K3, rename-writes-disk K4, missing-silent K5,
   notice-every-file K5, crash-blocks K6, slow-blocks K7, format-waits-forever K8, definition-peeks K9,
-  problems-stale K10, quickfix-runs-local K11
+  problems-stale K10, quickfix-runs-local K11, editor-popup-keeps-keyboard K11 (and K12 with --only K12)
 
 Prints one "PASS Kn name" or "FAIL Kn name: why" line per check, then PASS (exit 0) or FAIL (exit 1). While the pane
 has no language server client, every check fails with what it did not find.
@@ -152,6 +154,7 @@ NAMES = {
     "K9": "definition",
     "K10": "problems",
     "K11": "quick-fix",
+    "K12": "rename-clicked",
 }
 FAULTS = {
     "completion-unfiltered": "K1",
@@ -166,6 +169,7 @@ FAULTS = {
     "definition-peeks": "K9",
     "problems-stale": "K10",
     "quickfix-runs-local": "K11",
+    "editor-popup-keeps-keyboard": "K11",
 }
 results = {}
 
@@ -692,6 +696,25 @@ def k11(s, wrong):
         wrong.append(f"processes started under the window: {[command_line(p) for p in started]}")
 
 
+def k12(s, wrong):
+    s.open("main.rs")
+    s.go_to(3, 23)
+    s.win.key("F2")
+    if wait(lambda: s.present("editor-rename"), 2) is None:
+        raise Fail("no editor-rename field within 2 s of F2")
+    s.click(s.control("Rename", "field")["box"])
+    s.win.key("ctrl+a")
+    s.win.type("first")
+    s.win.key("Return")
+    if not wait(lambda: s.line(3) == "    let one = proj::first();", 3):
+        raise Fail(f"main.rs line 3 {s.line(3)!r}")
+    time.sleep(0.5)
+    s.win.key("ctrl+End")
+    s.win.type("zz")
+    if not wait(lambda: any("zz" in line for line in s.text().get("lines") or []), 2):
+        wrong.append("typed after the rename: not in the editor")
+
+
 KOTLIN = {"kotlin": {"command": ["no-such-lsp-xyz"], "root_markers": ["build.gradle.kts"]}}
 CHECKS = {
     "K1": lambda: run("K1", k1),
@@ -705,6 +728,7 @@ CHECKS = {
     "K9": lambda: run("K9", k9),
     "K10": lambda: run("K10", k10, scenario="fixable"),
     "K11": lambda: run("K11", k11),
+    "K12": lambda: run("K12", k12),
 }
 
 

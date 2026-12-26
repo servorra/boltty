@@ -58,7 +58,15 @@ pub fn in_file(path: &Path, text: &str) -> Vec<UnknownKey> {
 }
 
 /// The fields an `agents` entry may hold.
-const AGENT_FIELDS: [&str; 4] = ["name", "command", "acp_command", "resume_command"];
+const AGENT_FIELDS: [&str; 7] = [
+    "name",
+    "command",
+    "acp_command",
+    "resume_command",
+    "resume_conversation_command",
+    "conversation_file",
+    "conversation_field",
+];
 
 /// The fields of the `agents` entries that Boltty does not read, in file order, each named `agents.<tool>.<field>`
 /// (the tool's name, or its place from 1 when it has none). The planted fault `agents-prompt-key-ok` names none.

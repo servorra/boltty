@@ -447,6 +447,34 @@ impl MainWindow {
             .any(|attached| attached.view.read(cx).find_focused(window))
     }
 
+    /// Called before each frame: an editor takes the keyboard back from its rename field and from a quick fix menu
+    /// that went.
+    pub(super) fn settle_editor_popups(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for attached in &self.editors.attached {
+            attached.view.update(cx, |view, cx| view.settle_popup(window, cx));
+        }
+    }
+
+    /// Escape while the keyboard is on something inside an editor (a menu's or a card's field, row or button): what is
+    /// open there closes, and the code has the keyboard again. False when nothing is open. The planted fault
+    /// `escape-leaves-popup` leaves it open and gives the keyboard to the terminal, as before.
+    pub(super) fn editor_popup_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.kit.record().faults().is("escape-leaves-popup") {
+            return false;
+        }
+        let Some(view) = self
+            .editors
+            .attached
+            .iter()
+            .filter(|attached| !attached.hidden)
+            .map(|attached| attached.view.clone())
+            .find(|view| view.read(cx).focus_handle().contains_focused(window, cx))
+        else {
+            return false;
+        };
+        view.update(cx, |view, cx| view.close_popup(window, cx))
+    }
+
     /// Ctrl+Shift+W in an editor pane: the pane hides at once, asking nothing. False when no editor pane has the
     /// keyboard.
     pub(super) fn hide_focused_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {

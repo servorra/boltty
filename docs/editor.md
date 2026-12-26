@@ -18,7 +18,7 @@ These keys work in the editor pane. A key the editor does not take goes on to th
 | --- | --- |
 | `Ctrl+S` | Save. With **Format on save**, the language server formats first, up to its timeout, then the file is saved as it is |
 | `Ctrl+W` | Close the editor tab |
-| `Ctrl+G` | Go to line: digits, Enter goes, Escape closes |
+| `Ctrl+G` | Go to line: digits, typed or pasted, Enter goes, Escape closes |
 | `Ctrl+F` | Find |
 | `Ctrl+H` | Find and replace |
 | `F3` / `Shift+F3` | Next or previous match, when the find field is not empty |

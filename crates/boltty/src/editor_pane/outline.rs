@@ -2,6 +2,7 @@
 //! menu, Go to symbol. Both come from the file's Tree-sitter symbols (`boltty_syntax::Symbol`); a file without a tree
 //! has neither.
 
+use boltty_state::field_paste::{LINE, paste};
 use gpui::{
     AnyElement, Context, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
     ParentElement, Styled, Window, div, px,
@@ -10,6 +11,7 @@ use serde_json::{Value, json};
 
 use super::{EditorView, SCREEN, escaped, shown_path};
 use crate::{
+    clipboard_text::pasted_by,
     control_look::paint,
     controls::{Control, Kind},
     grid_element::colour,
@@ -117,7 +119,7 @@ impl EditorView {
         cx.notify();
     }
 
-    fn close_outline(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn close_outline(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.outline = None;
         window.focus(&self.focus, cx);
         cx.notify();
@@ -148,6 +150,13 @@ impl EditorView {
         let m = &keystroke.modifiers;
         let rows = self.outline_rows();
         let Some(menu) = self.outline.as_mut() else { return };
+        if let Some(text) = pasted_by(keystroke, cx) {
+            self.notice = paste(&mut menu.filter, &mut false, &text, &LINE).err();
+            self.chosen_to_first();
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         let at = rows.iter().position(|&i| i == menu.chosen);
         match (m.control || m.alt, keystroke.key.as_str()) {
             (false, "escape") => self.close_outline(window, cx),
@@ -287,8 +296,7 @@ impl EditorView {
         fields.insert("footer".into(), json!(OUTLINE_FOOTER));
         let keys = cx.entity();
         Some(
-            div()
-                .id("outline-menu")
+            crate::popover::keeps_mouse(div().id("outline-menu"))
                 .track_focus(&focus)
                 .on_key_down(move |event: &KeyDownEvent, window, cx| {
                     keys.update(cx, |this, cx| this.outline_key(event, window, cx));

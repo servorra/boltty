@@ -195,6 +195,16 @@ impl Drop for Inner {
 }
 #[derive(Clone)]
 pub struct Client(Arc<Inner>);
+const CONNECTION_CLOSED: &str = "Connection closed";
+const WRITE_FAILED: &str = "Request write failed";
+const READ_FAILED: &str = "Reply read failed";
+
+/// `said` without its last words when they are one of this client's for a connection that closed under a request, as a
+/// message ends that puts its own words before the error's.
+pub fn before_connection_closed(said: &str) -> Option<&str> {
+    [CONNECTION_CLOSED, WRITE_FAILED, READ_FAILED].iter().find_map(|end| said.strip_suffix(end))
+}
+
 impl Client {
     pub fn connect_agent(path: &Path) -> io::Result<Self> {
         let stream = LocalStream::connect(path)?;
@@ -403,7 +413,7 @@ impl Client {
                         writer
                             .write_all(&bytes)
                             .and_then(|_| writer.flush())
-                            .map_err(|_| fail("transport_error", "Request write failed"))?;
+                            .map_err(|_| fail("transport_error", WRITE_FAILED))?;
                         let far = worker_control.socket.is_none();
                         let small = call.op.starts_with("history_") || call.op == "terminal_cwd";
                         let most = if far && small { super::MAX_FAR_REPLY } else { super::MAX_REPLY };
@@ -424,10 +434,10 @@ impl Client {
                                 {
                                     continue;
                                 }
-                                Err(_) => return Err(fail("transport_error", "Reply read failed")),
+                                Err(_) => return Err(fail("transport_error", READ_FAILED)),
                             };
                             if available.is_empty() {
-                                return Err(fail("transport_error", "Connection closed"));
+                                return Err(fail("transport_error", CONNECTION_CLOSED));
                             }
                             let n = available
                                 .iter()
@@ -470,6 +480,10 @@ impl Client {
                             .as_ref()
                             .err()
                             .is_some_and(|e| e.code == "transport_error");
+                    // Closed before the caller hears of it, so that it finds the client closed and not just an error.
+                    if broken {
+                        worker_control.close();
+                    }
                     let _ = call.reply.send(result);
                     if broken {
                         break;
@@ -530,7 +544,7 @@ impl Client {
     }
     pub fn exchange(&self, version: u64, op: &str, args: &Value) -> Result<Value, CoreError> {
         if self.is_closed() {
-            return Err(fail("transport_error", "Connection closed"));
+            return Err(fail("transport_error", CONNECTION_CLOSED));
         }
         let encoded_size = serde_json::to_vec(args)
             .map_err(|_| fail("invalid_request", "Invalid arguments"))?
@@ -577,7 +591,7 @@ impl Client {
         match answer {
             Ok(result) => result,
             // The connection closed while the call waited its turn: its worker ended without taking it.
-            Err(RecvTimeoutError::Disconnected) => Err(fail("transport_error", "Connection closed")),
+            Err(RecvTimeoutError::Disconnected) => Err(fail("transport_error", CONNECTION_CLOSED)),
             Err(RecvTimeoutError::Timeout) => {
                 self.0.control.close();
                 Err(fail(

@@ -345,7 +345,8 @@ With Restore layout off, the other rows in this group cannot change.
 | Restore layout | `restore_layout` | Switch, first in this group. "Bring back tabs, splits, names and folders." |
 | Saved lines per pane | `restore_scrollback_lines` | Field, 0 to 10000. "0 to 10,000; 0 saves no output. Known secrets are masked before saving; one Boltty does not recognise is saved as printed." |
 | Save every | `restore_save_seconds` | Field, 5 to 600 seconds. "Seconds, 5 to 600. Also when you leave and when the server stops." |
-| Programs to start again | `restore_programs` | One field per command, with Remove, then Add a program. At most 32. Each is trimmed, at most 256 bytes, with no control characters. An emptied field removes it. With none: "None. A restored pane starts nothing. Exactly as typed, e.g. cargo watch -x check." With some: "A pane running exactly one of these gets it typed at its new prompt." Add a program says "Exactly as typed, e.g. cargo watch -x check." |
+| Bring back coding agents | `restore_agents` | Menu: Off, Only those started from Boltty, or Also those I typed (the default). "Each comes back through its Resume command." Under it, one line for each agent that has neither command: "NAME · No Resume command: comes back as a shell", with **Set in Agents**, which opens Settings > Agents with the keyboard in that agent's Resume command. No lines with Off |
+| Programs to start again | `restore_programs` | One field per command, with Remove, then Add a program. At most 32. Each is trimmed, at most 256 bytes, with no control characters. An emptied field removes it. With none: "None. A restored pane starts nothing. Exactly as typed, e.g. cargo watch -x check." With some: "A pane running exactly one of these gets it typed at its new prompt. A pane's menu adds to this list." Add a program says "Exactly as typed, e.g. cargo watch -x check." |
 | Start programs and agents | `restore_when` | When you first connect or As the server starts. "Typed into the new shells." |
 
 ### Servers
@@ -474,7 +475,13 @@ Empty the field to show its own screen instead." A tool without one names the
 adapter to install. Nothing on the page installs anything. Under each tool,
 **Resume command** (`resume_command` of the tool) sets or clears what is typed in a pane that ran it, after a restart:
 "Typed in a pane that ran it, after a restart. Empty: a shell. Boltty never guesses one." For example
-`claude --continue`. **Remove** takes that
+`claude --continue`. **Resume this pane's conversation** (`resume_conversation_command`) is used instead when Boltty
+knows which conversation the pane had open; it must hold `{conversation}` once, as a word of its own ("Write
+{conversation} where the conversation's id goes."), for example `claude --resume {conversation}`. Codex and Antigravity
+cannot say which conversation they have open, so their row says "NAME does not tell its conversation yet." While one of
+these two fields is empty and the tool's command is just `claude`, `codex` or `pi` (with a path if you gave one), a
+button beside it, such as **Use claude --continue**, writes the command it names into that field. Boltty writes none by
+itself. **Remove** takes that
 tool out of `agents` at once. There is no Reset on a tool: the list is your own
 data.
 

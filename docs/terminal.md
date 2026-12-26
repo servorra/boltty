@@ -113,7 +113,7 @@ A right-click over an `http` or `https` address offers **Open link** and **Copy 
 `Ctrl+click` a `path:line` opens that file in the editor. See [the editor](editor.md#opening-a-file).
 
 A right-click opens the pane's menu: copy and paste, links, the command under the pointer (including **Ask about
-this**), find, compose, splits, the agent, agent access, Classic mode, reset and close (see
+this**), find, compose, splits, the agent, agent access, Classic mode, start this again after a restart, reset and close (see
 [shortcuts](shortcuts.md#mouse-in-a-terminal-pane)). While a program has the mouse, a plain right-click goes to the
 program, and Shift+right-click opens the menu. **Reset terminal** turns off
 what a crashed program can leave on (mouse reporting, bracketed paste, application keys, the
@@ -192,9 +192,14 @@ alone. Each command shows once with its latest run (exit code, folder, how long 
 the scope; the line under the list shows the whole command and where it last ran. Up (or Ctrl+R) goes older, Down
 newer. Alt+S moves the scope (Everywhere, This repository with its worktrees, This folder), Alt+F hides commands
 whose last run failed, Alt+A adds the commands agents ran, marked with the agent's name; all three are kept while
-the window is open. Enter puts the command in the input as one undo step, Ctrl+Enter also runs it; a double click
+the window is open. The header has a button for each, and the last line names the keys. Enter puts the command in the input as one undo step, Ctrl+Enter also runs it; a double click
 is Enter. Control characters other than tab and newline are shown as marks and never reach the input. Shift+Delete
 asks, and Shift+Delete again deletes every saved run of the command, its text overwritten in the file.
+
+All session servers save to one history. When the list holds commands another server ran, a row whose latest run was
+there ends with `on NAME`, and Alt+V, or the button This server only, lists the runs of this window's server alone: exit
+code, folder, time and count are then those of its runs. It is off in a new window. Shift+Delete still deletes every
+server's runs, and its question says so.
 
 The list comes from the [saved history](history.md) and from what this window ran, read off the drawing thread.
 Commands that held a secret are left out and counted. With `"history": false` only this window's commands are
@@ -205,8 +210,9 @@ taken command is pasted at the prompt without Enter.
 
 Which Ctrl+R (`history_ctrl_r`): Boltty's shell scripts for bash, zsh and fish say at each prompt whether Ctrl+R
 still runs the shell's own history search (fish's history pager in fish). When it is bound to something else (fzf,
-atuin, a `bind -x`, a fish `bind`), or the shell does not say, the typed line is handed to the shell without Enter, followed by Ctrl+R, and the input steps aside
-until the next prompt. Text of several lines cannot be handed over, so for it the panel opens. Over a running
+atuin, a `bind -x`, a fish `bind`), or the shell does not say, the typed line is handed to the shell without Enter,
+followed by Ctrl+R, and the input steps aside until the next prompt ("Ctrl+R went to the shell: keys go to it until the
+next prompt."). Text of several lines cannot be handed over, so for it the panel opens. Over a running
 program, python or psql included, Ctrl+R goes to the program with the typed line.
 
 Ask (Ctrl+Shift+K, or the switch's third choice) makes the input a question for a model of your own, set up in
@@ -237,8 +243,8 @@ With AI features off there is no switch, no Agent mode, no Ask and no help panel
 - bash colours come from tree-sitter-bash's own highlight query, in the theme's terminal colours:
   commands blue, strings green, variables cyan, flags violet, comments in the muted colour.
 - Grey ghost text offers the newest command from history that starts with what you wrote; Right or
-  End at the end of the line takes it, Enter never does. History is this window's commands, the
-  commands the panes ran, and the saved [history](history.md) (rows the server masked are left out).
+  End at the end of the line takes it, Enter never does. History here is this window's commands and the
+  commands its panes ran, not the saved [history](history.md), which Ctrl+R searches.
 - Up recalls older commands that start with what you wrote before the first Up; Down goes back.
 - Tab completes the word at the caret. After the command word it asks the pane's own shell, as its
   prompt would: fish's `complete` rules, or bash's programmable completion (bash-completion, when the
@@ -491,7 +497,7 @@ boltty-cli server status [--socket PATH]    version, pid and pane count; exit 3 
 boltty-cli server stop [--socket PATH]      stops it (every pane ends at once) and waits until it is gone, at most 5 s
 boltty-cli server restart [--socket PATH]   the installed build takes over in the same process; shells keep running
 boltty-cli server reset [--socket PATH]     stops it and starts a new one from the installed boltty-server
-boltty-cli update-server [--end-shells] [--socket PATH]
+boltty-cli update-server [--end-shells] [--drop-runs] [--socket PATH]
                                             moves it to the installed build and keeps its shells
 ```
 
@@ -526,7 +532,8 @@ itself in its own process, so its pid, its shells and the programs in them, thei
 permissions and the recent events all stay. Windows reconnect by themselves. It prints `The session server runs
 VERSION. N shells kept running.` The new build first checks that it can read the old one's state; if it cannot, the
 update is refused, nothing changes, and the reason is printed. An update is refused while a coding agent runs in
-Blocks view (its connection cannot be carried): update between its turns. An update forgets what was granted to
+Blocks view (its connection cannot be carried): update between its turns. Commands started by `boltty-cli run` go on,
+and the ones that wait start on the new build. An update forgets what was granted to
 commands run in panes: rights over a session end and an open question is dropped. A session started by a pane
 command still says which pane started it (an update from 2.1 forgets that, as 2.1 did). A server from before 2.1
 cannot keep its
@@ -625,6 +632,7 @@ boltty-cli attach [NAME] [-d]                       show a session in this termi
 boltty-cli new [-d] [-s NAME] [--title TITLE] [-c DIR] [-- COMMAND...]   a new session; prints its id, then attaches
 boltty-cli has NAME                                 exit 0 when the session exists (never starts a server)
 boltty-cli ls [--json]                              the sessions (never starts a server)
+boltty-cli value NAME KEY [VALUE]                   print or set a value kept on a session
 boltty-cli rename OLD NEW                           rename a session
 boltty-cli kill NAME                                end every pane of a session
 boltty-cli detach NAME                              detach every window showing it
@@ -644,8 +652,10 @@ flags Boltty keeps 1 (disambiguate) and 8 (every key as an escape code), and ans
 keeps; when both are asked, Kitty's protocol wins. The window's own shortcuts (Ctrl+Tab, Ctrl+Shift+T and the others in [shortcuts](shortcuts.md)) stay
 the window's whatever a program asks. A program that asks for nothing gets the same bytes as without the
 setting. **Extended keys** (`extended_keys`, on by default) decides it for new terminals; an open terminal keeps what
-it started with, also across a session server update. In a terminal attached with `boltty-cli attach`, keys pass
-through as that terminal sends them, so a program there gets that terminal's encoding.
+it started with, also across a session server update. In a terminal attached with `boltty-cli attach`, the
+client asks that terminal for the same keys while it shows such a pane, and takes the request back for its own screens
+(the picker, the keys, copy mode), for a pane that asked for nothing and when it leaves. A terminal without either
+protocol goes on sending plain keys.
 
 ### Attaching from another terminal
 
@@ -710,7 +720,8 @@ prefix, so the prefix and `d` detach from copy mode in vi keys.
 
 Every way out puts your terminal back as it was, with one last line: `[detached from NAME]`,
 `[detached from NAME: another client attached with -d]`, `[session NAME ended]`, `[lost the session server]`, or the
-signal that ended it. Inside a Boltty pane, `attach NAME` does not nest: it switches that pane's window to the session,
+signal that ended it. An update of the server is no way out: the client comes back to the same pane by itself within 5
+seconds, and what you typed meanwhile is sent then. Inside a Boltty pane, `attach NAME` does not nest: it switches that pane's window to the session,
 as `boltty-cli switch NAME` does there.
 
 Key names for `send --keys`: Enter, Tab, Escape, Backspace, Space, Up, Down, Left, Right, Home, End, PageUp, PageDown,
@@ -755,12 +766,66 @@ What comes back, with **Restore layout** on (Settings > Sessions, group **After 
   program's screen.
 - A program on **Programs to start again**, in a pane whose running command was exactly that entry: the entry is typed
   at the new shell's first prompt, in the pane's folder. A command that is not on the list never runs again.
+  **Start this again after a restart** in the pane's menu puts the running command on the list, or takes it off. It
+  counts for every pane that runs exactly that command. The row is greyed, with the reason under it, at the prompt, for
+  an agent, for a command of several lines, with a control character, a known secret or more than 256 bytes, when Boltty
+  cannot tell how the command was typed, and when the list holds 32 programs.
 - A coding agent whose Settings row has a **Resume command** (for example `claude --continue`): the command is typed in
-  the pane that ran it. Without one the pane comes back as a shell. Boltty never guesses a resume command. An agent
-  shown in Blocks comes back as a shell showing the conversation's text; start it again yourself.
+  the pane that ran it, whether you started the agent from Boltty or typed its command into a shell. Without one the
+  pane comes back as a shell and says so. Boltty never guesses a resume command. An agent you had quit stays quit. An
+  agent shown in Blocks comes back as a shell showing the conversation's text; start it again yourself.
+  - The line you typed says which agent it was: its first word is the first word of the agent's command. A script or
+    alias that starts an agent is a program of its own, and the pane says `Not started here: NAME is not in Settings >
+    Agents.` Add it there with a resume command of its own. An agent started behind `cd x &&`, `env` or `sudo`, over
+    ssh, or inside tmux is not found.
+  - **Bring back coding agents** in Settings > Sessions (`restore_agents`) narrows this: Only those started from Boltty,
+    or Off. With AI features off none comes back.
+  - A second command, **Resume this pane's conversation** (`resume_conversation_command` in the agent's entry, for example `claude --resume
+    {conversation}`), brings back the conversation that very pane had open, so several agents in one folder each get
+    their own. The new shell holds the conversation's id in `BOLTTY_CONVERSATION`, and the typed line has
+    `"$BOLTTY_CONVERSATION"` in the place of `{conversation}`; that works in bash, zsh and fish, and in another shell
+    nothing is typed.
+  - Boltty learns the conversation from the agent. An agent that speaks the Program Resume Protocol (OSC 7577), as Pi
+    does, reports it by itself: see [Resume reports](#resume-reports). Otherwise Boltty reads the small file the agent
+    keeps for each of its processes. It knows where Claude Code keeps it; `conversation_file` and `conversation_field`
+    name it for another agent. Boltty reads the id from that file every few seconds and never writes to it. An id is at most 128 letters, digits, `.`, `_` and `-`; anything else
+    counts as unknown.
+  - When the conversation is not known, the Resume command is typed and the pane says that it opens the folder's latest
+    conversation. Only the pane of that folder you used last gets it, and a conversation that was open in two panes comes
+    back in the one used last. The others say why.
+  - A pane that ran an agent follows these rules also when its line is on **Programs to start again**.
+
+### Resume reports
+
+Each pane's first program gets a random token in `OSC7577_TOKEN`, and with it a program can say how to start it again:
+the Program Resume Protocol, OSC 7577, revision 0.6. Boltty uses it for one thing, to learn which conversation a pane's
+coding agent has open:
+
+- The reported command must be the agent's `resume_conversation_command` word for word, with the conversation in the
+  place of `{conversation}`. Boltty takes only that one argument and types your own command. An agent started with other
+  options is not resumed, and the pane says `Not started here: NAME was started with other options than its resume
+  command.`
+- After a clear (you closed the conversation in the agent) nothing is resumed, not even through the Resume command.
+- The agent starts in the folder it reported, else in the one its process was in when it reported. When a folder it named
+  is gone, nothing starts and the pane says so.
+- A report signed with another token, more than 60 seconds off or older than the last one is ignored, so text you show
+  with `cat` or over ssh cannot make one. So is one for a program that is not the pane's agent.
+- The token is masked wherever secrets are, and goes into no file. A pane that was open before an update from 2.6 has no
+  token until its shell is a new one. A session server that runs as root gives out no tokens and takes no reports.
+
+An agent without support for this can report from a hook of its own, with the pid of the agent.
 
 Programs and agents start when you first connect after the restart, so nothing runs unseen; **Start programs and
-agents** As the server starts makes them start at once instead.
+agents** As the server starts makes them start at once instead. A second restart before that loses nothing: they still
+start when you connect. A program or agent that a logout or shutdown ended up to 5 seconds before it stopped the server
+counts as still running, so one you quit yourself in those last seconds comes back too.
+
+While the system keyring has not answered yet, Boltty cannot tell whether a command line holds a stored secret, so it
+keeps none. Agents still come back after another restart then, and so do programs that were brought back; a program you
+started meanwhile does not.
+
+When only the session server ended and a program or agent outlived it, no second copy is started, and the pane says so:
+`Not started here: cargo is still running from before.`
 
 A pane whose folder is gone opens in your home folder, starts nothing, and says so under the restored line:
 `~/work/old is gone: this pane opened in your home folder.` and `Not started here: cargo watch -x check`. A saved

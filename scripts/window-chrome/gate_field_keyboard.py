@@ -534,7 +534,10 @@ class Editor(Field):
     def give_keyboard(self, w: Window) -> None:
         text = need(w.win.line_of("editor-text"), "the editor draws no text")
         box = text["box"]
-        w.win.click_box([box[0], box[1], box[2], min(box[3], 40)])
+        # The find widget may still be open over the text, and a click on it stays in it.
+        find = (w.win.line_of("editor-find") or {}).get("box") or [0, 0, 0, 0]
+        top = max(box[1], find[1] + find[3])
+        w.win.click_box([box[0], top, box[2], min(box[1] + box[3] - top, 40)])
 
     def lines(self, w: Window) -> list[str] | None:
         line = w.win.line_of("editor-text")

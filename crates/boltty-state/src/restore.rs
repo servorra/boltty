@@ -13,10 +13,20 @@
 //! What comes back when a server starts with nothing open: the tabs and splits, each pane in its folder (in the home
 //! folder when the folder is gone), with its saved output dimmed above the restored line. Programs start again only
 //! from `restore_programs`, in a pane whose running command was exactly an entry, typing the entry from the settings;
-//! agents only through their own `resume_command`. A pane whose folder is gone starts nothing. They start when the
+//! agents only through their own `resume_command`, those that `restore_agents` allows. An agent is one the pane was opened
+//! for, or one whose command the user typed: the line the shell reported decides, so a script that starts an agent is a
+//! program of its own. A pane that ran an agent follows that setting, never `restore_programs`, and says why when
+//! nothing starts. When the agent says which conversation it has open, in a report of its own (boltty-core's
+//! `program_resume`) or in a file (`conversation_source`), the pane gets
+//! that one back through `resume_conversation_command`: its new shell holds the id in BOLTTY_CONVERSATION and the typed
+//! line only names the variable. A conversation is resumed in one pane, and a folder's latest one in the pane of that
+//! folder that was used last. A pane whose folder is gone starts nothing. They start when the
 //! first client connects, or as the server starts. If the server stopped during a restore, the next one brings back
-//! tabs and text and starts nothing. A server that took over a running one (a handover) already has its panes and
-//! restores nothing.
+//! tabs and text and starts nothing. A start that still waits (for the first client, or for its shell's first prompt)
+//! stays in the state file, so a second restart before it does not lose it. An agent counts as running only while its
+//! own command runs in the pane. A program that outlived the server is not started a second time. When a signal stops
+//! the server (a logout or a shutdown), what ended in the last few seconds counts as still running: the same shutdown
+//! ended it. A server that took over a running one (a handover) already has its panes and restores nothing.
 //!
 //! Each pane's restore id is kept in the state file and given to the pane that comes back in its place, so the pane's
 //! saved AI conversation (boltty-core's `ai_store`) comes back with it; a pane whose folder is gone gets a new one, and
@@ -28,13 +38,22 @@ use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
     sync::Mutex,
+    thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use boltty_core::{Engine, RestoredWindow, Workspace, WorkspaceGroup, platform};
+use boltty_core::{Engine, PaneFacts, RestoredWindow, Workspace, WorkspaceGroup, platform};
 use serde_json::{Map, Value, json};
 
-use crate::config::{AgentTool, Config, RestoreWhen};
+use boltty_core::{
+    CoreError,
+    program_resume::Said,
+    restore_support::{CONVERSATION_VARIABLE, RunningLine},
+};
+
+use crate::config::{
+    AgentTool, CONVERSATION, Config, RESTORE_PROGRAM_BYTES, RESTORE_PROGRAMS_MOST, RestoreAgents, RestoreWhen, shell_words,
+};
 use crate::layout_store::{self, Owner};
 
 /// The most a pane's saved output may hold, and the most a state file may.
@@ -46,6 +65,22 @@ const RESTORING: &str = "restoring";
 const SCROLLBACK: &str = ".scrollback";
 /// How long a restored pane's shell has to show its first prompt before a program would be typed.
 const PROMPT_WAIT: Duration = Duration::from_secs(20);
+/// How long a pane whose start is being typed is kept as running it, unless its program shows sooner: a little longer
+/// than the wait for the prompt.
+const START_WAIT: Duration = Duration::from_secs(25);
+/// How long programs that end with their server's terminals have to do so, before a restarted server takes them for
+/// ones that stay.
+const HANGUP_WAIT: Duration = Duration::from_secs(2);
+/// What ended at most this long before a signal stopped the server was ended by the same shutdown.
+const ENDED_BY_SHUTDOWN: Duration = Duration::from_secs(5);
+/// How often a running program that is no agent is looked into for one it started, and how often while it is new.
+const INSIDE_LOOK: Duration = Duration::from_secs(5);
+const NEW_LOOK: Duration = Duration::from_secs(1);
+/// How long a program counts as new: until then it may still be starting what it runs.
+const NEW: Duration = Duration::from_secs(10);
+/// How often the file in which a running agent names its conversation is read, and the most it may hold.
+const CONVERSATION_LOOK: Duration = Duration::from_secs(5);
+const CONVERSATION_FILE_BYTES: u64 = 64 << 10;
 
 /// The settings the restore follows, from the config.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,6 +89,7 @@ pub struct Settings {
     pub lines: usize,
     pub save_seconds: u64,
     pub programs: Vec<String>,
+    pub which_agents: RestoreAgents,
     pub when: RestoreWhen,
     pub agents: Vec<AgentTool>,
     /// The saved AI conversations' limits: days unused, MiB in all.
@@ -68,6 +104,7 @@ impl Settings {
             lines: config.restore_scrollback_lines,
             save_seconds: config.restore_save_seconds,
             programs: config.restore_programs.clone(),
+            which_agents: config.restore_agents,
             when: config.restore_when,
             agents: config.agents.clone(),
             conversation_days: config.ai.number("ai_conversation_days").unwrap_or(30),
@@ -179,13 +216,245 @@ struct Pane {
     rows: usize,
     cols: usize,
     command: Option<String>,
-    agent: Option<String>,
+    agent: Option<AgentRun>,
+    /// `agent_run` was there: written only while the agent runs, also when its command line could not be kept.
+    known_run: bool,
+    /// The command was no agent's, but it had started one.
+    agent_inside: bool,
+    /// Its start still waited: kept only under the planted `started-twice`.
+    waiting: bool,
+    /// The pane's place among the agents' panes by when it was last used, the last one highest.
+    used: u64,
+    /// The process that ran the command.
+    process: Option<Running>,
     acp: bool,
     /// The pane's restore id: 32 lowercase hex digits.
     restore_id: Option<String>,
     /// The pane's own mode, when it has one: true for a window's Classic pane (the shell's own prompt), false for an
     /// editor pane while every pane is classic.
     classic: Option<bool>,
+}
+
+/// An agent as the state file names it: its name in the settings, whether the user typed it into a shell or it was
+/// started from Boltty, and the conversation it had open, when that is known.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct AgentRun {
+    name: String,
+    typed: bool,
+    conversation: Option<String>,
+    /// Why it has none to bring back, when the agent said so itself: nothing is resumed then.
+    without: Option<Without>,
+    /// The folder the agent's own report names or came from.
+    folder: Option<Folder>,
+}
+
+/// What an agent's own report says that leaves nothing to resume.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Without {
+    /// It has no conversation open.
+    Cleared,
+    /// It runs with other options than the command in the settings, which would start it differently.
+    OtherOptions,
+}
+
+/// Where an agent worked: the folder its report named (`named`), else the one its process was in when it reported.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Folder {
+    path: String,
+    named: bool,
+}
+
+impl AgentRun {
+    /// From a pane's entry in the state file. A state file of 2.6 has only the name, and only for an agent started
+    /// from Boltty; `agent_run` that cannot be read counts as missing.
+    fn read(pane: &Value) -> Option<Self> {
+        let run = &pane["agent_run"];
+        let typed = match run["from"].as_str() {
+            Some("typed") => Some(true),
+            Some("boltty") => Some(false),
+            _ => None,
+        };
+        if let (Some(name), Some(typed)) = (saved_text(&run["name"], 256), typed) {
+            let without = match () {
+                () if run["none"] == true => Some(Without::Cleared),
+                () if run["other_options"] == true => Some(Without::OtherOptions),
+                () => None,
+            };
+            let folder = saved_text(&run["folder"], 4096)
+                .filter(|path| Path::new(path).is_absolute())
+                .map(|path| Folder { path, named: run["folder_named"] == true });
+            return Some(Self { conversation: conversation_id(&run["conversation"]), without, folder, ..Self::new(name, typed) });
+        }
+        saved_text(&pane["agent"], 256).map(|name| Self::new(name, false))
+    }
+
+    fn new(name: String, typed: bool) -> Self {
+        Self { name, typed, conversation: None, without: None, folder: None }
+    }
+
+    fn write(&self) -> Value {
+        let mut run = json!({"name": self.name, "from": if self.typed { "typed" } else { "boltty" }});
+        if let Some(conversation) = &self.conversation {
+            run["conversation"] = json!(conversation);
+        }
+        match self.without {
+            Some(Without::Cleared) => run["none"] = json!(true),
+            Some(Without::OtherOptions) => run["other_options"] = json!(true),
+            None => {}
+        }
+        if let Some(folder) = &self.folder {
+            run["folder"] = json!(folder.path);
+            run["folder_named"] = json!(folder.named);
+        }
+        run
+    }
+}
+
+/// A conversation's id: 1 to 128 letters, digits, `.`, `_` and `-`, the first a letter or digit, so it can be neither an
+/// option nor shell text. Anything else counts as unknown (the planted `conversation-unchecked` takes any text).
+fn conversation_id(value: &Value) -> Option<String> {
+    let text = value.as_str()?;
+    let plain = |id: &str| {
+        id.len() <= 128
+            && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+            && id.bytes().next().is_some_and(|b| b.is_ascii_alphanumeric())
+    };
+    (plain(text) || (fault("conversation-unchecked") && !text.is_empty())).then(|| text.to_owned())
+}
+
+/// The conversation a report's arguments name: they must be the words of `own`, the agent's command in the settings, with
+/// one argument in the place of `{conversation}` (the program compared by its file name). Err when they are not: the
+/// agent runs with other options.
+fn reported_conversation(own: &str, argv: &[String]) -> Result<String, ()> {
+    let words = shell_words(own).ok_or(())?;
+    // The planted `report-options-dropped` takes the last argument that is no option, whatever the others are.
+    if fault("report-options-dropped") {
+        return argv.iter().rev().find(|word| !word.starts_with('-')).cloned().ok_or(());
+    }
+    let file_name = |word: &str| word.rsplit('/').next().map(str::to_owned);
+    if words.len() != argv.len() || file_name(&words[0]) != file_name(&argv[0]) {
+        return Err(());
+    }
+    let mut conversation = None;
+    for (own, said) in words.iter().zip(argv).skip(1) {
+        if own == CONVERSATION {
+            conversation = Some(said.clone());
+        } else if own != said {
+            return Err(());
+        }
+    }
+    conversation.ok_or(())
+}
+
+/// What a look into an agent's file gave.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Told {
+    Conversation(String),
+    /// No file of this process.
+    NoFile,
+    /// A file that names no conversation: half written, of another form, or one Boltty does not read.
+    Unreadable,
+}
+
+/// The conversation that the file `source` (its path, with the process's pid in the place of `{pid}`, and the field)
+/// names for the first of `processes` that has one.
+fn told_by_file(source: (&str, &str), processes: &[(u32, u64)]) -> Told {
+    let (file, field) = source;
+    for (pid, start) in processes {
+        let named = file.replace("{pid}", &pid.to_string());
+        let path = match named.strip_prefix("~/") {
+            Some(rest) => match platform::home_dir() {
+                Some(home) => home.join(rest),
+                None => return Told::NoFile,
+            },
+            None => PathBuf::from(named),
+        };
+        let bytes = match platform::read_process_file(&path, CONVERSATION_FILE_BYTES, *start) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return Told::Unreadable,
+        };
+        if fault("session-file-rewritten") {
+            let _ = fs::write(&path, &bytes);
+        }
+        let Ok(value) = serde_json::from_slice::<Value>(&bytes) else { return Told::Unreadable };
+        // The planted `conversation-from-folder` takes what the folder's newest file names instead.
+        let newest = || {
+            let files = fs::read_dir(path.parent()?).ok()?.flatten();
+            let newest = files.max_by_key(|file| file.metadata().and_then(|about| about.modified()).ok())?;
+            serde_json::from_slice::<Value>(&fs::read(newest.path()).ok()?).ok()
+        };
+        let value = if fault("conversation-from-folder") { newest().unwrap_or(value) } else { value };
+        if fault("session-file-kept") {
+            eprintln!("boltty: {}: {value}", path.display());
+        }
+        return conversation_id(&value[field]).map_or(Told::Unreadable, Told::Conversation);
+    }
+    Told::NoFile
+}
+
+/// The conversation of an agent's process as last looked up.
+struct Known {
+    /// When this process was first looked up, and last.
+    first: Instant,
+    at: Instant,
+    process: Running,
+    conversation: Option<String>,
+    /// It is what the agent was started with, and no file of this process has said anything yet.
+    given: bool,
+    /// Since when looks have found nothing: after a few seconds of that the conversation is unknown.
+    missed: Option<Instant>,
+}
+
+/// A text of the state file: None when it is empty, longer than `most` bytes or holds a control character.
+fn saved_text(value: &Value, most: usize) -> Option<String> {
+    value.as_str().filter(|t| !t.is_empty() && t.len() <= most && !t.chars().any(char::is_control)).map(str::to_owned)
+}
+
+/// A process as the state file names it: the start time tells it from a later one with its pid, the boot id from one of
+/// another boot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Running {
+    pid: u32,
+    start: u64,
+    boot_id: String,
+}
+
+impl Running {
+    /// From the state file; None unless every value is there and has its type.
+    fn read(value: &Value) -> Option<Self> {
+        Some(Self {
+            pid: value["pid"].as_u64().and_then(|pid| u32::try_from(pid).ok())?,
+            start: value["start"].as_u64()?,
+            boot_id: value["boot_id"].as_str()?.to_owned(),
+        })
+    }
+
+    /// The process `pid` started at `start`, of this boot.
+    fn now(pid: u32, start: u64) -> Option<Self> {
+        Some(Self { pid, start, boot_id: platform::boot_id()? })
+    }
+
+    fn is_this_boots(&self) -> bool {
+        platform::boot_id().as_ref() == Some(&self.boot_id)
+    }
+
+    /// Whether the process, one of this boot, has not ended.
+    fn runs(&self) -> bool {
+        platform::process_running(self.pid) && platform::process_start(self.pid) == Some(self.start)
+    }
+
+    /// Whether this very process still runs, as the user's: it outlived the server that had its terminal. The planted
+    /// `survivor-ignored` never finds one, and `survivor-by-pid-alone` takes any process with the pid.
+    fn alive(&self) -> bool {
+        if fault("survivor-ignored") || !platform::process_running(self.pid) {
+            return false;
+        }
+        fault("survivor-by-pid-alone")
+            || (self.is_this_boots()
+                && self.runs()
+                && platform::process_is_ours(self.pid))
+    }
 }
 
 /// Whether `id` is a restore id the server made: 32 lowercase hex digits.
@@ -247,9 +516,15 @@ fn saved_windows(value: &Value, panes: &BTreeMap<String, Pane>) -> Result<Vec<Sa
     Ok(windows)
 }
 
+/// The version of the state file. New keys do not raise it: an older server ignores them.
+fn state_version() -> u32 {
+    if fault("state-version-raised") { 3 } else { 2 }
+}
+
 fn parse_state(bytes: &[u8]) -> Result<Saved, String> {
     let value: Value = serde_json::from_slice(bytes).map_err(|e| format!("invalid saved state: {e}"))?;
-    if value["version"] != 2 {
+    // The planted `state-version-raised` writes a version of its own.
+    if value["version"] != 2 && value["version"] != state_version() {
         return Err("unknown saved state version".into());
     }
     let mut groups: Vec<WorkspaceGroup> =
@@ -276,9 +551,6 @@ fn parse_state(bytes: &[u8]) -> Result<Saved, String> {
     if terminals.keys().cloned().collect::<BTreeSet<_>>() != ids {
         return Err("saved panes differ from the layout".into());
     }
-    let text = |v: &Value, most: usize| {
-        v.as_str().filter(|t| !t.is_empty() && t.len() <= most && !t.chars().any(char::is_control)).map(str::to_owned)
-    };
     let mut panes = BTreeMap::new();
     for (id, pane) in terminals {
         let cwd = pane["cwd"].as_str().filter(|cwd| Path::new(cwd).is_absolute() && !cwd.contains('\0')).ok_or("invalid saved folder")?;
@@ -287,12 +559,20 @@ fn parse_state(bytes: &[u8]) -> Result<Saved, String> {
         if rows == 0 || cols == 0 || rows > 1000 || cols > 1000 || rows * cols > 250_000 {
             return Err("invalid saved size".into());
         }
+        if fault("old-state-refused") && pane.get("agent").is_some() && pane.get("agent_run").is_none() {
+            return Err("a saved agent without its run".into());
+        }
         panes.insert(id.clone(), Pane {
             cwd: cwd.to_owned(),
             rows,
             cols,
-            command: text(&pane["command"], 4096),
-            agent: text(&pane["agent"], 256),
+            command: saved_text(&pane["command"], 4096),
+            agent: AgentRun::read(pane),
+            known_run: pane["agent_run"].is_object(),
+            agent_inside: pane["agent_inside"] == true,
+            waiting: pane["waiting"] == true,
+            used: pane["used"].as_u64().unwrap_or(0),
+            process: Running::read(&pane["process"]),
             acp: pane["acp"] == true,
             restore_id: restore_id(&pane["restore_id"]),
             classic: pane["classic"].as_bool(),
@@ -316,6 +596,189 @@ fn parse_state(bytes: &[u8]) -> Result<Saved, String> {
 struct Start {
     tab: String,
     text: String,
+    ran: Ran,
+    /// It already waited when the last server ended: read only by the planted `started-twice`.
+    waited: bool,
+}
+
+/// What ran in a pane, as the state file keeps it: its command, the process, and its agent while that is the agent's
+/// command.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Ran {
+    command: Option<String>,
+    process: Option<Running>,
+    agent: Option<AgentRun>,
+    /// The command is no agent's, but it started one.
+    agent_inside: bool,
+}
+
+/// What a restored pane starts, and what it says when it starts nothing although something ran there.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Again {
+    start: Option<String>,
+    /// The conversation `start` opens, for the pane's shell to hold.
+    conversation: Option<String>,
+    /// `start` opens the latest conversation of the pane's folder.
+    latest: bool,
+    /// The folder to start in, when the agent worked in another than the pane's.
+    folder: Option<String>,
+    says: Option<String>,
+}
+
+impl Again {
+    fn starts(text: String) -> Self {
+        Again { start: Some(text), ..Again::default() }
+    }
+
+    fn says(text: String) -> Self {
+        Again { says: Some(text), ..Again::default() }
+    }
+}
+
+/// Leaves each conversation to one pane, the one used last: a conversation Boltty knows, and in each folder an agent's
+/// latest one. That one may be what another pane of the folder had open, so it goes only to the folder's pane used last.
+/// `panes` are those whose agents would start, with what they start.
+fn one_pane_each(panes: Vec<(&Pane, &mut Again)>) {
+    let mut panes = panes;
+    panes.sort_by_key(|(pane, _)| std::cmp::Reverse(pane.used));
+    let (mut open, mut folders) = (BTreeSet::new(), BTreeSet::new());
+    for (pane, again) in panes {
+        let Some(agent) = &pane.agent else { continue };
+        let first_here = folders.insert((agent.name.clone(), pane.cwd.clone()));
+        if let Some(conversation) = &again.conversation {
+            if !open.insert(conversation.clone()) && !fault("conversation-in-every-pane") {
+                *again = Again::says("Not resumed: this conversation came back in another pane.".into());
+            }
+        } else if again.latest && !first_here && !fault("latest-in-every-pane") {
+            *again = Again::says("Not resumed: another pane here takes this folder's latest conversation.".into());
+        }
+    }
+}
+
+/// What the state is read for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Save {
+    /// One of the looks a few times a second.
+    Look,
+    /// A save now.
+    Now,
+    /// The last save of a server that a signal stops.
+    Shutdown,
+}
+
+/// What a pane was last seen running.
+struct Seen {
+    at: Instant,
+    ran: Ran,
+    /// The command as it is: only in memory.
+    line: Option<String>,
+    /// The program's names, when the command was read from it rather than from the shell's marks.
+    programs: Vec<String>,
+}
+
+/// The file name of a command line's first word: the program it starts.
+fn program(command: &str) -> Option<&str> {
+    Path::new(command.split_whitespace().next()?).file_name()?.to_str()
+}
+
+/// Whether the pane runs the program that the command line `line` starts. Without the shell integration's command line,
+/// the names of the program that has the terminal decide.
+fn runs(facts: &PaneFacts, line: &str) -> bool {
+    let (Some(command), Some(own)) = (&facts.line, program(line)) else { return false };
+    if facts.programs.is_empty() { program(command) == Some(own) } else { facts.programs.iter().any(|name| name == own) }
+}
+
+/// The agent of `agents` whose command starts the program that runs in the pane. The typed line decides when the shell
+/// reported it: its first word is the first word of the agent's command, by file name. Of several such agents the one
+/// that shares the most words with the line's beginning wins, then the one with the fewest words the line does not
+/// have, then the first. Without the line, the names of the program that has the terminal decide.
+fn typed_agent<'a>(facts: &PaneFacts, agents: &'a [AgentTool]) -> Option<&'a AgentTool> {
+    let command = facts.line.as_deref()?;
+    if !facts.programs.is_empty() {
+        return named_agent(&facts.programs, agents);
+    }
+    // The planted `agent-by-any-word` takes an agent's name anywhere in the line.
+    if fault("agent-by-any-word")
+        && let Some(found) =
+            agents.iter().find(|agent| command.split_whitespace().any(|word| program(word) == program(&agent.command)))
+    {
+        return Some(found);
+    }
+    agents
+        .iter()
+        .filter(|agent| program(&agent.command).is_some_and(|own| program(command) == Some(own)))
+        .min_by_key(|agent| {
+            let words = agent.command.split_whitespace().skip(1);
+            let shared = words.clone().zip(command.split_whitespace().skip(1)).take_while(|(own, typed)| own == typed).count();
+            (std::cmp::Reverse(shared), words.count() - shared)
+        })
+}
+
+/// The first agent of `agents` whose command starts a program with one of `names`.
+fn named_agent<'a>(names: &[String], agents: &'a [AgentTool]) -> Option<&'a AgentTool> {
+    agents.iter().find(|agent| program(&agent.command).is_some_and(|own| names.iter().any(|name| name == own)))
+}
+
+/// A program's arguments as the line that would start it again, when there is only one way to write it: the state keeps
+/// at most 8 arguments of 256 bytes, and none may be empty or hold a character a shell reads as more than itself.
+fn line_of(arguments: &[String]) -> Option<String> {
+    let plain = |arg: &String| {
+        !arg.is_empty() && arg.len() <= 256 && arg.chars().all(|c| c.is_alphanumeric() || "_-./:,@%+=".contains(c))
+    };
+    (arguments.len() <= 8 && arguments.iter().all(plain)).then(|| arguments.join(" "))
+}
+
+/// Why `line` cannot go on `restore_programs`, as the reason's code: its form, then a secret in it (`masked` is the line
+/// as it would be kept). The state file keeps the masked line, which would never equal an entry with the secret.
+fn refused(line: &str, masked: &str) -> Option<&'static str> {
+    if line.contains(['\n', '\r']) {
+        Some("several_lines")
+    } else if line.chars().any(char::is_control) {
+        Some("control_character")
+    } else if line.len() > RESTORE_PROGRAM_BYTES {
+        Some("too_long")
+    } else {
+        (line != masked).then_some("secret")
+    }
+}
+
+/// Whether the line `command` is a program's own, so that an agent's entry could name it: not a compound line, and not a
+/// word that only runs what follows it.
+fn names_a_program(command: &str) -> bool {
+    const RUNS_ANOTHER: [&str; 12] =
+        ["cd", "command", "doas", "env", "exec", "nice", "nohup", "setsid", "stdbuf", "sudo", "time", "timeout"];
+    program(command).is_some_and(|word| !word.contains('=') && !RUNS_ANOTHER.contains(&word))
+        && !command.contains([';', '|', '&', '(', '{', '<', '>'])
+}
+
+/// What the pane was running, by name and without arguments: its agent, else its program.
+fn running_name(pane: &Pane) -> Option<String> {
+    let agent = pane.agent.as_ref().map(|agent| agent.name.clone());
+    agent.or_else(|| program(pane.command.as_deref()?).map(str::to_owned))
+}
+
+/// Whether `facts` show the pane's agent running: the program of its own command or of its resume command.
+fn agent_runs(facts: &PaneFacts, agents: &[AgentTool]) -> bool {
+    // The planted `ended-agent-resumed` keeps the agent for as long as the pane has its name.
+    if facts.acp || fault("ended-agent-resumed") {
+        return true;
+    }
+    let Some(agent) = agents.iter().find(|agent| Some(&agent.name) == facts.agent.as_ref()) else { return false };
+    runs(facts, &agent.command) || agent.resume_command.as_ref().is_some_and(|resume| runs(facts, resume))
+}
+
+/// A look into a program for an agent it started.
+struct Inside {
+    process: Option<Running>,
+    /// When that process was first looked into, and last.
+    first: Instant,
+    last: Instant,
+    found: bool,
+}
+
+/// How long after a look the next one is due, for a program first seen at `first`.
+fn look_again(first: Instant, usual: Duration) -> Duration {
+    if first.elapsed() < NEW { NEW_LOOK } else { usual }
 }
 
 /// What the server's restore keeps between its looks.
@@ -335,6 +798,25 @@ struct Kept {
     gone: u64,
     /// Starts waiting for the first client, and those of closed windows waiting for theirs to open.
     pending: Vec<Start>,
+    /// Starts typed, or waiting for their shell's first prompt, by pane, and since when: the state keeps what the pane
+    /// ran before until the start's own program runs (the shell's start-up files may run others first).
+    typed: HashMap<String, (Instant, Start)>,
+    /// What each pane was last seen running.
+    ran: HashMap<String, Seen>,
+    /// The agent each pane was last seen running: it stays the pane's until its process has ended.
+    agents: HashMap<String, Ran>,
+    /// The resume command typed into a restored pane and its agent: that line is this agent's, whatever it starts.
+    resumed: HashMap<String, (String, AgentRun)>,
+    /// The `restore_programs` entry typed into a restored pane, and the command the state file held for it.
+    listed: HashMap<String, (String, Option<String>)>,
+    /// Each pane's command looked into for an agent it started.
+    inside: HashMap<String, Inside>,
+    /// What is known of each agent pane's conversation.
+    known: HashMap<String, Known>,
+    /// Each agent pane's place by when it was last used.
+    used: HashMap<String, u64>,
+    /// Panes whose agents go unnoticed: only for planted faults.
+    unnoticed: BTreeSet<String>,
     /// A client has connected since the restore: a waiting start goes once its window is open.
     released: bool,
     /// The restore at start has run (nothing is saved before it, so an empty start never overwrites the saved state).
@@ -374,6 +856,15 @@ impl Restore {
                 arrived: 0,
                 gone: 0,
                 pending: Vec::new(),
+                typed: HashMap::new(),
+                ran: HashMap::new(),
+                agents: HashMap::new(),
+                resumed: HashMap::new(),
+                listed: HashMap::new(),
+                inside: HashMap::new(),
+                known: HashMap::new(),
+                used: HashMap::new(),
+                unnoticed: BTreeSet::new(),
                 released: false,
                 ready: false,
                 held: false,
@@ -498,7 +989,7 @@ impl Restore {
         // A server that took over a running one (a handover) keeps its live panes and reads none of this. The planted
         // `handover-as-restart` restores on top of them.
         if !self.engine.tab_ids().is_empty() && !fault("handover-as-restart") {
-            self.keep_restore_ids();
+            self.keep_after_takeover();
             return Ok(());
         }
         if !settings.layout {
@@ -539,13 +1030,45 @@ impl Restore {
         result
     }
 
-    /// After a handover the panes are the same panes: each takes its restore id back from the state file.
-    fn keep_restore_ids(&self) {
+    /// After a handover the panes are the same panes: each takes its restore id back from the state file, and what runs
+    /// on in it is still what the last server knew it to be. The planted `agent-lost-on-update` notices no agent in
+    /// them again.
+    fn keep_after_takeover(&self) {
+        let mut kept = self.kept.lock().unwrap();
+        if fault("agent-lost-on-update") {
+            kept.unnoticed = self.engine.tab_ids().into_iter().collect();
+        }
         let Ok(bytes) = read_capped(&self.folder.join(STATE), STATE_BYTES) else { return };
         let Ok(saved) = parse_state(&bytes) else { return };
         for (id, pane) in &saved.panes {
             if let Some(restore_id) = &pane.restore_id {
                 self.engine.set_pane_restore_id(id, restore_id);
+            }
+            let ran = Ran {
+                command: pane.command.clone(),
+                process: pane.process.clone(),
+                agent: pane.agent.clone(),
+                agent_inside: pane.agent_inside,
+            };
+            kept.used.insert(id.clone(), pane.used);
+            // The line Boltty typed for a conversation, and that conversation, go on being the pane's.
+            if let (Some(command), Some(agent)) = (&ran.command, &ran.agent)
+                && command.contains(CONVERSATION_VARIABLE)
+            {
+                kept.resumed.insert(id.clone(), (command.clone(), agent.clone()));
+            }
+            if fault("agent-lost-on-update") {
+                continue;
+            }
+            if ran.process.as_ref().is_some_and(|process| process.is_this_boots() && process.runs()) {
+                if ran.agent.is_some() {
+                    kept.agents.insert(id.clone(), ran.clone());
+                }
+                // Without its line (kept by a server that did not know the stored secrets) the pane's own says it.
+                if ran.command.is_some() {
+                    let seen = Seen { at: Instant::now(), line: ran.command.clone(), ran, programs: Vec::new() };
+                    kept.ran.insert(id.clone(), seen);
+                }
             }
         }
     }
@@ -571,10 +1094,24 @@ impl Restore {
         let home = defaults["home"].as_str().map(str::to_owned).or_else(|| platform::home_dir().map(|h| h.to_string_lossy().into_owned())).unwrap_or_else(|| "/".into());
         let line = if fault("restored-line-missing") { String::new() } else { restored_line(saved.saved_at) };
         let all_or_nothing = fault("all-or-nothing");
+        let hangup = Instant::now() + HANGUP_WAIT;
         let mut ids = BTreeMap::new();
         let mut created = Vec::new();
         let mut skipped: Vec<(String, &str)> = Vec::new();
         let mut starts = Vec::new();
+        let shell = defaults["argv"][0].as_str().and_then(program).unwrap_or_default();
+        let mut again: BTreeMap<&String, Again> =
+            saved.panes.iter().map(|(old, pane)| (old, self.start_for(pane, settings, shell))).collect();
+        one_pane_each(
+            saved
+                .panes
+                .values()
+                .zip(again.values_mut())
+                .filter(|(pane, again)| {
+                    again.start.is_some() && Path::new(again.folder.as_ref().unwrap_or(&pane.cwd)).is_dir()
+                })
+                .collect(),
+        );
         let name_of = |old: &str| {
             saved.groups.iter().find(|g| g.layout.contains(old)).and_then(|g| g.name.clone()).unwrap_or_else(|| {
                 let cwd = saved.panes.get(old).map(|p| p.cwd.as_str()).unwrap_or_default();
@@ -608,19 +1145,37 @@ impl Restore {
                             Err(false) => String::new(),
                         }
                     };
-                    let gone = !Path::new(&pane.cwd).is_dir();
+                    let Again { start, conversation, folder, says, .. } = again.remove(&old).unwrap_or_default();
+                    let folder = folder.as_ref().unwrap_or(&pane.cwd);
+                    let gone = !Path::new(folder).is_dir();
                     if gone && all_or_nothing {
                         return Err("a saved folder is gone".to_owned());
                     }
                     // The planted `restored-pane-in-home` opens every pane in the home folder.
-                    let cwd = if gone || fault("restored-pane-in-home") { home.clone() } else { pane.cwd.clone() };
-                    let start = self.start_for(pane, settings);
+                    let cwd = if gone || fault("restored-pane-in-home") { home.clone() } else { folder.clone() };
                     let mut after = Vec::new();
                     if gone {
-                        after.push(format!("{} is gone: this pane opened in your home folder.", short(&pane.cwd)));
+                        after.push(format!("{} is gone: this pane opened in your home folder.", short(folder)));
                         if let Some(start) = &start {
                             after.push(format!("Not started here: {start}"));
                         }
+                    }
+                    let gone = gone && !fault("gone-folder-started");
+                    // A program that outlived the server (only the server ended, and it ignored the hangup) is not
+                    // started a second time.
+                    let starts_here = start.is_some() && !gone && !interrupted;
+                    let survives = starts_here
+                        && pane.process.as_ref().is_some_and(|process| {
+                            // The hangup of the old server's terminals reaches most programs only now.
+                            while process.alive() && Instant::now() < hangup {
+                                thread::sleep(Duration::from_millis(20));
+                            }
+                            process.alive()
+                        });
+                    // What is said beside a start holds only when it starts.
+                    after.extend(says.filter(|_| start.is_none() || (starts_here && !survives)));
+                    if survives && let Some(name) = running_name(pane) {
+                        after.push(format!("Not started here: {name} is still running from before."));
                     }
                     engine.show_restored(&id, &text, &line, &after).map_err(|e| e.message)?;
                     // Nothing of the pane can be saved until the stored secrets are known, and its old file goes: what
@@ -632,6 +1187,9 @@ impl Restore {
                     if let Some(classic) = pane.classic {
                         engine.call("v3.pane_classic", json!({"tab_id": id, "classic": classic}))?;
                     }
+                    if let Some(conversation) = conversation.filter(|_| starts_here && !survives) {
+                        engine.give_conversation(&id, &conversation);
+                    }
                     engine.call("run", json!({"tab_id": id, "argv": defaults["argv"], "cwd": cwd}))?;
                     // The pane's saved AI conversation comes back with it, not when its folder is gone (the planted
                     // `restore-id-dropped` gives every pane a new id).
@@ -640,8 +1198,27 @@ impl Restore {
                     {
                         engine.set_pane_restore_id(&id, restore_id);
                     }
-                    if let Some(start) = start.filter(|_| !gone && !interrupted) {
-                        starts.push(Start { tab: id.clone(), text: start });
+                    if let Some(start) = start.filter(|_| starts_here && !survives) {
+                        // The pane is the agent's again, as the one before the restart was (the planted
+                        // `agent-lost-on-second-restart` leaves it without the name).
+                        if let Some(agent) = &pane.agent
+                            && !agent.typed
+                            && !fault("agent-lost-on-second-restart")
+                        {
+                            // A name the server refuses leaves the pane without one; the restore goes on.
+                            let _ = engine.call("v3.agent_tool_set", json!({"tab_id": id, "name": agent.name}));
+                        }
+                        if fault("agent-lost-on-second-restart") {
+                            self.kept.lock().unwrap().unnoticed.insert(id.clone());
+                        }
+                        let ran = Ran {
+                            command: pane.command.clone(),
+                            process: pane.process.clone(),
+                            agent: pane.agent.clone(),
+                            agent_inside: false,
+                        };
+                        self.kept.lock().unwrap().used.insert(id.clone(), pane.used);
+                        starts.push(Start { tab: id.clone(), text: start, ran, waited: pane.waiting });
                     }
                     ids.insert(old, id);
                 }
@@ -703,61 +1280,443 @@ impl Restore {
             self.engine.notice(&format!("Saved output of {count} was not restored: {}. {back}", names.join(", ")));
         }
         let start_now = settings.when == RestoreWhen::Start || fault("started-before-client");
+        let mut kept = self.kept.lock().unwrap();
         if start_now {
             for start in starts {
-                engine.type_at_prompt(&start.tab, start.text, PROMPT_WAIT);
+                self.type_start(start, &mut kept);
             }
         } else {
-            self.kept.lock().unwrap().pending = starts;
+            kept.pending = starts;
         }
         Ok(())
     }
 
-    /// What starts again in a restored pane: the `restore_programs` entry its running command was exactly, typed as the
-    /// settings hold it; else its agent's `resume_command`. Nothing for an agent shown in Blocks.
-    fn start_for(&self, pane: &Pane, settings: &Settings) -> Option<String> {
-        if pane.acp {
+    /// Types a start at its pane's first prompt.
+    fn type_start(&self, start: Start, kept: &mut Kept) {
+        // The planted `started-twice` starts what waited (for a client, or when the last server ended) twice.
+        let again = fault("started-twice") && (start.waited || kept.settings.when == RestoreWhen::Connect);
+        let line = if again { format!("{0} & {0}", start.text) } else { start.text.clone() };
+        self.engine.type_at_prompt(&start.tab, line, PROMPT_WAIT);
+        if let Some(agent) = &start.ran.agent {
+            kept.resumed.insert(start.tab.clone(), (start.text.clone(), agent.clone()));
+        } else {
+            kept.listed.insert(start.tab.clone(), (start.text.clone(), start.ran.command.clone()));
+        }
+        kept.typed.insert(start.tab.clone(), (Instant::now(), start));
+    }
+
+    /// What pane `id` runs, as the state keeps it. A start that has not run yet counts, and with `shutdown` so does
+    /// what ended in the last few seconds.
+    fn ran_now(&self, id: &str, facts: &PaneFacts, kept: &mut Kept, save: Save) -> Ran {
+        let mut facts = facts.clone();
+        // The planted `held-line-is-nothing` takes a line that cannot be masked yet for no line.
+        if fault("held-line-is-nothing") && facts.command.is_none() {
+            facts.line = None;
+        }
+        // The planted `waiting-start-forgotten` keeps only what runs already.
+        if !fault("waiting-start-forgotten") {
+            if let Some(start) = kept.pending.iter().find(|start| start.tab == id) {
+                return start.ran.clone();
+            }
+            if let Some((since, start)) = kept.typed.get(id) {
+                // Without a masked line, what runs is sure to be the start only once the shell has reported its line and
+                // the program is there: the shell reports it a moment before.
+                let unsure = facts.command.is_none() && (!facts.programs.is_empty() || facts.process.is_none());
+                if since.elapsed() < START_WAIT && (!runs(&facts, &start.text) || unsure) {
+                    return start.ran.clone();
+                }
+                kept.typed.remove(id);
+            }
+        }
+        // While the stored secrets are not known a line cannot be masked, so it cannot be kept. The one Boltty typed is
+        // an entry of the settings, and the state file held it already, so it needs no masking, whenever it is seen.
+        if facts.command.is_none()
+            && let Some((line, command)) = kept.listed.get(id)
+            && facts.line.as_ref() == Some(line)
+        {
+            facts.command = command.clone();
+        }
+        let believes_marks = fault("prompt-mark-ends-agent");
+        let process = facts.process.and_then(|(pid, start)| Running::now(pid, start));
+        // The shell's marks say what runs and when it ended, but any text a program shows can hold them. So the command
+        // the shell first reported for a process stays that process's while it has the terminal (the planted
+        // `prompt-mark-ends-agent` believes every mark). One read from the process itself follows it.
+        if let Some(seen) = kept.ran.get(id).filter(|seen| !believes_marks && process.is_some() && seen.ran.process == process)
+            && (facts.line.is_none() || seen.programs.is_empty())
+        {
+            // One seen while the stored secrets were not known has its masked form only now.
+            if facts.line != seen.line || facts.command.is_none() {
+                facts.command = seen.ran.command.clone();
+            }
+            facts.line = seen.line.clone();
+            facts.programs = seen.programs.clone();
+        }
+        let mut now = Ran {
+            agent: self.agent_now(id, &facts, kept),
+            process: process.filter(|_| facts.line.is_some()),
+            command: facts.command.clone(),
+            agent_inside: false,
+        };
+        // Once noted, a stopped agent's own command is not looked into.
+        if now.agent.is_none() && facts.line.is_some() && facts.programs.is_empty() {
+            now.agent_inside = self.agent_inside(id, &now.process, kept);
+        }
+        // An agent is the pane's until its process has ended, also while it is stopped behind the shell's prompt.
+        if now.agent.is_some() && now.process.is_some() {
+            now = self.with_conversation(id, now, facts.line.as_ref(), kept, save);
+            kept.agents.insert(id.to_owned(), now.clone());
+        } else if let Some(seen) = kept.agents.get(id)
+            && !believes_marks
+            && now.agent.is_none()
+            && seen.agent.as_ref().is_some_and(|agent| agent.typed || facts.agent.as_ref() == Some(&agent.name))
+            && seen.process.as_ref().is_some_and(Running::runs)
+        {
+            let (seen, line) = (seen.clone(), kept.ran.get(id).and_then(|seen| seen.line.clone()));
+            let seen = self.with_conversation(id, seen, line.as_ref(), kept, save);
+            kept.agents.insert(id.to_owned(), seen.clone());
+            now = if facts.line.is_none() { seen } else { Ran { agent: seen.agent, agent_inside: false, ..now } };
+        }
+        if facts.line.is_some() {
+            kept.ran.insert(id.to_owned(), Seen { at: Instant::now(), ran: now.clone(), line: facts.line, programs: facts.programs });
+        } else if save == Save::Shutdown
+            && !fault("stopping-agent-forgotten")
+            && let Some(seen) = kept.ran.get(id)
+            && seen.at.elapsed() <= ENDED_BY_SHUTDOWN
+        {
+            return seen.ran.clone();
+        }
+        now
+    }
+
+    /// `ran`, an agent's run in pane `id`, with the conversation it has open: what its last report says (one that was
+    /// refused says nothing), else what its file says, looked up every few seconds and at every save, and until one of
+    /// them says something the one Boltty started it with. A file that is gone
+    /// or cannot be read keeps the last answer for a few seconds: the agent may be ending, or writing it. Not looked up
+    /// for an agent without a command to resume a conversation with.
+    fn with_conversation(&self, id: &str, mut ran: Ran, typed_line: Option<&String>, kept: &mut Kept, save: Save) -> Ran {
+        let Some((agent, process)) = ran.agent.as_mut().zip(ran.process.as_ref()) else { return ran };
+        *agent = AgentRun::new(agent.name.clone(), agent.typed);
+        let Some(tool) = kept.settings.agents.iter().find(|tool| tool.name == agent.name) else { return ran };
+        let own = tool.resume_conversation_command.as_ref();
+        let leader = (process.pid, process.start);
+        let processes = || {
+            let chain = self.engine.foreground_chain(id);
+            if chain.contains(&leader) { chain } else { vec![leader] }
+        };
+        let source = own.and_then(|_| tool.conversation_source());
+        // A parent's report counts before its child's, so the leader's own settles it without a look at the others, which
+        // reads their files at every look.
+        let said = self.engine.has_reports(id).then(|| {
+            self.engine.reported(id, &[leader]).or_else(|| self.engine.reported(id, &processes()))
+        });
+        let said = said.flatten();
+        // The planted `file-before-report` believes the file first.
+        let filed = || source.is_some_and(|source| matches!(told_by_file(source, &processes()), Told::Conversation(_)));
+        let said = said.filter(|_| !(fault("file-before-report") && filed()));
+        match (&said, own) {
+            // The planted `clear-ignored` goes on with what was open before, `file-after-clear` with the file.
+            (Some(Said::Clear), _) if fault("clear-ignored") => {
+                *agent = kept.agents.get(id).and_then(|ran| ran.agent.clone()).unwrap_or_else(|| agent.clone());
+                return ran;
+            }
+            (Some(Said::Clear), _) if !(fault("file-after-clear") && filed()) => {
+                agent.without = Some(Without::Cleared);
+                return ran;
+            }
+            (Some(Said::Command { argv, cwd, folder }), Some(own)) => match reported_conversation(own, argv) {
+                Err(()) => {
+                    agent.without = Some(Without::OtherOptions);
+                    return ran;
+                }
+                // An id Boltty does not take is a refused report.
+                Ok(named) => {
+                    if let Some(conversation) = conversation_id(&json!(named)) {
+                        agent.conversation = Some(conversation);
+                        let named = cwd.is_some();
+                        agent.folder = cwd.clone().or_else(|| folder.clone()).map(|path| Folder { path, named });
+                        return ran;
+                    }
+                }
+            },
+            _ => {}
+        }
+        if own.is_none() {
+            return ran;
+        }
+        let last = kept.known.remove(id).filter(|known| known.process == *process);
+        if let Some(known) = last.as_ref()
+            && ((save == Save::Look && known.at.elapsed() < look_again(known.first, CONVERSATION_LOOK))
+                || (fault("half-file-final") && known.conversation.is_none() && known.missed.is_some()))
+        {
+            agent.conversation = known.conversation.clone();
+            if known.given {
+                agent.folder = self.started_in(id, kept);
+            }
+            kept.known.extend(last.map(|known| (id.to_owned(), known)));
+            return ran;
+        }
+        // The planted `half-file-final` never looks again after a file it could not read.
+        let told = source.map_or(Told::NoFile, |source| told_by_file(source, &processes()));
+        // Not once the agent reported something else, even if that was refused. The planted
+        // `conversation-lost-on-second-restart` forgets it.
+        let started_with = || {
+            if said.is_some() || fault("conversation-lost-on-second-restart") {
+                return None;
+            }
+            let (line, agent) = kept.resumed.get(id)?;
+            (typed_line == Some(line)).then(|| agent.conversation.clone()).flatten()
+        };
+        let first = last.as_ref().map_or_else(Instant::now, |known| known.first);
+        let (conversation, given, missed) = match (told, last) {
+            (Told::Conversation(found), _) => (Some(found), false, None),
+            (Told::NoFile, None) => (started_with(), true, None),
+            (Told::NoFile, Some(known)) if known.given && said.is_none() => (known.conversation, true, None),
+            (Told::Unreadable, None) => (None, false, Some(Instant::now())),
+            (_, Some(known)) => {
+                let since = known.missed.unwrap_or_else(Instant::now);
+                (known.conversation.filter(|_| since.elapsed() <= ENDED_BY_SHUTDOWN), false, Some(since))
+            }
+        };
+        agent.conversation = conversation.clone();
+        if given {
+            agent.folder = self.started_in(id, kept);
+        }
+        let known = Known { first, at: Instant::now(), process: process.clone(), conversation, given, missed };
+        kept.known.insert(id.to_owned(), known);
+        ran
+    }
+
+    /// The folder of the report that named the conversation Boltty started pane `id`'s agent with.
+    fn started_in(&self, id: &str, kept: &Kept) -> Option<Folder> {
+        kept.resumed.get(id).and_then(|(_, agent)| agent.folder.clone())
+    }
+
+    /// The agent that runs in pane `id`: the one the pane was opened for while its command runs, the one whose resume
+    /// command Boltty typed, or one the user typed. The planted `typed-agent-ignored` finds only the first, and
+    /// `wrapper-as-agent` also takes the agent that another program started.
+    fn agent_now(&self, id: &str, facts: &PaneFacts, kept: &Kept) -> Option<AgentRun> {
+        if kept.unnoticed.contains(id) {
             return None;
         }
+        let agents = &kept.settings.agents;
+        if let Some(name) = facts.agent.as_ref().filter(|_| agent_runs(facts, agents)) {
+            return Some(AgentRun::new(name.clone(), false));
+        }
+        if fault("typed-agent-ignored") {
+            return None;
+        }
+        if let Some((line, agent)) = kept.resumed.get(id)
+            && facts.line.as_ref() == Some(line)
+        {
+            return Some(agent.clone());
+        }
+        let found = typed_agent(facts, agents).map(|agent| agent.name.clone()).or_else(|| {
+            let look = fault("wrapper-as-agent") && facts.line.is_some();
+            look.then(|| named_agent(&self.engine.foreground_names(id), agents).map(|agent| agent.name.clone())).flatten()
+        });
+        found.map(|name| AgentRun::new(name, true))
+    }
+
+    /// Whether the program that runs in pane `id`, itself no agent, started one: looked at anew for a new process and
+    /// every few seconds, since it may start it later. Once found it stays so for that process.
+    fn agent_inside(&self, id: &str, process: &Option<Running>, kept: &mut Kept) -> bool {
+        let before = kept.inside.get(id).filter(|inside| inside.process == *process);
+        if let Some(inside) = before
+            && (inside.found || inside.last.elapsed() < look_again(inside.first, INSIDE_LOOK))
+        {
+            return inside.found;
+        }
+        let first = before.map_or_else(Instant::now, |inside| inside.first);
+        let found = named_agent(&self.engine.foreground_names(id), &kept.settings.agents).is_some();
+        kept.inside.insert(id.to_owned(), Inside { process: process.clone(), first, last: Instant::now(), found });
+        found
+    }
+
+    /// What the pane menu asks before it offers to start pane `id`'s running command again after a restart: the command
+    /// as `restore_programs` would hold it, and why it cannot (the first reason that applies), null when it can. One
+    /// that is on the list already has no reason, so it can always be taken off. The planted `unsafe-program-added`
+    /// refuses nothing.
+    pub fn program_check(&self, id: &str) -> Result<Value, CoreError> {
+        let facts = self.engine.pane_facts(id, true)?;
+        let mut kept = self.kept.lock().unwrap();
+        let ran = self.ran_now(id, &facts, &mut kept, Save::Look);
+        let answer = |command: Option<&str>, reason: Option<&str>| {
+            Ok(json!({"command": command, "reason": reason.filter(|_| !fault("unsafe-program-added"))}))
+        };
+        let line = match self.engine.running_line(id) {
+            _ if facts.acp => return answer(None, Some("agent")),
+            None => return answer(None, Some("nothing_running")),
+            Some(_) if facts.line.is_none() && ran.command.is_none() => return answer(None, Some("nothing_running")),
+            Some(RunningLine::Typed(line)) => Some(line),
+            Some(RunningLine::Arguments(arguments)) => line_of(&arguments),
+        };
+        if let Some(line) = &line
+            && kept.settings.programs.contains(line)
+        {
+            return answer(Some(line), None);
+        }
+        if ran.agent.is_some() {
+            return answer(line.as_deref(), Some("agent"));
+        }
+        let Some(line) = line else { return answer(None, Some("line_unknown")) };
+        // Until the stored secrets are known nobody can say whether the line holds one.
+        if self.engine.secrets_held() {
+            return answer(None, Some("line_unknown"));
+        }
+        let masked = self.engine.mask_message(&line);
+        let full = kept.settings.programs.len() >= RESTORE_PROGRAMS_MOST;
+        // A prompt mark in shown text can make another line look like the running one; what the restore keeps decides.
+        let known = masked != line || line.chars().any(char::is_control) || ran.command.as_ref() == Some(&line);
+        let reason = refused(&line, &masked).or((!known).then_some("line_unknown")).or(full.then_some("list_full"));
+        answer(Some(&line), reason)
+    }
+
+    /// What starts again in a restored pane, or what it says instead. An agent's pane gets that agent's
+    /// command for the conversation it had open, else its `resume_command`, when `restore_agents` allows it; any other pane the `restore_programs` entry its running command
+    /// was exactly, typed as the settings hold it. Nothing for an agent shown in Blocks.
+    fn start_for(&self, pane: &Pane, settings: &Settings, shell: &str) -> Again {
+        let nothing = Again::default();
+        let (starts, says) = (Again::starts, Again::says);
+        if pane.acp {
+            return nothing;
+        }
         if let Some(command) = &pane.command {
-            // The planted `any-command-run` starts whatever ran; `state-line-typed` types the state file's line when it
-            // starts with an entry.
-            if fault("any-command-run") {
-                return Some(command.clone());
+            // The planted `any-command-run` starts whatever ran, `unlisted-program-started` what ran and was no agent;
+            // `state-line-typed` types the state file's line when it starts with an entry.
+            if fault("any-command-run") || (fault("unlisted-program-started") && pane.agent.is_none()) {
+                return starts(command.clone());
             }
-            if fault("state-line-typed") && settings.programs.iter().any(|entry| command.starts_with(entry.as_str())) {
-                return Some(command.clone());
-            }
-            if let Some(entry) = settings.programs.iter().find(|entry| *entry == command) {
-                return Some(entry.clone());
+            if fault("state-line-typed") && pane.agent.is_none() && settings.programs.iter().any(|entry| command.starts_with(entry.as_str())) {
+                return starts(command.clone());
             }
         }
-        let name = pane.agent.as_deref()?;
-        let agent = settings.agents.iter().find(|agent| agent.name == name)?;
-        match &agent.resume_command {
-            Some(resume) => Some(resume.clone()),
-            // The planted `resume-guessed` makes one up from the agent's command.
-            None if fault("resume-guessed") => Some(format!("{} --continue", agent.command)),
-            None => None,
+        // With AI features off no agent comes back. The planted `agent-resumed-without-ai` resumes them, and
+        // `agent-mode-ignored` resumes every agent whatever the setting.
+        let which = if fault("agent-mode-ignored") { RestoreAgents::Typed } else { settings.which_agents };
+        let ai_off = self.engine.ai_features_refused() && !fault("agent-resumed-without-ai");
+        let allowed = |typed: bool| match which {
+            RestoreAgents::Off => false,
+            RestoreAgents::Boltty => !ai_off && !typed,
+            RestoreAgents::Typed => !ai_off && !(typed && fault("typed-agent-ignored")),
+        };
+        if let Some(run) = &pane.agent {
+            // A state file of 2.6.4 or older names the agent also after it quit; with no command it was at its prompt.
+            if (pane.command.is_none() && !pane.known_run && !fault("ended-agent-resumed")) || !allowed(run.typed) {
+                return nothing;
+            }
+            let name = &run.name;
+            let Some(agent) = settings.agents.iter().find(|agent| agent.name == *name) else {
+                return says(format!("Not started here: {name} is not in Settings > Agents."));
+            };
+            match run.without {
+                Some(Without::Cleared) => return says(format!("Not started here: {name} had no conversation open.")),
+                Some(Without::OtherOptions) => {
+                    return says(format!(
+                        "Not started here: {name} was started with other options than its resume command."
+                    ));
+                }
+                None => {}
+            }
+            let own = agent.resume_conversation_command.as_ref();
+            if let Some((own, conversation)) = own.zip(run.conversation.as_ref()) {
+                // Only these read the typed line alike. The planted `conversation-typed-in-any-shell` types it anyway.
+                if !matches!(shell, "bash" | "zsh" | "fish") && !fault("conversation-typed-in-any-shell") {
+                    return says(format!(
+                        "Not started here: {name}'s conversation can be resumed only in bash, zsh or fish."
+                    ));
+                }
+                // A folder the agent named itself must be there; the one its process was in is only the better guess.
+                let folder = run.folder.as_ref().filter(|_| !fault("report-folder-ignored"));
+                let there = folder.is_none_or(|folder| Path::new(&folder.path).is_dir());
+                if !there && folder.is_some_and(|folder| folder.named) {
+                    return says(format!("Not started here: the folder {name} was working in is gone."));
+                }
+                // The planted `conversation-in-typed-line` types the id itself.
+                let named = if fault("conversation-in-typed-line") {
+                    conversation.clone()
+                } else {
+                    format!("\"${CONVERSATION_VARIABLE}\"")
+                };
+                return Again {
+                    conversation: Some(conversation.clone()),
+                    folder: folder.filter(|_| there).map(|folder| folder.path.clone()),
+                    ..starts(own.replace(CONVERSATION, &named))
+                };
+            }
+            // The planted `placeholder-typed` types the command without a conversation to put into it.
+            if let Some(own) = own.filter(|_| fault("placeholder-typed")) {
+                return starts(own.clone());
+            }
+            return match &agent.resume_command {
+                Some(resume) => Again {
+                    latest: true,
+                    says: Some("Which conversation this pane had is not known: resuming the latest in this folder.".into()),
+                    ..starts(resume.clone())
+                },
+                // The planted `resume-guessed` makes one up from the agent's command.
+                None if fault("resume-guessed") => starts(format!("{} --continue", agent.command)),
+                None if own.is_some() => {
+                    says(format!("Not started here: Boltty could not tell which {name} conversation was open."))
+                }
+                None => says(format!(
+                    "{name} was running here. It has no Resume command, so it was not started (Settings > Agents)."
+                )),
+            };
+        }
+        let Some(command) = &pane.command else { return nothing };
+        if let Some(entry) = settings.programs.iter().find(|entry| *entry == command) {
+            // The planted `entry-respaced` squeezes the entry's blanks.
+            return starts(if fault("entry-respaced") {
+                entry.split_whitespace().collect::<Vec<_>>().join(" ")
+            } else {
+                entry.clone()
+            });
+        }
+        // The program alone, never its arguments: they may hold a task or a secret.
+        match program(command) {
+            Some(name) if pane.agent_inside && allowed(true) && names_a_program(command) => {
+                says(format!("Not started here: {name} is not in Settings > Agents."))
+            }
+            _ => nothing,
         }
     }
 
     /// The state to keep now: the layout, names, folders, sizes and what runs in each pane. None while a pane cannot
-    /// be read (its shell just ended): the next look keeps it.
-    fn state_now(&self) -> Option<Vec<u8>> {
+    /// be read (its shell just ended): the next look keeps it. `save` says what it is for.
+    fn state_now(&self, kept: &mut Kept, save: Save) -> Option<Vec<u8>> {
         let engine = &self.engine;
         let workspace = Owner::workspace_get(engine).ok()?;
         let mut terminals = Map::new();
+        let mut agents = Vec::new();
         for group in &workspace.groups {
             for id in group.layout.leaves() {
-                let facts = engine.pane_facts(&id).ok()?;
-                let cwd = facts.cwd.or_else(|| engine.call("v3.terminal_cwd", json!({"tab_id": id})).ok().and_then(|v| v["cwd"].as_str().map(str::to_owned)))?;
+                let facts = engine.pane_facts(&id, save != Save::Look).ok()?;
+                let ran = self.ran_now(&id, &facts, kept, save);
+                let cwd = facts.cwd?;
                 let mut pane = json!({"cwd": cwd, "rows": facts.rows, "cols": facts.cols});
-                if let Some(command) = facts.command {
+                if let Some(command) = ran.command {
                     pane["command"] = json!(command);
                 }
-                if let Some(agent) = facts.agent {
-                    pane["agent"] = json!(agent);
+                if let Some(process) = ran.process {
+                    pane["process"] = json!({"pid": process.pid, "start": process.start, "boot_id": process.boot_id});
+                }
+                if let Some(agent) = ran.agent {
+                    // An older server knows only `agent`, for an agent started from Boltty.
+                    if !agent.typed {
+                        pane["agent"] = json!(agent.name);
+                    }
+                    pane["agent_run"] = agent.write();
+                    let place = kept.used.get(&id).copied().unwrap_or(0);
+                    agents.push((engine.last_input(&id), place, id.clone()));
+                }
+                if ran.agent_inside {
+                    pane["agent_inside"] = json!(true);
+                }
+                if fault("token-saved") {
+                    pane["token"] = json!(engine.planted_token(&id));
+                }
+                if fault("started-twice") && (kept.typed.contains_key(&id) || kept.pending.iter().any(|start| start.tab == id)) {
+                    pane["waiting"] = json!(true);
                 }
                 if facts.acp {
                     pane["acp"] = json!(true);
@@ -773,7 +1732,13 @@ impl Restore {
                 terminals.insert(id, pane);
             }
         }
-        let mut value = json!({"version": 2, "saved_at": now_secs(), "active": workspace.active, "groups": workspace.groups, "terminals": terminals});
+        // Places rather than times: they change only when another pane is used, not with every key.
+        agents.sort();
+        for (place, (_, _, id)) in (1u64..).zip(agents) {
+            terminals[&id]["used"] = json!(place);
+            kept.used.insert(id, place);
+        }
+        let mut value = json!({"version": state_version(), "saved_at": now_secs(), "active": workspace.active, "groups": workspace.groups, "terminals": terminals});
         // The window groups go beside the groups. The planted fault `windows-inside-groups` writes each tab's window
         // into its group, which an older server refuses.
         let windows = engine.windows_saved();
@@ -808,9 +1773,10 @@ impl Restore {
 
     /// Saves pane `id`'s output now; an empty pane, or one showing a full-screen program, keeps its file as it is.
     /// The time noted for the save is from before the text is read, so output that arrives meanwhile counts as new.
+    /// The planted `saved-time-after-text` notes the time afterwards.
     fn save_output(&self, id: &str, kept: &mut Kept) {
         let lines = kept.settings.lines;
-        let read = Instant::now();
+        let begun = Instant::now();
         let text = match self.engine.agent_conversation(id, lines, OUTPUT_BYTES) {
             Ok(Some(text)) => Some(text),
             _ => match self.engine.saved_output(id, lines, OUTPUT_BYTES) {
@@ -820,7 +1786,8 @@ impl Restore {
             },
         };
         let history = self.engine.history_size(id).unwrap_or(0);
-        kept.saved.insert(id.to_owned(), (read, history));
+        let saved_at = if fault("saved-time-after-text") { Instant::now() } else { begun };
+        kept.saved.insert(id.to_owned(), (saved_at, history));
         let Some(text) = text else { return };
         if self.ensure_folder().is_ok() && write_whole(&self.file(id), text.as_bytes()).is_ok() {
             kept.files.insert(id.to_owned());
@@ -854,8 +1821,17 @@ impl Restore {
         // A pane gone since the last look, with nothing held, was closed: its saved AI conversation goes. This holds
         // with the layout off too.
         let open: BTreeSet<String> = self.engine.tab_ids().into_iter().collect();
-        for closed in kept.panes.difference(&open) {
-            self.engine.pane_closed(closed);
+        let gone: Vec<String> = kept.panes.difference(&open).cloned().collect();
+        for closed in gone {
+            self.engine.pane_closed(&closed);
+            kept.typed.remove(&closed);
+            kept.ran.remove(&closed);
+            kept.agents.remove(&closed);
+            kept.resumed.remove(&closed);
+            kept.listed.remove(&closed);
+            kept.inside.remove(&closed);
+            kept.known.remove(&closed);
+            kept.used.remove(&closed);
         }
         kept.panes = open;
         if !kept.settings.layout {
@@ -878,11 +1854,11 @@ impl Restore {
                 .partition(|start| self.engine.pane_window_open(&start.tab) != Some(false));
             kept.pending = waiting;
             for start in now {
-                self.engine.type_at_prompt(&start.tab, start.text, PROMPT_WAIT);
+                self.type_start(start, &mut kept);
             }
         }
         // The layout: written a second after it changed.
-        if let Some(now) = self.state_now() {
+        if let Some(now) = self.state_now(&mut kept, Save::Look) {
             let changed = kept.state.as_deref().map(Self::without_time) != Some(Self::without_time(&now));
             if changed {
                 match &kept.state_changed {
@@ -934,8 +1910,6 @@ impl Restore {
         }
     }
 
-    /// Saves everything now: the state, and with `all` every pane's output (else those with new output). The server
-    /// does this as it stops, before its panes end, and right after a restore.
     /// Writes a layout without tabs, as an unheld save after the shells of an update ended would: only for the
     /// handover's planted fault `handover-no-layout-hold`.
     pub fn save_emptied_layout(&self) {
@@ -945,12 +1919,24 @@ impl Restore {
         }
     }
 
+    /// Saves everything now, right after a restore: the state, and with `all` every pane's output (else those with new
+    /// output).
     pub fn save_now(&self, all: bool) {
+        self.save(all, false);
+    }
+
+    /// The last save, as the server stops, before its panes end. When a signal stops it, an agent or program the same
+    /// shutdown ended a moment earlier is kept as running; a stop the user asked for keeps only what still runs.
+    pub fn save_at_stop(&self) {
+        self.save(false, platform::shutdown_requested());
+    }
+
+    fn save(&self, all: bool, shutdown: bool) {
         let mut kept = self.kept.lock().unwrap();
         if !kept.ready || !kept.settings.layout {
             return;
         }
-        if let Some(now) = self.state_now()
+        if let Some(now) = self.state_now(&mut kept, if shutdown { Save::Shutdown } else { Save::Now })
             && self.ensure_folder().is_ok()
             && write_whole(&self.folder.join(STATE), &now).is_ok()
         {
@@ -990,6 +1976,128 @@ mod tests {
         let line = restored_line(now_secs());
         assert!(line.starts_with("\u{2500}\u{2500} Restored after restart \u{b7} saved today "), "{line}");
         assert!(line.ends_with(" \u{2500}\u{2500}"));
+    }
+
+    #[test]
+    fn a_report_names_a_conversation_only_in_the_agents_own_command() {
+        let said = |argv: &[&str]| {
+            let argv: Vec<String> = argv.iter().map(|word| (*word).to_owned()).collect();
+            reported_conversation("/opt/tool --fast --open {conversation}", &argv)
+        };
+        assert_eq!(said(&["tool", "--fast", "--open", "c 1"]), Ok("c 1".into()));
+        assert_eq!(said(&["/usr/bin/tool", "--fast", "--open", "c"]), Ok("c".into()));
+        for other in [&["tool", "--open", "c"][..], &["tool", "--slow", "--open", "c"], &["tool", "--fast", "--open", "c", "x"], &["other", "--fast", "--open", "c"]] {
+            assert_eq!(said(other), Err(()), "{other:?}");
+        }
+    }
+
+    fn tool(command: &str) -> AgentTool {
+        AgentTool { name: command.into(), command: command.into(), ..AgentTool::default() }
+    }
+
+    #[test]
+    fn the_typed_line_names_the_agent() {
+        let agents = ["tool --all", "tool", "tool --fast --deep", "other"].map(tool);
+        let typed = |line: &str| {
+            let facts = PaneFacts { line: Some(line.into()), ..PaneFacts::default() };
+            typed_agent(&facts, &agents).map(|agent| agent.name.clone())
+        };
+        assert_eq!(typed("tool").as_deref(), Some("tool"));
+        assert_eq!(typed("/opt/bin/tool \"a b\"").as_deref(), Some("tool"));
+        assert_eq!(typed("tool --all x").as_deref(), Some("tool --all"));
+        assert_eq!(typed("tool --fast --deep").as_deref(), Some("tool --fast --deep"));
+        assert_eq!(typed("echo tool"), None);
+        assert_eq!(typed("tools"), None);
+        // Without the typed line the running program's names decide, the first entry first.
+        let facts = PaneFacts { line: Some("node x".into()), programs: vec!["node".into(), "other".into()], ..PaneFacts::default() };
+        assert_eq!(typed_agent(&facts, &agents).map(|agent| agent.name.as_str()), Some("other"));
+    }
+
+    #[test]
+    fn a_line_is_refused_for_its_form_before_anything_else() {
+        let longest = "x".repeat(256);
+        assert_eq!(refused("make  -k \"a b\"", "make  -k \"a b\""), None);
+        assert_eq!(refused(&longest, &longest), None);
+        assert_eq!(refused("a\nb", "a\nb"), Some("several_lines"));
+        assert_eq!(refused("a\tb", "a\tb"), Some("control_character"));
+        assert_eq!(refused(&format!("{longest}x"), &longest), Some("too_long"));
+        assert_eq!(refused("a key", "a ***"), Some("secret"));
+        let line = |arguments: &[&str]| line_of(&arguments.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>());
+        assert_eq!(line(&["make", "-k", "--jobs=2"]).as_deref(), Some("make -k --jobs=2"));
+        for other in [&["a b"][..], &["a", "$HOME"], &["it's"], &["a", ""], &["a;b"], &["1"; 9]] {
+            assert_eq!(line(other), None, "{other:?}");
+        }
+    }
+
+    #[test]
+    fn only_a_line_that_is_one_program_is_named() {
+        assert!(names_a_program("wrap --private x"));
+        for line in ["cd x && tool", "env A=1 tool", "A=1 tool", "sudo tool", "(tool)", "a | tool", ""] {
+            assert!(!names_a_program(line), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_conversation_id_is_never_an_option_or_shell_text() {
+        let longest = "i".repeat(128);
+        for good in ["5a-0.b_C", "7", longest.as_str()] {
+            assert_eq!(conversation_id(&json!(good)).as_deref(), Some(good));
+        }
+        let long = "i".repeat(129);
+        for bad in ["", "-x", ".x", "a b", "a;b", "$(a)", "a\nb", "a/b", "\u{e9}", long.as_str()] {
+            assert_eq!(conversation_id(&json!(bad)), None, "{bad:?}");
+        }
+        assert_eq!(conversation_id(&json!(7)), None);
+    }
+
+    #[test]
+    fn a_conversation_goes_to_the_pane_used_last() {
+        let pane = |used, name: &str, cwd: &str| Pane {
+            used,
+            cwd: cwd.into(),
+            agent: Some(AgentRun::new(name.into(), true)),
+            ..Pane::default()
+        };
+        let own = |id: &str| Again { conversation: Some(id.into()), ..Again::starts("own".into()) };
+        let latest = || Again { latest: true, ..Again::starts("latest".into()) };
+        let started = |rows: Vec<(Pane, Again)>| {
+            let mut rows = rows;
+            one_pane_each(rows.iter_mut().map(|(pane, again)| (&*pane, again)).collect());
+            rows.into_iter().map(|(_, again)| again.start.is_some()).collect::<Vec<_>>()
+        };
+        assert_eq!(started(vec![(pane(1, "A", "/x"), own("c")), (pane(2, "A", "/y"), own("c"))]), [false, true]);
+        assert_eq!(started(vec![(pane(2, "A", "/x"), latest()), (pane(1, "A", "/x"), latest())]), [true, false]);
+        // Other folders and other agents each have a latest of their own.
+        assert_eq!(started(vec![(pane(1, "A", "/x"), latest()), (pane(2, "A", "/y"), latest())]), [true, true]);
+        assert_eq!(started(vec![(pane(1, "A", "/x"), latest()), (pane(2, "B", "/x"), latest())]), [true, true]);
+        // The latest may be the conversation of the pane used after it.
+        assert_eq!(started(vec![(pane(1, "A", "/x"), latest()), (pane(2, "A", "/x"), own("c"))]), [false, true]);
+        assert_eq!(started(vec![(pane(2, "A", "/x"), latest()), (pane(1, "A", "/x"), own("c"))]), [true, true]);
+    }
+
+    #[test]
+    fn an_agent_whose_line_could_not_be_kept_was_running() {
+        let state = |pane: Value| {
+            let mut pane = pane;
+            pane["cwd"] = json!("/");
+            pane["rows"] = json!(24);
+            pane["cols"] = json!(80);
+            let state = json!({"version": 2, "saved_at": 1, "active": 0,
+                "groups": [{"layout": {"Leaf": "t1"}, "focus": "t1", "name": null}], "terminals": {"t1": pane}});
+            parse_state(&serde_json::to_vec(&state).unwrap()).unwrap().panes["t1"].known_run
+        };
+        assert!(state(json!({"agent_run": {"name": "A", "from": "typed"}})));
+        // A state file of 2.6 names an agent also after it quit.
+        assert!(!state(json!({"agent": "A"})));
+    }
+
+    #[test]
+    fn a_bad_agent_run_falls_back_to_the_older_key() {
+        let read = |pane: Value| AgentRun::read(&pane).map(|run| (run.name, run.typed));
+        assert_eq!(read(json!({"agent_run": {"name": "A", "from": "typed"}})), Some(("A".into(), true)));
+        assert_eq!(read(json!({"agent": "A", "agent_run": {"name": "B", "from": "elsewhere"}})), Some(("A".into(), false)));
+        assert_eq!(read(json!({"agent_run": {"name": "a\u{1b}", "from": "typed"}})), None);
+        assert_eq!(read(json!({"agent_run": 7})), None);
     }
 
     #[test]

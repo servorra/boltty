@@ -19,6 +19,7 @@ use serde_json::json;
 
 use super::{MainWindow, SCREEN, TOOLS_TOGGLE_ID, chord_of};
 use crate::{
+    clipboard_text::{self, is_paste},
     control_look::paint,
     controls::{Control, Group, Kind, interface_font},
     icons::Icon,
@@ -208,6 +209,12 @@ impl MainWindow {
             ListKey::Ignored => {}
         }
         match chord.key {
+            _ if is_paste(chord) => {
+                let outcome = self.agent_tools.picker.paste(&clipboard_text::read(cx));
+                if self.paste_outcome(outcome, cx) {
+                    self.restart_agent_list();
+                }
+            }
             Key::Left | Key::Right if !modified => self.agent_tools.picker.toggle_new_tab(),
             Key::Backspace if !modified => {
                 if !self.agent_tools.picker.backspace() {
@@ -248,8 +255,7 @@ impl MainWindow {
             .unwrap_or_else(|| AgentTool {
                 name: choice.name.clone(),
                 command: choice.command.clone(),
-                acp_command: None,
-                resume_command: None,
+                ..AgentTool::default()
             });
         let new_tab = self.agent_tools.picker.new_tab();
         self.close_popover(window, cx);
@@ -499,6 +505,7 @@ impl MainWindow {
         rows: usize,
         cols: usize,
     ) -> Result<String, String> {
+        self.take_new_group()?;
         // The pane is told the window's appearance, on a server that takes it.
         // The planted fault `logo-every-tab` asks for the first-start logo in every new pane.
         let extras = boltty_client::window_tools::RunExtras {
@@ -557,6 +564,7 @@ impl MainWindow {
         };
         // The card's top edge and the line under the query are inside the input's height.
         let input = div()
+            .relative()
             .flex()
             .items_center()
             .h(px(t::PALETTE_INPUT_HEIGHT - hair))
@@ -566,7 +574,8 @@ impl MainWindow {
             .text_size(px(t::TEXT_TITLE))
             .font_weight(FontWeight(f32::from(t::WEIGHT_MEDIUM)))
             .text_color(paint(ink, 1.0))
-            .child(query);
+            .child(query)
+            .child(self.kit.record().landmark_with_text("popover-input", 0, picker.query().to_owned()));
         let mut rows = div().flex().flex_col().p(px(t::POPOVER_PADDING));
         let selected = self
             .popover

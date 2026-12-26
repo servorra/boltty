@@ -79,6 +79,10 @@ class Conn:
         return reply["result"]
 
 
+# Planted faults of the text core, boltty-edit, which reads BOLTTY_EDIT_FAULT.
+CORE_FAULTS = ("save-error-latches", "paste-keeps-cr")
+
+
 class RealWindow:
     """One boltty window at one scale, on its own Xvfb."""
 
@@ -151,6 +155,8 @@ class RealWindow:
         render_env(env)
         if self.fault:
             env["BOLTTY_CONTROL_FAULT"] = self.fault
+            if self.fault in CORE_FAULTS:
+                env["BOLTTY_EDIT_FAULT"] = self.fault
         config = self.work / "config.json"
         # Every window gets an explicit AI features choice (AI on) unless the gate looks at the first-start card.
         settings = self.config if getattr(self, "ask_ai", False) else with_ai_choice(self.config)

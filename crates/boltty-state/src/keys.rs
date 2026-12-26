@@ -86,6 +86,7 @@ impl Chord {
             parts.push("Shift".into());
         }
         parts.push(match self.key {
+            Key::Char(' ') => "Space".into(),
             Key::Char(ch) => ch.to_uppercase().collect(),
             Key::Enter => "Enter".into(),
             Key::Escape => "Escape".into(),

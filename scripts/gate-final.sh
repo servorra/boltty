@@ -23,6 +23,8 @@
 #                             separated; one-boltty gets one --package each (P5)
 #   BOLTTY_FINAL_OLD_SERVER   a 2.0.2 or later window program that can run as a server, for one-boltty (S5) and the
 #                             handover (U10): --old-server
+#   BOLTTY_FINAL_OLD_267      the folder of release 2.6.7's programs, for the gates of an update from 2.6 and of what
+#                             a state from it holds; without it they fail
 #   BOLTTY_FINAL_OLD_265      the folder of release 2.6.5's programs, the last with full-width history rows, for
 #                             history-rows, remote-history and the driver gates; without it they fail
 #   BOLTTY_FINAL_OLD_WINDOW   the window program of the last 2.0 release (v2.0.2), for sessions-p1 (N13): --old-window
@@ -125,6 +127,7 @@ fi
 SERVER=$RUN_DIR/bin/boltty-server
 CLI=$RUN_DIR/bin/boltty-cli
 OLD_265=${BOLTTY_FINAL_OLD_265:-$RUN_DIR/old-2.6.5}
+OLD_267=${BOLTTY_FINAL_OLD_267:-$RUN_DIR/old-2.6.7}
 
 # ---------------------------------------------------------------- the steps
 
@@ -184,6 +187,26 @@ STEPS=(
     "remote-history|prove|scripts/remote/gate_remote_history.py --app $BOLTTY_BIN --old-server $OLD_265/boltty-server|~10"
     "hostile-host|prove|scripts/remote/gate_hostile_host.py --app $BOLTTY_BIN|~5"
     "tab-real-shell|prove|scripts/terminal-pane/gate_tab_real_shell.py --app $BOLTTY_BIN|~3"
+    "popup-escape|prove|scripts/editor/gate_popup_escape.py --app $BOLTTY_BIN|~10"
+    "terminal-editor|prove|scripts/editor/gate_terminal_editor.py --cli $CLI|~10"
+    "attach-keys|prove|scripts/instances/gate_attach_keys.py --app $BOLTTY_BIN --bin $RUN_DIR/bin|~10"
+    "attach-update|prove|scripts/instances/gate_attach_update.py --app $BOLTTY_BIN --bin $RUN_DIR/bin|~10"
+    "open-windows|prove|scripts/instances/gate_open_windows.py --app $BOLTTY_BIN --bin $RUN_DIR/bin --old-bin $OLD_267|~10"
+    "release-update|prove|scripts/instances/gate_release_update.py --app $BOLTTY_BIN --bin $RUN_DIR/bin --old-bin $OLD_267|~5"
+    "run-results|prove|scripts/instances/gate_run_results.py --app $BOLTTY_BIN --bin $RUN_DIR/bin --old-bin $OLD_267 --manual-ok|~10"
+    "runs-handover|prove|scripts/instances/gate_runs_handover.py --app $BOLTTY_BIN --bin $RUN_DIR/bin --old-bin $OLD_267 --manual-ok|~10"
+    "session-facts|prove|scripts/instances/gate_session_facts.py --app $BOLTTY_BIN --bin $RUN_DIR/bin --old-bin $OLD_267 --manual-ok|~10"
+    "session-size|prove|scripts/instances/gate_session_size.py --app $BOLTTY_BIN --bin $RUN_DIR/bin --old-bin $OLD_267 --manual-ok|~10"
+    "update-gap|prove|scripts/instances/gate_update_gap.py --app $BOLTTY_BIN --bin $RUN_DIR/bin|~10"
+    "update-keys|prove|scripts/instances/gate_update_keys.py --app $BOLTTY_BIN --bin $RUN_DIR/bin|~10"
+    "update-runs|prove|scripts/instances/gate_update_runs.py --app $BOLTTY_BIN --bin $RUN_DIR/bin --manual-ok|~10"
+    "program-resume|prove|scripts/sessions/gate_program_resume.py --server $SERVER --old-server $OLD_267/boltty-server|~10"
+    "restore-agents|prove|scripts/sessions/gate_restore_agents.py --server $SERVER --old-server $OLD_267/boltty-server|~10"
+    "restore-settings|prove|scripts/settings/gate_restore_settings.py --app $BOLTTY_BIN|~10"
+    "restart-menu|prove|scripts/terminal-pane/gate_restart_menu.py --app $BOLTTY_BIN|~10"
+    "card-mouse|prove|scripts/window-chrome/gate_card_mouse.py --app $BOLTTY_BIN|~10"
+    "text-fields|prove|scripts/window-chrome/gate_text_fields.py --app $BOLTTY_BIN|~10"
+    "whole-text|prove|scripts/windows/gate_whole_text.py --app $BOLTTY_BIN|~10"
     "change-reader|prove|scripts/side-tabs/gate_change_reader.py --app $BOLTTY_BIN|~10"
     "ssh-transport|prove|scripts/remote/gate_ssh_transport.py --server $SERVER --cli $CLI --static $RUN_DIR/static$extra_ssh_transport|~35"
     "remote-window|prove|scripts/remote/gate_remote_window.py --app $BOLTTY_BIN --server $SERVER --cli $CLI|~60"

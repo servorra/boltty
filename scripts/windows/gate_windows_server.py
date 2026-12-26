@@ -63,6 +63,9 @@ Bad input and access control:
                            (BOLTTY_GATE_DRAG_TOKEN_MS=800, used at 2 s); the owner with a valid token moves the tab.
 
 Limits:
+  WB10 show-here-reply      two windows, a1 and a2 in one, b1 in the other; a2 detached from the first one's client: its
+                            session_show {tab_id: a2} answers with that window's two groups only, a2 the active one, and
+                            the revision its workspace_get gives right after
   WL1  many-open           16 open windows x 4 tabs (64 tabs): 0 connection errors, windows_list returns 16
                            within 1 s; windows_merge into w1 merges all 64 in most-recently-used order, 64 pids
                            alive, 1 open window and 0 closed left.
@@ -159,6 +162,7 @@ ORDER = (
     "WB7",
     "WB8",
     "WB9",
+    "WB10",
     "WL1",
     "WL2",
     "WL3",
@@ -190,6 +194,7 @@ NAMES = {
     "WB7": "cli-bad-args",
     "WB8": "gone-window",
     "WB9": "drag-token",
+    "WB10": "show-here-reply",
     "WL1": "many-open",
     "WL2": "many-closed",
     "WL3": "close-mid-move",
@@ -225,6 +230,7 @@ FAULTS: dict[str, tuple[str, ...]] = {
     "drag-token-any-tab": ("WB9",),
     "drag-token-no-expiry": ("WB9",),
     "drag-token-grants-pane": ("WB9",),
+    "show-here-shows-all": ("WB10",),
     "windows-limit-low": ("WL1",),
     "closed-list-truncated": ("WL2",),
     "move-orphans-on-close": ("WL3",),
@@ -482,8 +488,15 @@ def check_w11(suite: Suite) -> None:
         need(by_id.get(wc, {}).get("state") == "closed", f"C not restored closed: {by_id}")
 
         def count_sleep_3001() -> int:
+            """Those of this server alone, by the home folder in their environment: other gates run the same command."""
             out = subprocess.run(["pgrep", "-f", "sleep 3001"], capture_output=True, text=True, check=False).stdout
-            return len([p for p in out.split() if p.isdigit()])
+            home, count = f"HOME={srv.home}".encode(), 0
+            for pid in out.split():
+                try:
+                    count += home in Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+                except OSError:
+                    continue
+            return count
 
         # Connect only A: closed window C must not start sleep 3001 yet (D12).
         ca2, _ = srv.open_window("win-a-2", wa)
@@ -988,6 +1001,32 @@ def check_wb9(suite: Suite) -> None:
         need(x1 in windows_by_id(short).get(wa, {}).get("tabs", []), f"x1 moved with an expired token: {windows_by_id(short)}")
     finally:
         short.close()
+
+
+def check_wb10(suite: Suite) -> None:
+    srv = spawn_server(suite, "WB10")
+    try:
+        srv.require_window_groups()
+        assert srv.owner is not None
+        ca, _ = srv.open_window("win-a", "new")
+        cb, _ = srv.open_window("win-b", "new")
+        srv.open_tab(ca, name="a1")
+        a2 = srv.open_tab(ca, name="a2")
+        srv.open_tab(cb, name="b1")
+        # A session is detached from the windows that show it: those that gave a pane its size and have it in front.
+        ca.call(3, "resize", tab_id=a2, rows=24, cols=80, cell_width=8, cell_height=16)
+        ca.call(3, "session_show", tab_id=a2)
+        srv.owner.call(3, "session_detach", tab_id=a2)
+        need(a2 in str(ca.call(3, "workspace_get").get("detached")), "a2 is not detached from the first window")
+        shown = ca.call(3, "session_show", tab_id=a2)
+        now = ca.call(3, "workspace_get")
+        names = [group.get("name") for group in shown["groups"]]
+        need(names == ["a1", "a2"], f"session_show answered with the tabs {names}, want the window's own")
+        need(names[shown["active"]] == "a2", f"session_show's active tab is {names[shown['active']]}")
+        need(shown["revision"] == now["revision"], f"its revision {shown['revision']}, workspace_get's {now['revision']}")
+        need(not shown.get("detached"), f"still detached: {shown.get('detached')}")
+    finally:
+        srv.close()
 
 
 def check_wb7(suite: Suite) -> None:
@@ -1618,6 +1657,7 @@ CHECKS = {
     "WB7": check_wb7,
     "WB8": check_wb8,
     "WB9": check_wb9,
+    "WB10": check_wb10,
     "WL1": check_wl1,
     "WL2": check_wl2,
     "WL3": check_wl3,

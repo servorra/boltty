@@ -32,7 +32,8 @@ Expected values, fixed before the build (2026-12-09):
   75 agents-page with the full config plus system_prompt, system_prompt_mode and prompt_flag inside Alpha's entry: the
                  window starts; Settings > Agents, turned through from top to bottom, draws exactly the settings rows main
                  (e99d4dc) draws with the plain config of this check: AGENTS_ROWS (the row without a key, then
-                 agent_pane_access, the two tools' acp_command and resume_command rows and the five notify_* rows;
+                 agent_pane_access, the two tools' acp_command, resume_command and
+                 resume_conversation_command rows and the five notify_* rows;
                  recorded 2026-12-09, replacing a first list taken with another config and without turning the page) and no control
                  whose label holds "prompt", "Prompt", "Sign in" or "sign-in"; within 5 s the window's notice names
                  system_prompt, system_prompt_mode and prompt_flag; Alpha still starts with the plain argv. Fault
@@ -88,8 +89,10 @@ AGENTS_ROWS = [
     "agent_pane_access",
     "agents.0.acp_command",
     "agents.0.resume_command",
+    "agents.0.resume_conversation_command",
     "agents.1.acp_command",
     "agents.1.resume_command",
+    "agents.1.resume_conversation_command",
     "notify_card_seconds",
     "notify_corner",
     "notify_done",

@@ -85,6 +85,14 @@ impl MainWindow {
                     .collect();
                 let now = settings::pages::sessions::session_names_value(config.sessions.session_names);
                 (Some(now.to_owned()), choices)
+            } else if key == "restore_agents" {
+                // Settings > Sessions' Bring back coding agents row.
+                let choices = settings::pages::sessions::RESTORE_AGENTS_CHOICES
+                    .iter()
+                    .map(|(label, value)| ((*label).to_owned(), Some((*value).to_owned())))
+                    .collect();
+                let now = settings::pages::sessions::restore_agents_value(config.restore_agents);
+                (Some(now.to_owned()), choices)
             } else if let Some(now) = match key {
                 "notify_needs_you" => Some(config.notify_needs_you),
                 "notify_done" => Some(config.notify_done),
@@ -222,6 +230,10 @@ impl MainWindow {
         let Some(menu) = self.model_menu.take() else {
             return;
         };
+        // The planted `restore-agents-row-not-written` writes nothing for that row.
+        if menu.key == "restore_agents" && self.kit.record().faults().is("restore-agents-row-not-written") {
+            return;
+        }
         if let Some((_, name)) = menu.choices.get(index) {
             self.store_settings(&vec![(menu.key, name.as_ref().map(|name| json!(name)))], cx);
         }

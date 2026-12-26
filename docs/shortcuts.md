@@ -20,7 +20,7 @@ With AI features off, Settings > Keys and the command palette leave out the agen
 | `Ctrl+Shift+O` | Open a file in the editor |
 | `Ctrl+Shift+F` | Find in the focused pane's output |
 | `Ctrl+Shift+C` | Copy |
-| `Ctrl+Shift+V` | Paste into the focused pane |
+| `Ctrl+Shift+V` | Paste into the focused pane, or into the [field](#paste-into-a-field) that has the keyboard |
 | `Ctrl+Shift+X` | [Copy mode](terminal.md#copy-mode) in the focused pane. With Keyboard copy mode off the key reaches the program |
 | `Ctrl+Shift+Enter` | Open the compose box under the focused terminal, give it the keyboard, or close it when it has the keyboard. It never sends the draft |
 | `Ctrl+=` or `Ctrl++` | Larger text, for this window |
@@ -30,6 +30,15 @@ With AI features off, Settings > Keys and the command palette leave out the agen
 | `Ctrl+Shift+F6` | Give the keyboard to an open pane-command question card (on **Don't allow**) first; otherwise show the newest command block's actions and put the keyboard on the first of them. Function key 6 without Ctrl goes to the program |
 
 Click the title bar's search box to open the palette. `Ctrl+F6` tries an agent card first, while one is showing, then the first window control.
+
+### Paste into a field
+
+`Ctrl+V` or `Ctrl+Shift+V` pastes into every field that has the keyboard: the palette, Open file, Find in a pane, the history panel's search, the side tabs' filter, the project switcher, the agent picker, the editor's find, replace, Go to line, outline and rename fields, Settings' fields, Add a server's name, the help panel's question and the side shell's bar. The text goes after what the field holds, or replaces it after `Ctrl+A` where the field has that key. A paste never presses Enter.
+
+- Line breaks and other control characters are left out. In the help panel's question a line break becomes a space, and a text area in Settings keeps it.
+- The side shell's bar holds one command: text of several lines is not pasted, and the status line says "Paste one line at a time here."
+- An API key or a sign-in code loses the white space around it. Text of several lines is not pasted.
+- A field holds at most 4,096 bytes after a paste (256 in the palette and in Find in a pane; a text area holds what the count under it says). Longer text is not cut: nothing is pasted, and Boltty says how much the field holds.
 
 ## Tabs
 
@@ -53,7 +62,7 @@ The rename field replaces the title. Enter saves, Escape cancels. An empty name,
 
 With side tabs, `Ctrl+Tab` opens a switcher while Ctrl is held. Tab steps through tabs by recent use. The first press is already on the one before the shown tab, so two presses flip between the last two. `Ctrl+Shift+Tab` as the first press starts from the least recently used. Releasing Ctrl goes to the selected tab. Escape closes the switcher and stays. Nothing in the list changes before Ctrl is released. With fewer than two tabs, the keys do nothing.
 
-The side tabs' filter field, while it has the keyboard: type to filter, `Ctrl+A` selects the text, Backspace deletes, Escape clears the field (and, once it is empty, gives the keyboard back), Enter goes to the first match and opens its project.
+The side tabs' filter field, while it has the keyboard: type to filter, `Ctrl+A` selects the text, `Ctrl+V` pastes, Backspace deletes, Escape clears the field (and, once it is empty, gives the keyboard back), Enter goes to the first match and opens its project.
 
 ## Splits
 
@@ -109,10 +118,11 @@ While the panel has the keyboard, no key reaches the shell:
 | `Ctrl+Enter` | Put it in the input and run it, when the shell is at its prompt |
 | Up, `Ctrl+R` | Move the highlight one way |
 | Down | Move the highlight the other way |
-| Type, Backspace | Change the search. `Ctrl+A` selects it all, so the next character replaces it |
+| Type, Backspace, `Ctrl+V` | Change the search. `Ctrl+A` selects it all, so the next character or paste replaces it |
 | `Alt+S` | Scope: Everywhere, This repository, This folder, and round again. A pane outside a repository skips This repository |
 | `Alt+F` | Hide commands whose latest run failed |
 | `Alt+A` | List agents' runs too (hidden until you press this) |
+| `Alt+V` | This server's commands only, when the history holds another server's |
 | Shift+Delete | Ask how many saved runs would go. A second Shift+Delete deletes every saved run of that command |
 | Escape | Close the panel. While the delete question is up, Escape only takes the question away |
 
@@ -167,7 +177,7 @@ The mouse works as in other VTE terminals. See [the terminal](terminal.md#mouse)
 The menu opens at the pointer, flipped up or left to stay in the window. Its rows, top to bottom: **Open link** and
 **Copy link** (over a link); **Copy**, **Paste**, **Select all**; **Copy command**, **Copy output**, **Run again** and
 **Ask about this** (under **This command**, over a finished command); **Find…**, **Compose**, **Split right**,
-**Split below**, **Start an agent here…**, **Agent access**, **Classic mode**; **Reset terminal**, **Reset and clear**;
+**Split below**, **Start an agent here…**, **Agent access**, **Classic mode**, **Start this again after a restart**; **Reset terminal**, **Reset and clear**;
 **Close pane**. With AI features off, **Ask about this**, **Start an agent here…** and **Agent access** are left out. In
 a Classic pane, **Start an agent here…** and **Agent access** are greyed. Rows that cannot act are greyed (Copy with
 nothing selected). Up and Down move the highlight, Enter runs it, and Escape or a click outside closes the menu; that

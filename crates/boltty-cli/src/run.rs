@@ -3,6 +3,7 @@
 //! session has no shell; each run is its pane's program in turn, so a window or `attach` can watch it.
 
 use std::{
+    hash::{BuildHasher, Hasher, RandomState},
     io::{self, Read, Write},
     path::{Path, PathBuf},
     process::ExitCode,
@@ -10,22 +11,26 @@ use std::{
 };
 
 use base64::Engine as _;
+use boltty_api::Client;
 use boltty_client::faults::Faults;
+use boltty_core::CoreError;
 use serde_json::{Value, json};
 
-use crate::sessions::{Arguments, Problem, connect, failed, said, usage};
+use crate::sessions::{Arguments, Problem, connect, failed, said, size, usage};
 
 /// What `boltty-cli run --help` prints, and what a mistake is answered with.
-pub const USAGE: &str = "usage: boltty-cli run SESSION [--new] [--tty] [-c DIR] [-t SECONDS] [--no-wait] -- COMMAND [ARG...]
-       boltty-cli run SESSION [--new] [--tty] [-c DIR] [-t SECONDS] [--no-wait] -   (a bash script on standard input)
-       boltty-cli run --result SESSION
+pub const USAGE: &str = "usage: boltty-cli run SESSION [--new [--size WxH]] [--tty] [-c DIR] [-t SECONDS] [--no-wait] -- COMMAND [ARG...]
+       boltty-cli run SESSION [--new [--size WxH]] [--tty] [-c DIR] [-t SECONDS] [--no-wait] -   (a bash script on standard input)
+       boltty-cli run --result SESSION [ID]
   --new: make SESSION a runner session first when there is none
+  --size WxH: make it W columns wide and H rows high (80x24 without it); a session that exists keeps its size
   --tty: keep the full terminal (TERM=xterm-256color, the program's own pager); by default a run gets TERM=dumb and
          PAGER, GIT_PAGER, MANPAGER, SYSTEMD_PAGER and GH_PAGER set to cat, so nothing waits in a pager
   -c DIR: the folder it runs in (the current folder by default)
   -t SECONDS: stop waiting after 1 to 86400 s and exit 124; the command goes on
   --no-wait: queue it and return at once
-  --result: wait for SESSION's latest run and print its output and status";
+  --result: wait for run ID of SESSION, or its latest run, and print its output and status
+With --no-wait, and when -t gives up, the run's ID is printed on standard error.";
 
 /// The longest script read from standard input.
 const SCRIPT_MOST: usize = 1024 * 1024;
@@ -35,6 +40,15 @@ const OUTPUT_MOST: usize = 8 * 1024 * 1024;
 const CUT_LINE_ROOM: usize = 4096;
 /// One wait's longest step, below the client's 10 s deadline for one answer.
 const WAIT_STEP: Duration = Duration::from_secs(8);
+/// How long `run` tries to reach the new build of a server that is being updated.
+pub(crate) const UPDATE_WAIT: Duration = Duration::from_secs(10);
+/// How long a run keeps trying to reach a server that is there and closes the connection, as one does at the moment the
+/// new build replaces it. Nothing has been asked of it yet.
+const REACH_WAIT: Duration = Duration::from_secs(1);
+/// The pause between two tries.
+const RETRY: Duration = Duration::from_millis(50);
+/// Said when the server ended while a run was asked about.
+const GONE: &str = "the session server went away; whether the command ended is not known";
 /// The variables a run takes from the caller; nothing else of the caller's environment reaches it.
 const PASSED: [&str; 3] = ["PATH", "HOME", "LANG"];
 /// The pager variables a run gets as `cat` unless `--tty` is given: a run has no keyboard, so a pager would wait for
@@ -69,18 +83,30 @@ pub fn run(args: &[String]) -> ExitCode {
 
 fn run_inner(args: &[String]) -> Result<ExitCode, Problem> {
     let faults = Faults::from_environment();
-    let parsed = Arguments::parse(args, &["--new", "--no-wait", "--result", "--tty"], &["-c", "-t"], None)?;
+    let parsed = Arguments::parse(args, &["--new", "--no-wait", "--result", "--tty"], &["-c", "-t", "--size"], None)?;
+    let size = size(&parsed)?;
     let result_only = parsed.flag("--result");
     let Some(session) = parsed.words.first().cloned() else {
         return Err(usage("say which session: boltty-cli run SESSION ..."));
     };
     if result_only {
-        if parsed.words.len() != 1 || !parsed.command.is_empty() {
-            return Err(usage("--result takes a session name and nothing else"));
+        if parsed.words.len() > 2 || !parsed.command.is_empty() {
+            return Err(usage("--result takes a session name, a run's id if you want that run, and nothing else"));
         }
-        let client = connect(&parsed.socket()?, false)?.ok_or_else(|| failed(format!("no session named {session}")))?;
-        let run = wait(&client, &session, None, None)?.ok_or_else(|| failed("the run did not end"))?;
-        return finished(&client, &session, &run, &faults);
+        if parsed.words.get(1).is_some_and(|id| !is_run_id(id)) {
+            return Err(usage("that is not a run's id: run --no-wait prints one"));
+        }
+        // The planted fault `run-result-latest` gives the latest run whichever was asked for.
+        let run = parsed.words.get(1).filter(|_| !faults.is("run-result-latest")).cloned();
+        let socket = parsed.socket()?;
+        let client = connect(&socket, false)?.ok_or_else(|| failed(format!("no session named {session}")))?;
+        let mut link = Link::new(client, socket, faults);
+        let mut which = Which { session, run };
+        let run = wait(&mut link, &mut which, None)?.ok_or_else(|| failed("the run did not end"))?;
+        return finished(&mut link, &which.session, &run);
+    }
+    if parsed.value("--size").is_some() && !parsed.flag("--new") {
+        return Err(usage("--size goes with --new, which makes the session"));
     }
     let timeout = match parsed.value("-t") {
         None => None,
@@ -104,42 +130,204 @@ fn run_inner(args: &[String]) -> Result<ExitCode, Problem> {
         ([], true) => return Err(usage("say what to run: -- COMMAND [ARG...], or - for a script on standard input")),
         _ => return Err(usage(format!("unexpected {}; put the command after --", parsed.words[1]))),
     };
-    let client = connect(&parsed.socket()?, parsed.flag("--new"))?
-        .ok_or_else(|| failed(format!("no session named {session}")))?;
-    let started = client
-        .exchange(3, "run_start", &json!({
-            "session": session, "new": parsed.flag("--new"), "cwd": path_text(&cwd)?, "argv": argv,
-            "env": environment(&faults, parsed.flag("--tty")),
-        }))
-        .map_err(|error| match error.code.as_str() {
-            "not_runner" | "invalid_request" => usage(said(&error)),
-            _ => failed(said(&error)),
-        })?;
+    let mut request = json!({
+        "session": session, "new": parsed.flag("--new"), "cwd": path_text(&cwd)?, "argv": argv,
+        "env": environment(&faults, parsed.flag("--tty")),
+    });
+    if let Some((rows, cols)) = size {
+        request["rows"] = json!(rows);
+        request["cols"] = json!(cols);
+    }
+    let (mut link, started) = start(&parsed.socket()?, &session, &mut request, &faults)?;
     let run_id = started["run"].as_str().unwrap_or_default().to_owned();
+    // From here on the session goes by its pane, whose id a rename does not change. The planted fault
+    // `run-wait-by-name` goes on asking by its name.
+    let pane = started["tab_id"].as_str().filter(|_| !faults.is("run-wait-by-name")).unwrap_or(&session).to_owned();
+    let say_id = || {
+        if !faults.is("run-id-not-printed") {
+            eprintln!("{run_id}");
+        }
+    };
     if parsed.flag("--no-wait") {
+        say_id();
         return Ok(ExitCode::SUCCESS);
     }
     let deadline = timeout.map(|seconds| Instant::now() + Duration::from_secs(seconds));
-    match wait(&client, &session, Some(&run_id), deadline)? {
-        Some(run) => finished(&client, &session, &run, &faults),
+    let mut which = Which { session: pane, run: Some(run_id.clone()) };
+    match wait(&mut link, &mut which, deadline)? {
+        Some(run) => finished(&mut link, &which.session, &run),
         None => {
             let seconds = timeout.unwrap_or_default();
             // The run's last line of output so far, so the caller sees where it is (none when it printed nothing).
             // The planted fault `run-note-no-last-line` prints the note without it, as before.
-            let shown = if faults.is("run-note-no-last-line") { None } else { last_line(&client, &session, &run_id) };
+            let shown = if faults.is("run-note-no-last-line") { None } else { last_line(&mut link, &which.session, &run_id) };
             match shown {
                 Some(line) => println!("[still running after {seconds} s; last line: {line}; boltty-cli run --result {session}]"),
                 None => println!("[still running after {seconds} s; boltty-cli run --result {session}]"),
             }
+            say_id();
             // The planted fault `run-timeout-kills` ends the run with the wait.
-            if faults.is("run-timeout-kills")
-                && let Some(tab) = started["tab_id"].as_str()
-            {
-                let _ = client.request("close_tab", &json!({"tab_id": tab}), true);
+            if faults.is("run-timeout-kills") {
+                let _ = link.client.request("close_tab", &json!({"tab_id": which.session}), true);
             }
             Ok(ExitCode::from(124))
         }
     }
+}
+
+/// The connection to the session server, made again when an update of the server closes it. Only the same process is
+/// taken again: another one has none of these runs.
+pub(crate) struct Link {
+    pub(crate) client: Client,
+    socket: PathBuf,
+    /// The server's process and image; an update keeps the first and changes the second. None when it does not say.
+    server: Option<(u32, Value)>,
+    /// Whether the connection was made again.
+    came_back: bool,
+    faults: Faults,
+}
+
+impl Link {
+    /// The link over `client`, once the server has said which one it is. A connection that an update closes at that
+    /// question is made again for up to [`UPDATE_WAIT`]: nothing was asked for yet, so nothing can start twice.
+    pub(crate) fn new(mut client: Client, socket: PathBuf, faults: Faults) -> Self {
+        let deadline = Instant::now() + UPDATE_WAIT;
+        let hello = loop {
+            match client.exchange(3, "hello", &json!({})) {
+                // The planted fault `run-hello-once` gives up, as if the server had not said who it is.
+                Err(error)
+                    if error.code == "transport_error" && Instant::now() < deadline && !faults.is("run-hello-once") =>
+                {
+                    std::thread::sleep(RETRY);
+                    if let Ok(Some(again)) = connect(&socket, false) {
+                        client = again;
+                    }
+                }
+                answer => break answer.ok(),
+            }
+        };
+        let server = hello.and_then(|hello| {
+            Some((u32::try_from(hello["server_pid"].as_u64()?).ok()?, hello["image"].clone()))
+        });
+        Self { client, socket, server, came_back: false, faults }
+    }
+
+    /// The server's answer to `op`, asked again on a new connection for up to [`UPDATE_WAIT`] when the connection
+    /// closes. For what may be asked twice.
+    fn ask(&mut self, op: &str, args: &Value) -> Result<Value, CoreError> {
+        let mut deadline = None;
+        loop {
+            match self.client.exchange(3, op, args) {
+                Err(error) if error.code == "transport_error" => {
+                    let until = *deadline.get_or_insert_with(|| Instant::now() + UPDATE_WAIT);
+                    self.reconnect(until).map_err(|()| CoreError { code: error.code, message: GONE.into() })?;
+                }
+                answer => return answer,
+            }
+        }
+    }
+
+    /// Connects to the same server again, until `deadline`. Err when it ended, or an update ended its shells.
+    pub(crate) fn reconnect(&mut self, deadline: Instant) -> Result<(), ()> {
+        // The planted fault `run-follows-any-server` takes whichever server answers.
+        let any = self.faults.is("run-follows-any-server");
+        let (pid, image) = match &self.server {
+            Some(server) => server.clone(),
+            None if any => (0, Value::Null),
+            None => return Err(()),
+        };
+        while Instant::now() < deadline {
+            if !any && !boltty_core::platform::process_running(pid) {
+                return Err(());
+            }
+            if let Ok(Some(client)) = connect(&self.socket, false)
+                && let Ok(hello) = client.exchange(3, "hello", &json!({}))
+            {
+                if !any && hello["server_pid"].as_u64() != Some(u64::from(pid)) {
+                    return Err(());
+                }
+                if !any && hello["image"] != image && hello["shells_ended"] == true {
+                    return Err(());
+                }
+                self.server = Some((pid, hello["image"].clone()));
+                self.client = client;
+                self.came_back = true;
+                return Ok(());
+            }
+            std::thread::sleep(RETRY);
+        }
+        Err(())
+    }
+}
+
+/// Queues the run `request` on the server at `socket`, giving the connection and the server's answer. A server that is
+/// being updated starts nothing and says so: the run is asked for again until the new build takes it. The request has a
+/// key of its own, so one whose answer was lost is asked for again without starting the command twice.
+fn start(socket: &Path, session: &str, request: &mut Value, faults: &Faults) -> Result<(Link, Value), Problem> {
+    let mut deadline = Instant::now() + REACH_WAIT;
+    let mut refused = false;
+    request["key"] = json!(new_key());
+    loop {
+        let problem = match connect(socket, request["new"] == true) {
+            Ok(None) => return Err(failed(format!("no session named {session}"))),
+            Ok(Some(client)) => {
+                let mut link = Link::new(client, socket.to_owned(), *faults);
+                match queue(&mut link, request) {
+                    Ok(started) => return Ok((link, started)),
+                    Err(error) if error.code == "server_updating" => {
+                        if !refused {
+                            refused = true;
+                            deadline = Instant::now() + UPDATE_WAIT;
+                        }
+                        failed(said(&error))
+                    }
+                    Err(error) if request.get("rows").is_some() && error.message.contains("unknown field") => {
+                        return Err(failed(
+                            "this session server is older than --size for run; update it, or leave --size out",
+                        ));
+                    }
+                    Err(error) if matches!(error.code.as_str(), "not_runner" | "invalid_request") => {
+                        return Err(usage(said(&error)));
+                    }
+                    Err(error) => return Err(failed(said(&error))),
+                }
+            }
+            Err(problem @ Problem::Failed(_)) => problem,
+            Err(problem) => return Err(problem),
+        };
+        if Instant::now() >= deadline {
+            return Err(problem);
+        }
+        std::thread::sleep(RETRY);
+    }
+}
+
+/// Asks for the run once, or with its key again when the connection closes before the answer. A server of an earlier
+/// release takes no key; there a lost answer stays lost, since asking again could start the command twice.
+fn queue(link: &mut Link, request: &mut Value) -> Result<Value, CoreError> {
+    if request.get("key").is_some() {
+        match link.ask("run_start", request) {
+            Err(error) if error.message == "unknown field key" => {
+                request.as_object_mut().map(|fields| fields.remove("key"));
+            }
+            answer => return answer,
+        }
+    }
+    link.client.exchange(3, "run_start", request).map_err(|error| {
+        let lost = error.code == "transport_error";
+        CoreError { message: if lost { GONE.into() } else { error.message }, code: error.code }
+    })
+}
+
+/// A key no other run has: 128 random bits as hexadecimal digits.
+fn new_key() -> String {
+    let random = || RandomState::new().build_hasher().finish();
+    format!("{:016x}{:016x}", random(), random())
+}
+
+/// Whether `text` can be a run's id, so that nothing else (escape codes) comes back in an error line.
+fn is_run_id(text: &str) -> bool {
+    (1..=64).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
 /// `bash -c SCRIPT` for the script on standard input, with no keyboard (standard input from /dev/null). The planted
@@ -194,9 +382,9 @@ fn environment(faults: &Faults, tty: bool) -> Value {
 /// The last line run `run` of `session` printed so far, as plain text: escape sequences and control characters left
 /// out, at most [`LAST_LINE_MOST`] characters (the end kept). None when it printed no visible line yet or the server
 /// does not say.
-fn last_line(client: &boltty_api::Client, session: &str, run: &str) -> Option<String> {
-    let ask = |offset: u64, limit: u64| {
-        client.exchange(3, "run_output", &json!({"session": session, "run": run, "offset": offset, "limit": limit})).ok()
+fn last_line(link: &mut Link, session: &str, run: &str) -> Option<String> {
+    let mut ask = |offset: u64, limit: u64| {
+        link.ask("run_output", &json!({"session": session, "run": run, "offset": offset, "limit": limit})).ok()
     };
     let total = ask(0, 1)?["total"].as_u64()?;
     let page = ask(total.saturating_sub(8192), 8192)?;
@@ -265,21 +453,28 @@ fn path_text(path: &Path) -> Result<&str, Problem> {
     path.to_str().ok_or_else(|| usage(format!("{}: the folder's name is not UTF-8", path.display())))
 }
 
-/// Waits for run `run` of `session` (its latest when None) to end, until `deadline` when there is one. None when the
-/// deadline came first.
-fn wait(
-    client: &boltty_api::Client,
-    session: &str,
-    run: Option<&str>,
-    deadline: Option<Instant>,
-) -> Result<Option<Value>, Problem> {
+/// Which run is meant: the session it is in, by its name or its pane, and its id, None for the latest one.
+struct Which {
+    session: String,
+    run: Option<String>,
+}
+
+/// Waits for the run `which` names to end, until `deadline` when there is one. None when the deadline came first. From
+/// the first answer on `which` names that very run by its pane, which a rename does not change.
+fn wait(link: &mut Link, which: &mut Which, deadline: Option<Instant>) -> Result<Option<Value>, Problem> {
     loop {
         let step = deadline.map_or(WAIT_STEP, |d| d.saturating_duration_since(Instant::now()).min(WAIT_STEP));
-        let mut args = json!({"session": session, "timeout_ms": step.as_millis() as u64});
-        if let Some(run) = run {
+        let mut args = json!({"session": which.session, "timeout_ms": step.as_millis() as u64});
+        if let Some(run) = &which.run {
             args["run"] = json!(run);
         }
-        let state = client.exchange(3, "run_wait", &args).map_err(|e| failed(said(&e)))?;
+        let state = link.ask("run_wait", &args).map_err(|e| failed(said(&e)))?;
+        if let Some(run) = state["run"].as_str() {
+            which.run = Some(run.to_owned());
+        }
+        if let Some(pane) = state["tab_id"].as_str().filter(|_| !link.faults.is("run-wait-by-name")) {
+            pane.clone_into(&mut which.session);
+        }
         if state["done"] == true {
             return Ok(Some(state));
         }
@@ -290,7 +485,7 @@ fn wait(
 }
 
 /// Prints a finished run's output and answers with its exit status.
-fn finished(client: &boltty_api::Client, session: &str, run: &Value, faults: &Faults) -> Result<ExitCode, Problem> {
+fn finished(link: &mut Link, session: &str, run: &Value) -> Result<ExitCode, Problem> {
     if let Some(why) = run["failed"].as_str() {
         return Err(failed(format!("the run did not start: {why}")));
     }
@@ -300,8 +495,8 @@ fn finished(client: &boltty_api::Client, session: &str, run: &Value, faults: &Fa
     let mut total;
     let mut log_file = None;
     loop {
-        let page = client
-            .exchange(3, "run_output", &json!({"session": session, "run": id, "offset": offset, "limit": PAGE}))
+        let page = link
+            .ask("run_output", &json!({"session": session, "run": id, "offset": offset, "limit": PAGE}))
             .map_err(|e| failed(said(&e)))?;
         total = page["total"].as_u64().unwrap_or(0);
         log_file = page["log_file"].as_str().map(PathBuf::from).or(log_file);
@@ -317,6 +512,11 @@ fn finished(client: &boltty_api::Client, session: &str, run: &Value, faults: &Fa
         if offset >= total {
             break;
         }
+    }
+    let faults = &link.faults;
+    // The planted fault `run-output-from-start` gives a caller that came back the output from its start once more.
+    if link.came_back && faults.is("run-output-from-start") {
+        output.extend_from_within(..);
     }
     // The pane's terminal turns each line feed into CR LF; the caller gets the line ends the program wrote.
     let output = crlf_to_lf(&output);

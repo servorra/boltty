@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Gate for step W, the editor pane in boltty (editor-plan.md section 12, W1 to W8), judged from the control
+"""Gate for step W, the editor pane in boltty (editor-plan.md section 12, W1 to W10), judged from the control
 record, bytes on disk, screenshots and the frame trace.
 
-Usage: gate_pane.py [--app PATH] [--fault NAME] [--only W1|...|W8] [--keep]
+Usage: gate_pane.py [--app PATH] [--fault NAME] [--only W1|...|W10] [--keep]
 
 Runs boltty (built with the control-faults feature) on a private Xvfb, 2000 x 1000 logical px, one terminal pane,
 cursor blink off, with the window chrome gates' harness (chrome_harness.RealWindow: scratch HOME and XDG folders). The
@@ -79,6 +79,17 @@ Expected results, fixed before the pane was built:
                 per channel of the mockup's value
                 (mockups/editor.html); line numbers (not the cursor's line) likewise. Dark: comments #737373 and line
                 numbers #525252 (Y70 B); light: comments #adadad and line numbers #c1c1c1. Fault comments-old-grey.
+  W9 Saved     a file's folder made read-only: Ctrl+S leaves the file as it was, keeps the edit and its dot, and
+     again      editor-notice says "saving <path>: ..."; "The file changed on disk.", which would be untrue and offers
+                Reload, is not shown. The folder writable again: Ctrl+S writes exactly the edit and the dot
+                goes, with nobody asked to reload. The same with another program writing the file in between: Ctrl+S
+                writes nothing, the file holds the other program's bytes and the edit stays on screen.
+                With the folder writable but not readable the new file is put in place and only the folder cannot be
+                synced: Ctrl+S writes the edit and no notice shows, and so does the next one after a Y typed.
+                Faults save-over-conflict, save-error-latches.
+  W10 Pasted   the clipboard's lines go into the file with the file's own line ends: text with CRLF, with LF and with
+      lines     carriage returns alone, each pasted into a file of LF and one of CRLF lines and saved.
+                Fault paste-keeps-cr.
 
 Prints one "PASS Wn name" or "FAIL Wn name: why" line per check, then PASS (exit 0) or FAIL (exit 1).
 """
@@ -134,6 +145,8 @@ NAMES = {
     "W6": "binary-utf8-size",
     "W7": "idle",
     "W8": "colours",
+    "W9": "saved-again",
+    "W10": "pasted-lines",
 }
 FAULTS = {
     "save-not-written": "W1",
@@ -146,8 +159,10 @@ FAULTS = {
     "binary-opened": "W6",
     "blink-redraws-all": "W7",
     "comments-old-grey": "W8",
+    "save-over-conflict": "W9",
+    "save-error-latches": "W9",
+    "paste-keeps-cr": "W10",
 }
-
 EDIT_BEFORE = "alpha\nbeta\n"
 # "zq" is one undo step (section 6), so Ctrl+Z gives "alpha" back and X replaces all of it.
 EDIT_SAVED = "X\nbeta\n"
@@ -982,7 +997,133 @@ def w8():
     check("W8", not wrong, "; ".join(wrong))
 
 
-CHECKS = {"W1": w1, "W2": w2, "W3": w3, "W4": w4, "W5": w5, "W6": w6, "W7": w7, "W8": w8}
+# ---------------------------------------------------------------- W9 and W10
+
+
+def refused_save(win, name, wrong):
+    """Opens ~/HIH/`name`, types X at its start and saves while its folder is read-only; returns the path.
+
+    An untrue notice goes into `wrong`, so that the save after it is still tried."""
+    path = put(win, name, b"alpha\n")
+    open_and_wait(win, name)
+    win.type("X")
+    if not wait(lambda: (text(win).get("lines") or [""])[0] == "Xalpha" and unsaved_width(win) > 0):
+        raise Fail(f"{name}: X typed shows {text(win).get('lines')}")
+    path.parent.chmod(0o500)
+    try:
+        win.key("ctrl+s")
+        said = wait(lambda: f"{name}: " in ((present(win, "editor-notice") or {}).get("text") or ""), 3)
+        # Longer than the 500 ms between two looks at the open files' state on disk.
+        time.sleep(1.2)
+    finally:
+        path.parent.chmod(0o700)
+    notice = (present(win, "editor-notice") or {}).get("text")
+    if not said or path.read_bytes() != b"alpha\n" or unsaved_width(win) == 0:
+        raise Fail(
+            f"{name}: the refused save says {notice!r}, file {path.read_bytes()!r}, dot width {unsaved_width(win)}"
+        )
+    if "changed on disk" in (notice or ""):
+        wrong.append(f"{name}: after the refused save the window says {notice!r}, and nobody changed it")
+    return path
+
+
+def unsynced_save(win, name):
+    """Two saves in a row of ~/HIH/`name` while its folder can be written but not opened, so not synced either."""
+    path = put(win, name, b"alpha\n")
+    open_and_wait(win, name)
+    path.parent.chmod(0o300)
+    try:
+        for typed, want in (("X", b"Xalpha\n"), ("Y", b"XYalpha\n")):
+            win.type(typed)
+            wait(lambda: unsaved_width(win) > 0)
+            win.key("ctrl+s")
+            saved = wait(lambda want=want: path.read_bytes() == want and unsaved_width(win) == 0, 3)
+            notice = (present(win, "editor-notice") or {}).get("text")
+            if not saved or notice:
+                raise Fail(
+                    f"{name}: after {typed} the save leaves {path.read_bytes()!r}, want {want!r}, dot width "
+                    f"{unsaved_width(win)}, notice {notice!r}"
+                )
+    finally:
+        path.parent.chmod(0o700)
+    left = [entry.name for entry in path.parent.iterdir() if entry.name.endswith(".tmp")]
+    if left:
+        raise Fail(f"{name}: files left in the folder: {left}")
+
+
+def w9():
+    wrong = []
+    win = window()
+    try:
+        for name, other, want in (("again.txt", None, b"Xalpha\n"), ("taken.txt", b"other\n", b"other\n")):
+            try:
+                path = refused_save(win, name, wrong)
+                if other is not None:
+                    path.write_bytes(other)
+                win.key("ctrl+s")
+                saved = wait(lambda path=path: path.read_bytes() == b"Xalpha\n", 3)
+                line = (text(win).get("lines") or [""])[0]
+                dot = unsaved_width(win)
+                if path.read_bytes() != want or line != "Xalpha" or bool(saved) != (dot == 0):
+                    notice = (present(win, "editor-notice") or {}).get("text")
+                    raise Fail(
+                        f"{name}: the next save leaves {path.read_bytes()!r}, want {want!r}; line 1 {line!r}, "
+                        f"dot width {dot}, notice {notice!r}"
+                    )
+            except Fail as failure:
+                wrong.append(str(failure))
+        unsynced_save(win, "unsynced.txt")
+    except (Fail, chrome_harness.Fail, OSError) as failure:
+        wrong.append(str(failure))
+    finally:
+        win.close()
+    check("W9", not wrong, "; ".join(wrong))
+
+
+def clipboard(win, data):
+    """Serves `data` as the window's clipboard; the caller ends the process returned."""
+    owner = subprocess.Popen(
+        ["xclip", "-selection", "clipboard", "-i", "-quiet"],
+        env=win.env,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    owner.stdin.write(data)
+    owner.stdin.close()
+    time.sleep(0.4)
+    return owner
+
+
+def w10():
+    wrong = []
+    win = window()
+    try:
+        for kind, end in (("lf", b"\n"), ("crlf", b"\r\n")):
+            for clip, copied in (("crlf", b"\r\n"), ("lf", b"\n"), ("cr", b"\r")):
+                name = f"{kind}-{clip}.txt"
+                path = put(win, name, b"last" + end)
+                open_and_wait(win, name)
+                owner = clipboard(win, b"one" + copied + b"two" + copied)
+                try:
+                    win.key("ctrl+v")
+                    wait(lambda: unsaved_width(win) > 0, 3)
+                finally:
+                    owner.kill()
+                    owner.wait()
+                win.key("ctrl+s")
+                want = b"one" + end + b"two" + end + b"last" + end
+                if not wait(lambda path=path, want=want: path.read_bytes() == want, 2):
+                    wrong.append(f"{name}: {path.read_bytes()!r}, want {want!r}")
+                close_tab(win)
+    except (Fail, chrome_harness.Fail, OSError) as failure:
+        wrong.append(str(failure))
+    finally:
+        win.close()
+    check("W10", not wrong, "; ".join(wrong))
+
+
+CHECKS = {"W1": w1, "W2": w2, "W3": w3, "W4": w4, "W5": w5, "W6": w6, "W7": w7, "W8": w8, "W9": w9, "W10": w10}
 
 
 def main():

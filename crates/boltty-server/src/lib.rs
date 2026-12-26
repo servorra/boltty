@@ -52,11 +52,23 @@ pub fn serve(
     if faults.is("shell-cleanup-ignores-use") {
         boltty_core::shell::plant_cleanup_ignores_use();
     }
+    // Nothing else runs yet in this process.
+    boltty_core::handover::update::note_ended_shells();
     // Programs in the panes find this server through BOLTTY_SOCKET (`boltty hook ask` does), also when it runs on a
     // socket other than the default one.
     // SAFETY: nothing else runs yet in this process (the server starts its threads below), so no other thread
     // reads the environment while it changes.
     unsafe { std::env::set_var("BOLTTY_SOCKET", socket) };
+    // What names one pane's conversation is that pane's alone: a server started from such a pane does not hand it on.
+    if !faults.is("conversation-in-every-environment") {
+        // SAFETY: as above, no other thread runs yet.
+        unsafe { std::env::remove_var(boltty_core::restore_support::CONVERSATION_VARIABLE) };
+    }
+    // Nor the token its programs sign their resume reports with: each pane gets its own.
+    if !faults.is("token-inherited") {
+        // SAFETY: as above, no other thread runs yet.
+        unsafe { std::env::remove_var(boltty_core::program_resume::TOKEN_VARIABLE) };
+    }
     let taken = match take_over {
         // Read before any thread starts: the state and every kept fd are this process's own from the exec on. A
         // state of version 5 or later names the instance and sets it.
@@ -196,7 +208,9 @@ fn run_server_with(
     let keeper = restore::Restore::new(engine.0.clone(), socket, restore::Settings::of(&current(&settings))).map(Arc::new);
     // Its last save runs as the server stops (SIGTERM at logout and shutdown too), while the panes still exist.
     if let Some(keeper) = keeper.clone() {
-        boltty_core::restore_support::on_stop(Box::new(move |_| keeper.save_now(false)));
+        let answers = keeper.clone();
+        boltty_core::restore_support::on_program_check(Box::new(move |pane| answers.program_check(pane)));
+        boltty_core::restore_support::on_stop(Box::new(move |_| keeper.save_at_stop()));
     }
     // Only the planted fault `handover-no-layout-hold` saves through this, once the shells of an update ended: it
     // writes what an unheld save writes after the end-shells path has closed every pane, a layout without tabs.

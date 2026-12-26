@@ -193,6 +193,8 @@ struct Shared {
     marked: Mutex<BTreeSet<String>>,
     /// Each pane's raw log as the writer last opened or moved it.
     raw_paths: Mutex<BTreeMap<String, PathBuf>>,
+    /// The folder each pane's session is logged in, once it is there.
+    folders: Mutex<BTreeMap<String, PathBuf>>,
 }
 
 /// The server's logs. Cloning shares them.
@@ -215,6 +217,7 @@ impl Logs {
             paused: AtomicBool::new(false),
             marked: Mutex::new(BTreeSet::new()),
             raw_paths: Mutex::new(BTreeMap::new()),
+            folders: Mutex::new(BTreeMap::new()),
         });
         let handed = handed.and_then(|text| serde_json::from_str::<HandedOver>(&text).ok());
         let writer = Writer::new(settings, resolve, notice, handed);
@@ -307,6 +310,12 @@ impl Logs {
     pub fn raw_path(&self, pane: &str) -> Option<PathBuf> {
         self.flush();
         self.0.shared.raw_paths.lock().unwrap().get(pane).cloned()
+    }
+
+    /// The folder pane `pane`'s session is logged in, as the last [`Self::flush`] left it; None before anything is
+    /// written there.
+    pub(crate) fn folder(&self, pane: &str) -> Option<PathBuf> {
+        self.0.shared.folders.lock().unwrap().get(pane).cloned()
     }
 
     /// Writes everything queued so far to the files, waiting at most 5 s.
@@ -661,6 +670,11 @@ impl Writer {
         for (pane, path) in paths {
             known.insert(pane, path);
         }
+        drop(known);
+        // A folder an earlier build of this server made is on disk before this one writes in it.
+        let there = self.folders.iter().filter(|folder| !folder.refused && (folder.made || folder.path.is_dir()));
+        let folders = there.flat_map(|folder| folder.panes.iter().map(|pane| (pane.clone(), folder.path.clone())));
+        *shared.folders.lock().unwrap() = folders.collect();
     }
 
     /// Whether files may be written now: logging is on, the root is a folder of its own and there is room.

@@ -117,6 +117,8 @@ impl Observer {
             after_command,
             prompt_waiting,
             notices,
+            // Taken with the output that brought them.
+            reports: _,
             prompt_redraws,
             prompt_ctrl_r,
             prompt_number,
@@ -380,6 +382,9 @@ mod tests {
         let mut terminal = Terminal::new(24, 80);
         terminal.record_history(true);
         terminal.feed("cmd-1", &session());
+        // The running command has an age before the save, far above what the save and the feeds take.
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let since_save = std::time::Instant::now();
         let mut restored = handed_over(&terminal);
         assert_eq!(saved(&restored), saved(&terminal));
         assert_eq!(serde_json::to_value(restored.snapshot()).unwrap(), serde_json::to_value(terminal.snapshot()).unwrap());
@@ -394,11 +399,13 @@ mod tests {
         let rest = b"1mred\x1b[0m\r\n\x1b]133;D;0\x07";
         terminal.feed("cmd-1", rest);
         restored.feed("cmd-1", rest);
-        // The running command's duration is measured from before the save in both, so they differ by the moments
-        // between the two feeds at most.
+        // The restored command goes on from its real start, not from the save: both durations hold its age, and they
+        // differ by no more than the time that passed here since the save, however busy the machine is.
+        let passed = since_save.elapsed().as_millis() as u64 + 1;
         let (mut ours, mut theirs) = (restored.blocks().0, terminal.blocks().0);
         let (a, b) = (ours[2].duration_ms.take().unwrap(), theirs[2].duration_ms.take().unwrap());
-        assert!(a.abs_diff(b) <= 5, "{a} {b}");
+        assert!(a >= 199 && b >= 200, "{a} {b}");
+        assert!(a.abs_diff(b) <= passed, "{a} {b}, {passed} ms passed");
         let json = |blocks: &[Block]| blocks.iter().map(|b| serde_json::to_value(b).unwrap()).collect::<Vec<_>>();
         assert_eq!(json(&ours), json(&theirs));
         assert_eq!(serde_json::to_value(restored.snapshot()).unwrap(), serde_json::to_value(terminal.snapshot()).unwrap());

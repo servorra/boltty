@@ -191,6 +191,16 @@ struct Open {
     list: ListSelection,
 }
 
+/// `card`, drawn over other parts of the window, with the mouse kept to itself: a press, a middle click or the wheel
+/// on it never reaches what lies under it (a pane would paste the primary selection). For the cards that
+/// are no popover. The planted fault `card-lets-mouse-through` leaves it open.
+pub fn keeps_mouse<E: InteractiveElement>(card: E) -> E {
+    if crate::control_record::Faults::from_environment().is("card-lets-mouse-through") {
+        return card;
+    }
+    card.occlude()
+}
+
 /// The window's popover: closed, or one screen open.
 #[derive(Default)]
 pub struct Popover {
@@ -328,6 +338,23 @@ impl Popover {
             .is_some_and(|open| open.focus.is_focused(window))
     }
 
+    /// The popover itself takes the keyboard back from a control of its own, as after a click on one of its buttons.
+    pub fn take_keyboard(&self, window: &mut Window, cx: &mut App) {
+        if let Some(open) = &self.open {
+            window.focus(&open.focus, cx);
+        }
+    }
+
+    /// Whether what is typed belongs to the popover's field `field`: the popover itself has the keyboard, or the field
+    /// has it, as after a click in it. The planted fault `field-click-drops-keys` counts only the popover itself.
+    pub fn takes_typing(&self, kit: &Kit, field: u32, window: &Window) -> bool {
+        self.holds_keyboard(window)
+            || (!kit.record().faults().is("field-click-drops-keys")
+                && self.screen().is_some_and(|screen| {
+                    kit.focused_control(window).is_some_and(|(on, id, _)| on == screen && id == field)
+                }))
+    }
+
     /// The window's keys go here first while a popover is open: Esc closes it; Tab and Shift+Tab walk its controls
     /// and wrap, never leaving it. True when the key was one of these.
     pub fn key(&mut self, chord: Chord, kit: &Kit, window: &mut Window, cx: &mut App) -> bool {
@@ -400,7 +427,7 @@ impl Popover {
         let shadow = t::SHADOW_POPOVER;
         let mut card = div();
         if !closing {
-            card = card.track_focus(&open.focus).occlude();
+            card = keeps_mouse(card.track_focus(&open.focus));
         }
         let card = card
             .flex()

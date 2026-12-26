@@ -40,6 +40,13 @@ Checks (expected values fixed before the build):
   K16 AI help while waiting: refused with secrets_pending, the stand-in model gets no request
   K17 AI features turned off while waiting: agents stay refused, and saved output is written within 10 s
   K18 a run's output, the notices and the clipboard while waiting: no T; once known, the run's output has stars
+  K19 a run that prints T, and has T among its words, ends with 3 while a mute keyring is waited for: it has no record,
+      and the session's next run does not start; the keyring answers: exactly one record of each, in order, the first
+      with exit 3, the marker lines and stars for T; no file has T at any moment
+  K20 the same with an update of the server while waiting, which is not held up: the new server waits as well, and
+      after the answer the records are as in K19
+  K21 the server stopped (SIGTERM), or updated with its shells ended, while waiting: exactly one record of the run, with
+      exit 3, an empty command and a sentence naming the keyring in the place of the output; no file has T
 
 Prints "PASS Kn name" or "FAIL Kn name: why" per check, then "gate-keyring-start: PASS" (exit 0) or
 "gate-keyring-start: FAIL Kn ..." (exit 1). FAULTS lists each planted fault and the checks it must fail.
@@ -51,6 +58,7 @@ import argparse
 import base64
 import contextlib
 import json
+import re
 import signal
 import sys
 import threading
@@ -709,6 +717,89 @@ def k18(suite: Suite, expect: Expect) -> None:
             expect.that(not gives_out(said(3, op, **arguments)), f"{op} gives out T once it is known")
 
 
+def run_records(h: Rig) -> list[str]:
+    """The records in the commands.log files of the session `gate`, oldest first."""
+    logs = sorted((h.state / "boltty/logs/main").glob("*-gate/commands.log"))
+    text = "".join(path.read_text(errors="replace") for path in logs).replace("\r", "")
+    return [record for record in re.split(r"(?m)^(?=== 20\d\d-)", text) if record]
+
+
+def ended_run(h: Rig) -> Path:
+    """The session `gate` with a run that showed T and ended with 3, and one behind it; the file that one makes."""
+    assert h.owner
+    h.token_file.write_text(f"{FIRST}\n{TOKEN}\n{LAST}\n", encoding="utf-8")
+    ran, second = h.home / "first-ran", h.home / "second-ran"
+    first = ["sh", "-c", f"cat shown.txt; touch {ran}; exit 3", TOKEN]
+    h.owner.call(3, "run_start", session="gate", argv=first, cwd=str(h.home), new=True)
+    h.owner.call(3, "run_start", session="gate", argv=["touch", str(second)], cwd=str(h.home))
+    until(ran.exists, "the first run", 10)
+    time.sleep(2)
+    return second
+
+
+def still_waits(h: Rig, expect: Expect, label: str, second: Path) -> None:
+    expect.equal(f"{label}: records", run_records(h), [])
+    expect.that(not second.exists(), f"{label}: the session's next run did not wait")
+
+
+def recorded(h: Rig, expect: Expect, label: str, second: Path) -> None:
+    """Once the keyring answered: a record of each run, and the first one's as it should be."""
+    if not expect.that(wait(second.exists, LEARN_SECONDS), f"{label}: the waiting run did not start"):
+        return
+    wait(lambda: len(run_records(h)) >= 2, 5)
+    time.sleep(1)
+    records = run_records(h)
+    ends = [re.findall(r"(?m)^== exit (\d+) in", record) for record in records]
+    expect.equal(f"{label}: the records' exits, in order", ends, [["3"], ["0"]])
+    first = records[0] if records else ""
+    expect.that(f"{FIRST}\n{STARS}\n{LAST}\n" in first, f"{label}: the first record's output: {first[-200:]!r}")
+    expect.that(STARS in first.partition("\n$ ")[2].partition("\n")[0], f"{label}: no stars in the first command")
+
+
+def k19(suite: Suite, expect: Expect) -> None:
+    with suite.server("mute", SIGNED_IN, {"log": "commands_and_output"}) as h, scanned(h, expect, "no update"):
+        second = ended_run(h)
+        still_waits(h, expect, "waiting", second)
+        h.keyring.wake()
+        recorded(h, expect, "answered", second)
+
+
+def k20(suite: Suite, expect: Expect) -> None:
+    with suite.server("mute", SIGNED_IN, {"log": "commands_and_output"}) as h, scanned(h, expect, "update"):
+        second = ended_run(h)
+        updated(h)
+        time.sleep(2)
+        still_waits(h, expect, "after the update", second)
+        h.keyring.wake()
+        recorded(h, expect, "answered", second)
+
+
+def k21(suite: Suite, expect: Expect) -> None:
+    def one(how: str) -> None:
+        with suite.server("mute", SIGNED_IN, {"log": "commands_and_output"}) as h, scanned(h, expect, how):
+            assert h.owner
+            ended_run(h)
+            if how == "SIGTERM":
+                h.stop()
+            else:
+                reply = h.owner.call(3, "update_server", end_shells=True)
+                need(reply.get("updating") is True, f"{how}: {reply}")
+            wait(lambda: run_records(h), 10)
+            time.sleep(1)
+            records = [record for record in run_records(h) if "== exit 3 in" in record]
+            logs = [str(path.relative_to(h.state)) for path in (h.state / "boltty/logs").rglob("*")]
+            expect.that(len(records) == 1, f"{how}: {len(records)} records of the run, want 1; {run_records(h)}, {logs}")
+            for record in records:
+                command, _, rest = record.partition("\n$ ")[2].partition("\n")
+                expect.equal(f"{how}: the command", command.strip(), "")
+                expect.that("keyring" in rest, f"{how}: the output's place says {rest[:200]!r}")
+                expect.that(FIRST not in record and LAST not in record, f"{how}: the record holds the output")
+
+    with ThreadPoolExecutor(2) as pool:
+        for done in [pool.submit(one, how) for how in ("SIGTERM", "end-shells")]:
+            done.result()
+
+
 CHECKS: dict[str, tuple[str, Callable[[Suite, Expect], None]]] = {
     "K14": ("mute-then-late", k14),
     "K8": ("one-prompt", k8),
@@ -729,20 +820,26 @@ CHECKS: dict[str, tuple[str, Callable[[Suite, Expect], None]]] = {
     "K16": ("ai-help-waits", k16),
     "K17": ("ai-turned-off-meanwhile", k17),
     "K18": ("run-notice-clipboard", k18),
+    "K19": ("run-ends-while-waiting", k19),
+    "K20": ("run-handed-over-waiting", k20),
+    "K21": ("run-record-at-the-end", k21),
 }
 # Each planted fault (BOLTTY_CONTROL_FAULT on the server) and the checks it must fail; every other check passes.
 FAULTS: dict[str, list[str]] = {
     "keyring-before-socket": [k for k in CHECKS if k not in ("K0", "K6", "K10", "K12", "K13", "K15")],
-    "keyring-no-hold": ["K3", "K4", "K5", "K7", "K11", "K14", "K16", "K17", "K18"],
+    "keyring-no-hold": ["K3", "K4", "K5", "K7", "K11", "K14", "K16", "K17", "K18", "K19", "K20", "K21"],
     "reads-before-secrets": ["K3", "K4", "K5", "K7", "K11", "K14", "K16", "K17", "K18"],
-    "saves-before-secrets": ["K4", "K5"],
+    "saves-before-secrets": ["K4", "K5", "K20", "K21"],
     "keyring-stream-early": ["K3", "K4", "K5", "K7", "K11", "K14", "K18"],
     "keyring-always-unlock": ["K6"],
     "keyring-refused-is-ready": ["K5", "K7"],
     "keyring-prompt-again": ["K8"],
-    "keyring-update-forgets": ["K11"],
+    "keyring-update-forgets": ["K11", "K20"],
     "keyring-time-lifts": ["K14"],
     "record-ignored": ["K15"],
+    "runs-not-followed": ["K20"],
+    "run-record-twice": ["K20"],
+    "held-run-record-dropped": ["K21"],
 }
 
 

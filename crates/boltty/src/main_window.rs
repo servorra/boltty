@@ -48,6 +48,7 @@ mod changes_tool;
 mod chip_row;
 mod classic_pane;
 mod close_guard;
+mod close_key;
 mod closed_windows;
 mod close_question;
 mod command_bar;
@@ -148,6 +149,8 @@ struct Status {
     revision: u64,
     /// Each tab's folder name: the folder of its focused pane, by pane id.
     folders: BTreeMap<String, String>,
+    /// The same folders in full, which nothing draws.
+    paths: BTreeMap<String, String>,
     /// Each tab's automatic title: its focused pane's own title (OSC 0 or 2), else its folder's name, escaped, by pane id.
     titles: BTreeMap<String, String>,
     /// Each pane of a tab with two or more panes: its title, by pane id (the side tabs' pane rows).
@@ -176,14 +179,16 @@ struct Status {
 }
 
 impl Status {
-    /// Whether `other` shows anything this one does not. Every field counts but `trees`: a work tree only says which
-    /// count a pane shows, and a newly learned one draws nothing until its count is read (`trees_change_counts`).
+    /// Whether `other` shows anything this one does not. Every field counts but `paths`, which nothing draws, and
+    /// `trees`: a work tree only says which count a pane shows, and a newly learned one draws nothing until its count is
+    /// read (`trees_change_counts`).
     /// The side tabs' looks count as their rows draw them (`looks_draw_other`), with `agent_programs` giving each
     /// program its mark.
     fn shows_other_than(&self, other: &Status, agent_programs: &[AgentTool]) -> bool {
         let Status {
             revision,
             folders,
+            paths: _,
             titles,
             pane_titles,
             trees: _,
@@ -467,6 +472,8 @@ pub struct MainWindow {
     servers_page: servers_page::ServersPage,
     /// When the window first drew each pane question, by its id, for the card's countdown.
     question_seen: std::cell::RefCell<HashMap<u64, Instant>>,
+    /// The pane question whose card the last frame drew.
+    question_drawn: Option<u64>,
     /// What the last reads of the work trees found (pane_changes.rs).
     changes: pane_changes::Counts,
     /// The open font menu's families, in its order, the setting it writes and the family it shows checked.
@@ -512,6 +519,10 @@ pub struct MainWindow {
     ticks_agent_look: bool,
     /// A close that waits for unsaved editor files to be answered (close_guard.rs).
     closing: Option<close_guard::Hold>,
+    /// The window's last tab is gone and unsaved editor files keep the window (close_guard.rs).
+    stranded: bool,
+    /// The folder the shown tab was last seen in, for the shell that takes a lost one's place.
+    last_folder: Option<String>,
     /// The close question, from the moment of a close that may lose something until it is answered.
     ask: Option<close_question::Ask>,
     ask_gen: u64,
@@ -521,8 +532,8 @@ pub struct MainWindow {
     prompt_seen: HashMap<String, bool>,
     /// The programs a close does not ask about.
     close_quiet: Vec<String>,
-    /// When the close key last went down and was not released since: a press while it is held is a repeat.
-    close_key_down: Option<Instant>,
+    /// Whether the close key is held: a press while it is counts as a repeat (close_key.rs).
+    close_key: close_key::CloseKey,
     /// The host's link in a window for a host's server (remote_link.rs).
     remote: Option<remote_link::RemoteLink>,
     /// Connect to host…'s picker while it is open (host_picker.rs).
@@ -603,6 +614,7 @@ impl MainWindow {
                 let applied = this.update_in(cx, |this, window, cx| {
                     // Without a server there is nothing to look at; the notice says why (server_control.rs).
                     if this.server.lost() || this.client.is_closed() {
+                        this.close_tick(window, cx);
                         return;
                     }
                     match finished {
@@ -632,6 +644,7 @@ impl MainWindow {
                     if files_apart {
                         status.tools.keep_files(&this.status.tools);
                     }
+                    this.remember_folder(&status.paths);
                     if status != this.status {
                         // The planted fault `tick-raw-look` counts any change of a raw look, the program's name too.
                         let raw = this.kit.record().faults().is("tick-raw-look") && this.status.side != status.side;
@@ -883,6 +896,7 @@ impl MainWindow {
             side: SideTabs::new(cx.focus_handle()),
             rename: tab_rename::State::new(cx.focus_handle()),
             question_seen: std::cell::RefCell::new(HashMap::new()),
+            question_drawn: None,
             changes: pane_changes::Counts::default(),
             font_families: Vec::new(),
             font_menu_key: "font_family",
@@ -918,15 +932,20 @@ impl MainWindow {
             ticked_agent_look: None,
             ticks_agent_look: false,
             closing: None,
+            stranded: false,
+            last_folder: None,
             ask: None,
             ask_gen: 0,
             answered_yes: false,
             prompt_seen: HashMap::new(),
             close_quiet: setup.close_without_asking.clone(),
-            close_key_down: None,
+            close_key: close_key::CloseKey::default(),
             remote,
             host_picker: host_picker::HostPicker::default(),
         };
+        if !this.kit.record().faults().is("fake-release-counts") {
+            close_key::real_releases(window);
+        }
         // The window manager's close stops while an editor holds unsaved files (close_guard.rs).
         let weak = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
@@ -996,6 +1015,11 @@ impl MainWindow {
             .client
             .workspace_get()
             .map_err(|e| format!("reading the workspace: {}", e.message))?;
+        if workspace.groups.is_empty() && self.keeps_unsaved(cx) {
+            self.strand(workspace.revision, window, cx);
+            return Ok(());
+        }
+        self.stranded = false;
         let leaves: Vec<String> = workspace
             .groups
             .iter()
@@ -1312,7 +1336,9 @@ impl MainWindow {
 
     /// Reads the workspace back and keeps what follows from it. False when no tab is left and the window is quitting.
     fn take_change(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if let Err(message) = self.sync(window, cx) {
+        if let Err(message) = self.sync(window, cx)
+            && !self.reconnect_due()
+        {
             self.notice = Some(message);
         }
         self.rehome_editors();
@@ -1423,6 +1449,8 @@ impl MainWindow {
             Key::Tab => self.kit.focus_step(!chord.mods.shift, window, cx),
             // An editor's find widget closes itself and gives the keyboard back to its text.
             Key::Escape if self.editor_find_focused(window, cx) => false,
+            // So does whatever else is open in an editor that holds the keyboard: its outline, a field, a card.
+            Key::Escape if self.editor_popup_escape(window, cx) => true,
             Key::Escape => {
                 let pane = self
                     .controls_from
@@ -1627,6 +1655,11 @@ impl MainWindow {
 
     /// A window-wide shortcut from boltty-state's table, if this window handles it; the rest go to the pane.
     fn shortcut(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // The planted fault `field-drops-space`: no field of the window gets a typed space.
+        if event.keystroke.key == "space" && self.kit.record().faults().is("field-drops-space") {
+            cx.stop_propagation();
+            return;
+        }
         // Stop agents comes before everything else, so that no card, dialog, prompt, Settings or field can hold it
         // back: it must work whatever is open (docs/shortcuts.md).
         if chord_of(&event.keystroke).and_then(action_for) == Some(Action::StopAgents)
@@ -1675,15 +1708,10 @@ impl MainWindow {
             cx.stop_propagation();
             return;
         }
-        // The close key while it is held down and repeats is not a new press (gpui reports no repeat on X11 and
-        // drops the releases between repeats, so it is told by the key not having gone up since).
+        // The close key while it is held down and repeats is not a new press.
         let close_chord =
             chord_of(&event.keystroke).and_then(action_for) == Some(Action::ClosePane);
-        let repeating = close_chord
-            && self
-                .close_key_down
-                .replace(Instant::now())
-                .is_some_and(|since| since.elapsed() < Duration::from_millis(1000));
+        let repeating = close_chord && self.close_key_down(event, cx);
         // A close question, and the question before a server restart or stop, take every key: only their own reach
         // anything.
         if self.server_ask_key(event, window, cx) || self.ask_key(event, repeating, window, cx) {
@@ -1710,7 +1738,7 @@ impl MainWindow {
             cx.stop_propagation();
             return;
         }
-        // Typing in the side tabs' filter, before the keys the table names (Space has no chord of its own).
+        // Typing in the side tabs' filter, before the keys the table names (Space among them).
         if self.side_filter_key(event, window, cx) {
             cx.stop_propagation();
             return;
@@ -1841,6 +1869,15 @@ impl MainWindow {
             _ => return,
         }
         cx.stop_propagation();
+    }
+
+    /// After a paste into one of the window's fields: a refused one says why in the notice. True when the field changed.
+    fn paste_outcome(&mut self, outcome: Result<bool, String>, cx: &mut Context<Self>) -> bool {
+        cx.notify();
+        outcome.unwrap_or_else(|why| {
+            self.notice = Some(why);
+            false
+        })
     }
 
     /// A tab's title: its name when the user gave it one, else its automatic title.
@@ -2403,6 +2440,9 @@ impl Render for MainWindow {
         if self.trace.borrow().enabled() {
             self.draw_started = Some(Instant::now());
         }
+        self.settle_notice();
+        self.settle_question(window, cx);
+        self.settle_editor_popups(window, cx);
         self.kit.begin_frame();
         t::set_scale(window.scale_factor());
         self.side_shells_follow_agents(cx);
@@ -2443,20 +2483,18 @@ impl Render for MainWindow {
             .font_family(interface_font())
             .text_color(paint(self.colors.foreground, 1.0))
             .capture_key_down(cx.listener(Self::shortcut))
+            .on_key_down(|event, _, _| crate::whole_text::key_untaken(event))
             // Any press takes an open compose box's keyboard ring; a press inside the box gives it back.
             .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.compose_press_anywhere(cx)))
-            // The close key's release ends a hold, so a press after it is a new one (a repeat has none between).
-            .on_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, _| {
-                if event.keystroke.key == "w" {
-                    this.close_key_down = None;
-                }
-            }))
+            // The close key's release ends a hold, so a press after it is a new one.
+            .on_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, cx| this.close_key_up(event, cx)))
             // The side tabs' numbers show while Ctrl is held.
             .on_modifiers_changed(
                 cx.listener(|this, event: &ModifiersChangedEvent, window, cx| {
                     this.side_modifiers(event.modifiers.control, window, cx);
                 }),
             )
+            .child(crate::whole_text::handler())
             .child(title_bar)
             .child(self.hairline(Axis::Rows, scale))
             .children(self.window_banner(window, cx))
@@ -2517,6 +2555,9 @@ pub fn chord_of(keystroke: &Keystroke) -> Option<Chord> {
         "end" => Key::End,
         "pageup" => Key::PageUp,
         "pagedown" => Key::PageDown,
+        // Named, unlike the other characters. The planted fault `space-not-a-chord` leaves it out, so a field that
+        // reads chords drops the space and a button that waits for one does nothing.
+        "space" if !crate::control_record::Faults::from_environment().space_not_a_chord() => Key::Char(' '),
         name => {
             let mut chars = name.chars();
             match (chars.next(), chars.next()) {
@@ -2619,6 +2660,10 @@ fn read_status(
             Some((id.clone(), folder?))
         })
         .collect();
+    let paths = looked
+        .iter()
+        .filter_map(|id| Some(((*id).clone(), infos.get(*id)?["cwd"].as_str()?.to_owned())))
+        .collect();
     let home = query.home.as_deref();
     let mut disk = DiskLooks::new();
     let side = looked
@@ -2691,6 +2736,7 @@ fn read_status(
     Status {
         revision,
         folders,
+        paths,
         titles,
         pane_titles,
         trees,
@@ -2759,6 +2805,7 @@ mod tests {
         assert_eq!(chord("ctrl-shift-f6").as_deref(), Some("Ctrl+Shift+F6"));
         assert_eq!(chord("ctrl-=").as_deref(), Some("Ctrl+="));
         assert_eq!(chord("a").as_deref(), Some("A"));
+        assert_eq!(chord("space").as_deref(), Some("Space"));
         // The Super key is the desktop's: no chord of the table uses it.
         assert_eq!(chord("super-t"), None);
         assert_eq!(

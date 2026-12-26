@@ -416,6 +416,10 @@ impl Windows {
         let panes = r.seq(16, |r| Ok((r.string()?, r.string()?)))?;
         let known: BTreeSet<&str> = groups.iter().map(|g| g.id.as_str()).collect();
         let pane_window = panes.into_iter().filter(|(_, window)| known.contains(window.as_str())).collect();
+        // The planted fault `update-forgets-windows`: after an update no window holds its tabs.
+        if faults::planted("update-forgets-windows") {
+            return Ok(Self { next, ..Self::default() });
+        }
         Ok(Self { next, groups, pane_window, ..Self::default() })
     }
 
@@ -552,6 +556,18 @@ impl Engine {
             return revision;
         }
         s.workspace.revision
+    }
+
+    /// Something other than its own window changed what client `client` sees (its current tab, a tab detached from it):
+    /// the window it holds gets a new revision, which is what tells it to read its tabs again. The planted fault
+    /// `view-change-unseen` leaves the revision as it is.
+    pub(super) fn view_moved(s: &mut State, client: &str) {
+        let held = s.windows.held_by(client).map(str::to_owned);
+        if let Some(group) = held.and_then(|id| s.windows.group_mut(&id))
+            && !faults::planted("view-change-unseen")
+        {
+            group.revision += 1;
+        }
     }
 
     /// The window the requesting client holds open, if any.
@@ -1067,7 +1083,16 @@ impl Engine {
         for group in &moved {
             s.windows.assign(group, &into);
         }
-        s.windows.groups.retain(|g| !order.contains(&g.id));
+        // Each merged window is told its group is gone, or it would be answered as a client without a window. The
+        // planted fault `merged-window-stays` tells it nothing.
+        let (merged, left): (Vec<Group>, Vec<Group>) =
+            std::mem::take(&mut s.windows.groups).into_iter().partition(|g| order.contains(&g.id));
+        s.windows.groups = left;
+        if !faults::planted("merged-window-stays") {
+            for group in merged {
+                s.windows.forget(group.holder, group.id, group.revision);
+            }
+        }
         s.workspace.active = active_pane.and_then(|p| kept.iter().position(|g| g.layout.contains(&p))).unwrap_or(0);
         s.workspace.groups = kept;
         s.workspace.revision += 1;

@@ -141,6 +141,20 @@ impl MainWindow {
         )
     }
 
+    /// Called before each frame: when the question whose card had the keyboard is gone (answered, or its time was up),
+    /// the pane gets the keyboard back; a question that comes after it does not take it over.
+    pub(super) fn settle_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shown = self.shown_question().filter(|question| question.card.is_some()).map(|question| question.id);
+        let gone = self.question_drawn.is_some() && self.question_drawn != shown;
+        self.question_drawn = shown;
+        if gone
+            && self.kit.has_focus_in(QUESTION_IDS..QUESTION_IDS + 2, window)
+            && !self.kit.record().faults().is("question-keeps-keyboard")
+        {
+            self.focus_active_pane(window, cx);
+        }
+    }
+
     /// Show here: the session is this window's again, and its current tab.
     fn show_here(&mut self, id: &str, cx: &mut Context<Self>) {
         match request_log::exchange(&self.client, 3, "session_show", &json!({"tab_id": id})) {
@@ -231,7 +245,7 @@ impl MainWindow {
         fields.insert("rows".into(), json!(rows));
         fields.insert("cols".into(), json!(cols));
         Some(
-            div()
+            crate::popover::keeps_mouse(div())
                 .absolute()
                 .left_0()
                 .right_0()
@@ -433,7 +447,7 @@ impl MainWindow {
         fields.insert("pane".into(), json!(id));
         fields.insert("text".into(), json!("Controls this session"));
         Some(
-            div()
+            crate::popover::keeps_mouse(div())
                 .absolute()
                 .top(px(t::SPACE_4))
                 .right(px(t::SPACE_8))

@@ -28,7 +28,11 @@ use std::{
 };
 
 use boltty_state::config::{AgentTool, LineStyle, TabGroups};
-use boltty_state::{blocks::home_short, pane_input};
+use boltty_state::{
+    blocks::home_short,
+    field_paste::{LINE, paste},
+    pane_input,
+};
 use gpui::{
     AnyElement, App, AppContext as _, Context, FocusHandle, FontWeight, InteractiveElement,
     IntoElement, KeyDownEvent, MouseButton, ParentElement, StatefulInteractiveElement, Styled,
@@ -40,6 +44,7 @@ use super::side_view::{ItemId, SectionId, SideItemView, SideLinesView, SideSecti
 use super::{MainWindow, NEW_TAB_ID, SCREEN};
 use crate::control_record::RoundedSurface;
 use crate::{
+    clipboard_text::pasted_by,
     control_look::{paint, with_alpha},
     controls::{Control, Group, Kind, interface_font},
     icons::Icon,
@@ -1597,6 +1602,11 @@ impl MainWindow {
         {
             self.side.filter_selected = !self.side.filter.is_empty();
             cx.notify();
+            return true;
+        }
+        if let Some(text) = pasted_by(keystroke, cx) {
+            let outcome = paste(&mut self.side.filter, &mut self.side.filter_selected, &text, &LINE);
+            self.paste_outcome(outcome, cx);
             return true;
         }
         if modifiers.control || modifiers.alt || modifiers.platform {
@@ -5819,8 +5829,7 @@ mod tests {
         AgentTool {
             name: name.into(),
             command: command.into(),
-            acp_command: None,
-            resume_command: None,
+            ..AgentTool::default()
         }
     }
 

@@ -363,7 +363,7 @@ impl MainWindow {
             .text_size(px(t::TEXT_TITLE))
             .text_color(paint(ink, 1.0))
             .child(text)
-            .child(record.landmark("popover-input", 0));
+            .child(record.landmark_with_text("popover-input", 0, shown(&typed)));
         let mut list = div().flex().flex_col().p(px(t::POPOVER_PADDING));
         match refusal(&typed) {
             Some(why) => {

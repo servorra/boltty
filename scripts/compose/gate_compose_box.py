@@ -145,7 +145,7 @@ Spelling (with the gate's own en_US dictionary in a private folder, so the resul
   CW6 with no spelling keys set: if /usr/share/hunspell/en_US.dic exists, "wraping" is marked and "wrapping" not;
       else CW4's bar naming /usr/share/hunspell (the gate prints which it ran)
   CW7 compose_spell_check off: no marks, no bar
-  CW8 (reads this checkout) hunspell-en_us is in depends, not optdepends, of both Arch PKGBUILDs
+  CW8 (reads this checkout) hunspell-en_us is in depends, not optdepends, of the window's package in both Arch PKGBUILDs
   CT1 Settings > Editor: rows compose_spell_check (default true), compose_dictionary (en_US),
       compose_dictionary_dir (/usr/share/hunspell) and compose_send_enter (false); a change writes the key and the
       row's "Reset to default" removes it
@@ -1404,9 +1404,12 @@ def cw7(suite: Suite, expect: Expect) -> None:
 
 
 def cw8(suite: Suite, expect: Expect) -> None:
-    for name in ("packaging/arch/PKGBUILD", "packaging/arch-git/PKGBUILD"):
+    # Each PKGBUILD makes three packages; the window's is the one with the compose box.
+    for name, package in (("packaging/arch/PKGBUILD", "boltty"), ("packaging/arch-git/PKGBUILD", "boltty-git")):
         text = (REPO / name).read_text(encoding="utf-8")
-        lists = {key: re.search(rf"^{key}=\((.*?)\)", text, re.MULTILINE | re.DOTALL)
+        body = re.search(rf"^package_{package}\(\) \{{\n(.*?)^\}}", text, re.MULTILINE | re.DOTALL)
+        text = body.group(1) if body else ""
+        lists = {key: re.search(rf"^ *{key}=\((.*?)\)", text, re.MULTILINE | re.DOTALL)
                  for key in ("depends", "optdepends")}
         needed = lists["depends"].group(1) if lists["depends"] else ""
         optional = lists["optdepends"].group(1) if lists["optdepends"] else ""

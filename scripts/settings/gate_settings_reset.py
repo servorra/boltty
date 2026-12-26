@@ -47,7 +47,10 @@ Expected results, fixed before the run:
   P4 One table     Every row's default (all pages, scrolled through) equals --print-defaults' value for its key (the
                    explicit table boltty_state::config::DEFAULTS; language_servers.<lang> against its
                    "language_servers" entry when the table has one); a row of the user's own data, which the table
-                   has no key for, has a null default; every key of the table but language_servers has a row. At the
+                   has no key for, has a null default; every key of the table but language_servers has a row. The
+                   prompts (OWN_TEXT) are the user's own text too: their rows have a null default, and their Reset is
+                   gate_signin_window.py's 29w. profile and log (CARD) have their rows in main's card on Servers, which
+                   show the table's values, unchanged; restore_programs is a list with a row to add one. At the
                    gate's base config (BASE), a row is changed exactly when BASE sets its key to a value other than
                    the table's. Fault default-twice (a row's shown value bent: changed at the base config).
   P5 Editor values A 1.5 MiB Rust file open with colours (editor-spans count above 0): Colours up to typed
@@ -118,6 +121,8 @@ FIXED = (
     "lsp_max_json_depth",
     "editor_max_file_gib",
 )
+OWN_TEXT = ("ai_default_prompt", "ai_system_prompt", "ai_system_prompt_mode")
+CARD = ("profile", "log")
 PROJECT_SERVERS = "editor_project_servers is not a setting: Boltty never takes server commands from a project folder"
 TAB_RANGE = "editor_tab_size must be between 1 and 16"
 
@@ -261,7 +266,7 @@ def save_with_tab(win):
 
 
 def defaults():
-    run = subprocess.run([str(APP), "--print-defaults"], capture_output=True, text=True, timeout=20, check=False)
+    run = subprocess.run([str(APP.with_name("boltty-cli")), "--print-defaults"], capture_output=True, text=True, timeout=20, check=False)
     if run.returncode != 0:
         raise Fail(f"boltty-cli --print-defaults exited {run.returncode}: {run.stderr.strip()[-200:]}")
     return json.loads(run.stdout)
@@ -396,12 +401,20 @@ def p4():
         found = {}
         for page in page_names(win):
             open_page(win, page)
+            if page == "Servers":
+                controls = (win.screen("settings") or {}).get("controls", [])
+                win.click_box(next(c["box"] for c in controls if c.get("label") == "Show the settings of main"))
+                time.sleep(0.6)
             seen, _ = every_row(win)
             found.update(seen)
+    for key in CARD:
+        line = found.get(f"instance:main:{key}") or {}
+        if str(line.get("value")).lower() != table[key] or line.get("changed"):
+            wrong.append(f"main's card, {key}: value {line.get('value')!r}, changed {line.get('changed')!r}")
     for key, line in found.items():
         if key.startswith("language_servers.") and "language_servers" in table:
             want = (table.get("language_servers") or {}).get(key.split(".", 1)[1])
-        elif key in table:
+        elif key in table and key not in OWN_TEXT:
             want = table[key]
         else:
             # The user's own data (agent tools, AI models and choices, colour tokens, key bindings) has no entry in the
@@ -414,7 +427,8 @@ def p4():
         changed = key in table and key in BASE and BASE[key] != table[key]
         if bool(line.get("changed")) != changed:
             wrong.append(f"{key}: changed {line.get('changed')!r} at the base config (want {changed})")
-    missing = sorted(k for k in table if k != "language_servers" and k not in found)
+    rows = {**dict.fromkeys(CARD, "instance:main:{}"), "restore_programs": "{}.add"}
+    missing = sorted(k for k in table if k != "language_servers" and rows.get(k, "{}").format(k) not in found)
     if missing:
         wrong.append(f"no row for {missing}")
     check("P4", not wrong, "; ".join(wrong[:8]))

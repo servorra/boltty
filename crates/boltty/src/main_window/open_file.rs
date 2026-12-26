@@ -4,6 +4,7 @@
 
 use std::path::PathBuf;
 
+use boltty_state::field_paste::{LINE, paste};
 use gpui::{
     AnyElement, Context, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
     Styled, Window, anchored, deferred, div, point, px,
@@ -12,8 +13,10 @@ use gpui::{
 use super::MainWindow;
 use crate::control_record::RoundedSurface;
 use crate::{
+    clipboard_text::pasted_by,
     control_look::paint,
     controls::{Control, Group, Kind},
+    popover::keeps_mouse,
     tokens as t,
 };
 
@@ -75,6 +78,11 @@ impl MainWindow {
             return false;
         };
         let keystroke = &event.keystroke;
+        if let Some(text) = pasted_by(keystroke, cx) {
+            let outcome = paste(&mut prompt.text, &mut false, &text, &LINE);
+            self.paste_outcome(outcome, cx);
+            return true;
+        }
         let modifiers = &keystroke.modifiers;
         match keystroke.key.as_str() {
             "escape" => {
@@ -150,7 +158,7 @@ impl MainWindow {
             );
         let width = f32::from(window.viewport_size().width);
         let left = ((width - PROMPT_WIDTH) / 2.0).max(0.0);
-        let body = div()
+        let body = keeps_mouse(div())
             .relative()
             .w(px(PROMPT_WIDTH))
             .p(px(t::SPACE_6))

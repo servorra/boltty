@@ -163,10 +163,11 @@ It exits 0 when the pane opened. It exits 1 when the tool is not installed (no p
 ## After a restart
 
 An agent comes back after a restart only if its tool has a **Resume command** (`resume_command`, for example
-`claude --continue`). The command is typed in the pane that ran the agent. Without one, the pane comes back as a shell,
-and Boltty never guesses a resume command. An agent shown in Blocks comes back as a shell showing the conversation's text,
-and you start it again yourself. Programs and agents start when you first connect after the restart, unless **Start
-programs and agents** is set to As the server starts. See [restore after a restart](terminal.md#restore-after-a-restart).
+`claude --continue`). The command is typed in the pane that ran the agent, also when you had typed the agent's command
+into a shell yourself. Without one, the pane comes back as a shell, and Boltty never guesses a resume command. An agent you had quit stays quit. An agent shown in Blocks comes back as a
+shell showing the conversation's text, and you start it again yourself. Programs and agents start when you first connect
+after the restart, unless **Start programs and agents** is set to As the server starts.
+See [restore after a restart](terminal.md#restore-after-a-restart).
 
 `boltty-cli update-server` is refused while an agent runs in Blocks view, because its connection cannot be carried to the
 new server. Update between its turns.
@@ -186,7 +187,7 @@ new server. Update between its turns.
 
 Those are the defaults. None of the default tools has an `acp_command`.
 
-You can list up to 32 tools. `name` and `command` are required: nonempty text of at most 256 bytes, with no control characters. `command` is typed into the shell as written, so it may carry arguments. An optional `acp_command` (at most 4096 bytes) is the command that starts the tool over the Agent Client Protocol, usually through an adapter you install. Boltty never installs or downloads an adapter. The command is split into words as a shell splits them: on blanks, with single and double quotes and backslash escapes, and nothing expanded. An unclosed quote does not start the tool. An optional `resume_command` (nonempty text of at most 256 bytes, with no control characters) is typed in the pane to resume the tool after a restart.
+You can list up to 32 tools. `name` and `command` are required: nonempty text of at most 256 bytes, with no control characters. `command` is typed into the shell as written, so it may carry arguments. An optional `acp_command` (at most 4096 bytes) is the command that starts the tool over the Agent Client Protocol, usually through an adapter you install. Boltty never installs or downloads an adapter. The command is split into words as a shell splits them: on blanks, with single and double quotes and backslash escapes, and nothing expanded. An unclosed quote does not start the tool. An optional `resume_command` (nonempty text of at most 256 bytes, with no control characters) is typed in the pane to resume the tool after a restart. An optional `resume_conversation_command` (the same limits) is typed instead when Boltty knows which conversation the pane had open; it holds `{conversation}` once, as a word of its own. `conversation_file` and `conversation_field` say where the tool names that conversation: a file with `{pid}` in its path (absolute, or from `~/`) and the top-level field of its JSON. A tool whose command is `claude` needs neither, and neither does one that reports its conversation itself (OSC 7577), as Pi does. See [restore after a restart](terminal.md#restore-after-a-restart).
 
 Settings > Agents lists the tools, with Remove on each row and Add agent. A change applies to the open window at once, including the picker. `agent_pane_access` is the **New agent panes** row: Read + run, or Off.
 

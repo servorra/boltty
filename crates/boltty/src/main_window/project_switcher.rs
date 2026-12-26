@@ -11,6 +11,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 
 use boltty_state::{
+    field_paste::{LINE, paste},
     history_panel::HOST_FOLDER,
     keys::{Action, Chord, Key, action_for},
     list_selection::ListKey,
@@ -26,6 +27,7 @@ use super::{
     side_tabs::{Section, needs_you_words},
 };
 use crate::{
+    clipboard_text::{self, is_paste},
     control_look::paint,
     controls::{Control, Group, Kind},
     icons::Icon,
@@ -247,7 +249,12 @@ impl MainWindow {
             }
             ListKey::Ignored => {}
         }
-        if chord.key == Key::Backspace && !modified {
+        if is_paste(chord) {
+            let outcome = paste(&mut self.side.switch_filter, &mut false, &clipboard_text::read(cx), &LINE);
+            if !self.paste_outcome(outcome, cx) {
+                return true;
+            }
+        } else if chord.key == Key::Backspace && !modified {
             if self.side.switch_filter.pop().is_none() {
                 return true;
             }
@@ -440,7 +447,7 @@ impl MainWindow {
             rows.into_any_element(),
             move |event, window, cx: &mut App| {
                 keys.update(cx, |this, cx| {
-                    if this.popover.holds_keyboard(window)
+                    if this.popover.takes_typing(&this.kit, FIELD_ID, window)
                         && this.project_switcher_typed(event, window, cx)
                     {
                         cx.stop_propagation();

@@ -12,6 +12,7 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use boltty_state::field_paste::{QUESTION, paste};
 use boltty_state::keys::Key;
 use boltty_state::themes::Colors;
 use gpui::{
@@ -23,6 +24,7 @@ use serde_json::{Value, json};
 use super::{MainWindow, SCREEN, chord_of, help_window::HELP_SCREEN, paint};
 use crate::control_record::{ControlRecord, RoundedSurface};
 use crate::{
+    clipboard_text::{self, is_paste},
     controls::{Control, Group, Kind, Kit, interface_font},
     icons::Icon,
     pane::ask::Outcome,
@@ -589,7 +591,7 @@ impl MainWindow {
         if !field.is_focused(window) {
             return;
         }
-        // A key the key table never names (Space among them) types its character when it has one.
+        // A key the key table never names types its character when it has one.
         let Some(chord) = chord_of(&event.keystroke) else {
             let modifiers = &event.keystroke.modifiers;
             match event.keystroke.key_char.clone().filter(|_| !modifiers.control && !modifiers.alt) {
@@ -602,6 +604,10 @@ impl MainWindow {
         };
         let plain = !chord.mods.ctrl && !chord.mods.alt;
         match chord.key {
+            _ if is_paste(chord) => {
+                let outcome = paste(&mut self.help.composer, &mut false, &clipboard_text::read(cx), &QUESTION);
+                self.paste_outcome(outcome, cx);
+            }
             Key::Enter if plain && !chord.mods.shift => self.help_send(window, cx),
             Key::Escape => {
                 if let Some(id) = self.focused_pane(window, cx)

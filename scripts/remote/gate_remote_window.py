@@ -341,6 +341,30 @@ class Host(Rig):
         wait(pid_file.exists, 10)
         self.sshd_pid = int(pid_file.read_text().strip())
 
+    def forget_server(self) -> None:
+        """Ends the host's server with all it runs and removes its saved tabs, so the next connection starts one that
+        knows nothing. A closed window keeps its tabs in the server, and the next window then opens one of its own."""
+        mark = f"HOME={self.home}\0".encode()
+        for _ in range(50):
+            found = []
+            for entry in Path("/proc").glob("[0-9]*"):
+                try:
+                    if mark in (entry / "environ").read_bytes():
+                        found.append(int(entry.name))
+                except OSError:
+                    continue
+            if not found:
+                break
+            for pid in found:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    continue
+            time.sleep(0.1)
+        else:
+            raise Fail(f"the host's processes {found} did not end")
+        shutil.rmtree(self.home / ".local/state/boltty", ignore_errors=True)
+
     def end_masters(self) -> None:
         """Ends ssh's shared connections, so a check starts with none."""
         for pid in processes_under([self.client_run]):
@@ -402,7 +426,7 @@ class Remote:
 
 
 def two_shells(host: Host, running: bool = False) -> tuple[Remote, list[str]]:
-    """A fresh view of the remote server with its two shells (made once per server, found again after)."""
+    """A fresh view of the remote server with its two shells (made once per server, and each check has a server of its own)."""
     remote = Remote(host)
     tabs = remote.tabs()
     if len(tabs) < 2:
@@ -679,6 +703,7 @@ class Suite:
             display.wait(10)
         self.displays.clear()
         self.host.end_masters()
+        self.host.forget_server()
 
     def run(self, number: str, name: str, check: Callable[[Suite, Expect], None]) -> None:
         expect = Expect()
@@ -1051,15 +1076,14 @@ def w15(suite: Suite, expect: Expect) -> None:
     later = sum(1 for line in b.records() if line.get("record") == "screen" and line.get("screen") == "ssh-dialog")
     expect.equal("ssh-dialog lines written during the retries", later, dialogs)
     click(b, need_value(control(b, "Reconnect", group="link-banner"), "the Reconnect button"))
-    dialog = wait(
-        lambda: (
-            b.screen("ssh-dialog")
-            if later
-            != sum(1 for line in b.records() if line.get("record") == "screen" and line.get("screen") == "ssh-dialog")
-            else None
-        ),
-        20,
-    )
+
+    def asked() -> dict | None:
+        """The dialog written since the click; its first line in the record comes before its title."""
+        lines = sum(1 for line in b.records() if line.get("record") == "screen" and line.get("screen") == "ssh-dialog")
+        dialog = b.screen("ssh-dialog") or {}
+        return dialog if lines != later and dialog.get("title") else None
+
+    dialog = wait(asked, 20)
     expect.equal("the dialog after Reconnect", (dialog or {}).get("title"), "ssh to gate-locked asks:")
 
 

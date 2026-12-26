@@ -46,6 +46,8 @@
 //! - E10 clipboard: in `ab\ncd\nef\n`, Ctrl+C on `a`, `c` and `e` (three selections), then Ctrl+V with cursors at the
 //!   three line ends gives `aba\ncdc\nefe\n`; with one cursor at the end it gives `ab\ncd\nef\na\nc\ne`. In
 //!   `ab\r\ncd\r\nef\r\n` the one-cursor paste joins the three with `\r\n`.
+//! - E10 from elsewhere: `x\ry\r\nz\n` pasted at the start gives `x\ny\nz\n` before `ab\n`, and `x\r\ny\r\nz\r\n` before
+//!   `ab\r\n`.
 
 use std::{
     env, fs,
@@ -456,4 +458,11 @@ fn e10_clipboard() {
         "ab\r\ncd\r\nef\r\na\r\nc\r\ne",
         "E10: joined by the file's own newline"
     );
+
+    for (text, wanted) in [("ab\n", "x\ny\nz\nab\n"), ("ab\r\n", "x\r\ny\r\nz\r\nab\r\n")] {
+        let (mut ed, _clock) = editor(text, Language::Plain);
+        ed.set_clipboard("x\ry\r\nz\n");
+        assert!(ed.key("ctrl+v"));
+        assert_eq!(ed.text(), wanted, "E10: pasted line ends become the file's own");
+    }
 }

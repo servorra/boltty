@@ -9,7 +9,7 @@
 //! no shell or new pane inherits any of them. The command line is the old one plus `--take-over`; no secret is put
 //! in it or in the environment (the owner token is read again from its file).
 
-use super::{Reader, Result as StateResult, VERSION, error as state_error};
+use super::{Reader, Result as StateResult, VERSION, error as state_error, input_door};
 use crate::{CoreError, Engine, Handover};
 use serde_json::{Value, json};
 use std::{
@@ -50,7 +50,7 @@ const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
 /// An update between its answer and its `exec`.
 enum Pending {
     /// The shells go on in the new build.
-    Keep { handover: Handover, state: OwnedFd, exe: PathBuf },
+    Keep { engine: Engine, handover: Handover, state: OwnedFd, exe: PathBuf },
     /// The shells end: the new build starts afresh in this process, as a restart would, and brings the layout back
     /// if `restore_layout` is on.
     End { engine: Engine, exe: PathBuf },
@@ -72,6 +72,29 @@ static BUILD: Mutex<Option<String>> = Mutex::new(None);
 pub fn set_build(version: &str) {
     *BUILD.lock().unwrap() = Some(version.to_owned());
 }
+
+/// The variable an update that ended the shells leaves for the build it starts, which takes it out again.
+const SHELLS_ENDED: &str = "BOLTTY_SHELLS_ENDED";
+
+/// Whether an update that ended the shells started this image.
+static ENDED_SHELLS: AtomicBool = AtomicBool::new(false);
+
+/// Notes whether an update that ended the shells started this image. Call it first, while the process has one thread:
+/// it takes the variable out of the environment, so no pane inherits it.
+pub fn note_ended_shells() {
+    if std::env::var_os(SHELLS_ENDED).is_some() {
+        ENDED_SHELLS.store(true, Ordering::Release);
+        // SAFETY: the caller promises that no other thread runs yet.
+        unsafe { std::env::remove_var(SHELLS_ENDED) };
+    }
+}
+
+/// Whether this image came after the shells of the one before it were ended, so that no pane of that one is left.
+pub fn shells_ended() -> bool {
+    ENDED_SHELLS.load(Ordering::Acquire)
+}
+
+/// The update that has been answered and not started yet.
 static PENDING: Mutex<Option<Pending>> = Mutex::new(None);
 /// The listening socket and the instance lock, which the new build takes over: registered by the server when it
 /// binds and locks.
@@ -209,6 +232,8 @@ pub fn request_update(engine: &Engine, args: &Value) -> std::result::Result<Valu
     }
     let result = prepare(engine, args, honour_path);
     if result.is_err() {
+        input_door::open();
+        engine.release_runs();
         UPDATING.store(false, Ordering::Release);
     }
     result
@@ -230,6 +255,9 @@ fn prepare(engine: &Engine, args: &Value, honour_path: bool) -> std::result::Res
         let shells = if shells == 1 { "1 shell".to_owned() } else { format!("{shells} shells") };
         return Err(refused(format!("This update ends {shells} ({busy} with a running command).")));
     }
+    // From here on no command started by `run` is taken, started or recorded: the new build goes on with the one that
+    // goes and with the queue. An update that ends the shells ends them too, as it was asked to.
+    engine.hold_runs(end_shells)?;
     if end_shells {
         // The layout file keeps the tabs from here on: the new build restores them. The planted fault
         // `handover-no-layout-hold` leaves it unheld.
@@ -243,7 +271,13 @@ fn prepare(engine: &Engine, args: &Value, honour_path: bool) -> std::result::Res
         return Ok(json!({"updating": true, "pid": std::process::id(), "panes": panes, "from": from, "to": to,
             "shells_ended": true}));
     }
+    // What is typed from here on waits, since no pane can take it: see `input_door`.
+    input_door::shut();
     let handover = engine.handover_save()?;
+    // The fault's gap is a few milliseconds wide by itself, too narrow for a check to hit every time.
+    if crate::faults::run_start_during_update() {
+        std::thread::sleep(Duration::from_millis(300));
+    }
     let (listener, lock) = *KEPT.lock().unwrap();
     let mut bytes = handover.state.clone();
     let mut trailer = super::Writer::new();
@@ -262,6 +296,12 @@ fn prepare(engine: &Engine, args: &Value, honour_path: bool) -> std::result::Res
         let dir = std::env::var_os("TMPDIR").unwrap_or_else(|| OsString::from("/tmp"));
         let _ = std::fs::write(PathBuf::from(dir).join("boltty-handover.state"), &bytes);
     }
+    // The planted fault `run-env-on-disk` leaves the state in the home folder.
+    if crate::faults::planted("run-env-on-disk")
+        && let Some(home) = std::env::var_os("HOME")
+    {
+        let _ = std::fs::write(PathBuf::from(home).join("boltty-handover.state"), &bytes);
+    }
     // The check names the new build, so the reply needs no second start of it (`--version`) unless it did not.
     let mut checked_build = None;
     if !crate::faults::planted("handover-skip-check") {
@@ -279,7 +319,7 @@ fn prepare(engine: &Engine, args: &Value, honour_path: bool) -> std::result::Res
     }
     let panes = engine.tab_ids().len();
     let to = checked_build.unwrap_or_else(|| build_version(&exe));
-    *PENDING.lock().unwrap() = Some(Pending::Keep { handover, state, exe });
+    *PENDING.lock().unwrap() = Some(Pending::Keep { engine: engine.clone(), handover, state, exe });
     let from = BUILD.lock().unwrap().clone().unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned());
     Ok(json!({"updating": true, "pid": std::process::id(), "panes": panes, "from": from, "to": to}))
 }
@@ -299,10 +339,10 @@ pub(crate) fn inheritable(fd: RawFd, on: bool) {
 /// the `exec` failed, in which case every terminal is given back and the server goes on.
 pub fn exec_pending() {
     let pending = PENDING.lock().unwrap().take();
-    let (handover, state, exe) = match pending {
+    let (engine, handover, state, exe) = match pending {
         None => return,
         Some(Pending::End { engine, exe }) => return exec_fresh(&engine, &exe),
-        Some(Pending::Keep { handover, state, exe }) => (handover, state, exe),
+        Some(Pending::Keep { engine, handover, state, exe }) => (engine, handover, state, exe),
     };
     let (listener, lock) = *KEPT.lock().unwrap();
     let kept: Vec<RawFd> =
@@ -336,6 +376,8 @@ pub fn exec_pending() {
         inheritable(*fd, false);
     }
     handover.resume();
+    input_door::open();
+    engine.release_runs();
     UPDATING.store(false, Ordering::Release);
 }
 
@@ -355,6 +397,7 @@ fn old_args() -> Vec<CString> {
 fn exec_fresh(engine: &Engine, exe: &std::path::Path) {
     engine.finish_history();
     engine.shutdown();
+    engine.flush_logs();
     // The planted fault `handover-no-layout-hold`: the layout is saved once more after the shells ended, as an unheld
     // save would, so the file loses the tabs the new build should restore.
     if crate::faults::planted("handover-no-layout-hold")
@@ -362,6 +405,8 @@ fn exec_fresh(engine: &Engine, exe: &std::path::Path) {
     {
         save(engine);
     }
+    // SAFETY: the process is about to be replaced; no other thread reads the environment meanwhile.
+    unsafe { std::env::set_var(SHELLS_ENDED, "1") };
     let program = CString::new(exe.as_os_str().as_bytes()).unwrap_or_default();
     let mut argv = vec![program.clone()];
     argv.extend(old_args());
@@ -480,6 +525,13 @@ mod tests {
     const SAMPLE_V6: &[u8] = include_bytes!("../../tests/handover/v6.state");
     /// Version 7: as version 6, with the window groups (none here) after the pane door.
     const SAMPLE_V7: &[u8] = include_bytes!("../../tests/handover/v7.state");
+    /// Version 8: as version 7, with the sessions' values (one here) after the window groups.
+    const SAMPLE_V8: &[u8] = include_bytes!("../../tests/handover/v8.state");
+    /// Version 9: as version 8, with a runner session's runs and queue and a run's key at the end.
+    const SAMPLE_V9: &[u8] = include_bytes!("../../tests/handover/v9.state");
+
+    /// Version 10: as version 9, with a made-up token and one resume report in the pane.
+    const SAMPLE_V10: &[u8] = include_bytes!("../../tests/handover/v10.state");
 
     fn check(bytes: &[u8]) -> StateResult<u32> {
         let mut r = Reader::new(bytes);
@@ -506,6 +558,18 @@ mod tests {
         assert_eq!(&SAMPLE_V6[8..12], &6u32.to_le_bytes());
         assert_eq!(check(SAMPLE_V7), Ok(7));
         assert_eq!(&SAMPLE_V7[8..12], &7u32.to_le_bytes());
+        assert_eq!(check(SAMPLE_V8), Ok(8));
+        assert_eq!(&SAMPLE_V8[8..12], &8u32.to_le_bytes());
+        assert_eq!(check(SAMPLE_V9), Ok(9));
+        assert_eq!(&SAMPLE_V9[8..12], &9u32.to_le_bytes());
+        assert_eq!(check(SAMPLE_V10), Ok(10));
+        assert_eq!(&SAMPLE_V10[8..12], &10u32.to_le_bytes());
+        assert!(SAMPLE_V10.windows(19).any(|part| part == b"sample-conversation"));
+        assert!(SAMPLE_V9.windows(10).any(|part| part == b"sample run"));
+        // The one value in it: its key and text stand in the state as they were given.
+        for text in ["sample-key", "sample value"] {
+            assert!(SAMPLE_V8.windows(text.len()).any(|part| part == text.as_bytes()), "{text}");
+        }
     }
 
     #[test]
@@ -541,6 +605,12 @@ mod tests {
         }
         // From version 2 on, a session this pane's command started (a made-up pane id; nothing names the machine).
         engine.handover_sample_started_from(&tab, "t0");
+        // From version 8 on, a value on the session.
+        engine.handover_sample_value(&tab, "sample-key", "sample value");
+        // From version 9 on, a runner session's runs.
+        engine.handover_sample_runs(&tab);
+        // From version 10 on, a resume report.
+        engine.handover_sample_report(&tab);
         let handover = engine.handover_save().unwrap();
         let mut bytes = handover.state.clone();
         let mut trailer = super::super::Writer::new();

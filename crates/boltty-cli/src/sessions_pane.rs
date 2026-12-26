@@ -16,7 +16,7 @@ use boltty_api::Client;
 use boltty_core::CoreError;
 use serde_json::{Value, json};
 
-use crate::sessions::{Arguments, Problem, failed, key_bytes, said, usage, words_and_rest};
+use crate::sessions::{Arguments, INPUT_LOST, Problem, failed, key_bytes, said, usage, words_and_rest};
 
 /// A pane door request on a connection of its own.
 fn call(socket: &Path, op: &str, args: &Value) -> Result<Value, CoreError> {
@@ -55,7 +55,7 @@ pub(crate) fn run(command: &str, args: &[String], socket: &Path) -> Result<ExitC
     let mut parsed = Arguments::parse(
         args,
         &["-d", "--json", "--exit", "--input"],
-        &["-s", "--title", "-c", "--text", "--history", "--timeout"],
+        &["-s", "--title", "-c", "--size", "--text", "--history", "--timeout"],
         Some("--keys"),
     )?;
     match command {
@@ -71,6 +71,10 @@ pub(crate) fn run(command: &str, args: &[String], socket: &Path) -> Result<ExitC
             }
             Ok(ExitCode::SUCCESS)
         }
+        "value" => {
+            crate::sessions::value_words(&mut parsed)?;
+            Err(failed("values are the owner's; a program in one of the server's own panes cannot use them"))
+        }
         "has" => {
             words_and_rest(&mut parsed);
             let name = parsed.exactly(1, "a session name")?[0].clone();
@@ -81,6 +85,9 @@ pub(crate) fn run(command: &str, args: &[String], socket: &Path) -> Result<ExitC
             let name = parsed.value("-s").ok_or_else(|| usage("new from inside a pane needs -s NAME"))?.to_owned();
             if parsed.value("--title").is_some() {
                 return Err(usage("--title is the owner's; from inside a pane use -s"));
+            }
+            if parsed.value("--size").is_some() {
+                return Err(usage("--size is the owner's; a session started from inside a pane is 80x24 until it shows"));
             }
             let cwd = match parsed.value("-c") {
                 Some(dir) => std::path::absolute(dir).map_err(|e| failed(format!("{dir}: {e}")))?,
@@ -149,7 +156,10 @@ pub(crate) fn run(command: &str, args: &[String], socket: &Path) -> Result<ExitC
                 bytes.extend(key_bytes(key, false).ok_or_else(|| usage(format!("unknown key {key}")))?);
             }
             let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
-            call(socket, "session_send", &json!({"tab_id": pane, "data": data})).map_err(|e| refused(&e))?;
+            // Not sent again after an update of the server: this pane's access to the other session ended with it.
+            call(socket, "session_send", &json!({"tab_id": pane, "data": data})).map_err(|error| {
+                if error.code == "transport_error" { failed(INPUT_LOST) } else { refused(&error) }
+            })?;
             Ok(ExitCode::SUCCESS)
         }
         "capture" => {

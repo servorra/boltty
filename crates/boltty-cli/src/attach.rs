@@ -10,6 +10,8 @@
 //! Inside one of the server's panes it does not nest: it switches that pane's window to the session, as
 //! `boltty-cli switch NAME` does there.
 //!
+//! When the server is replaced by a new build (an update), the client comes back to the same pane by itself.
+//!
 //! `boltty-cli connect HOST SESSION` without a display runs the same client against HOST's session server, over the
 //! lanes of one ssh connection ([`run_remote`]).
 
@@ -19,7 +21,7 @@ mod keys;
 mod term;
 
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     process::ExitCode,
     sync::{Arc, Mutex, mpsc},
     thread,
@@ -41,7 +43,7 @@ use boltty_state::{
     config::Config,
     copy_mode::{self, CopyMode, KeySet, Outcome},
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::sessions::{Arguments, Problem, failed, finish, usage, words_and_rest};
 use draw::Look;
@@ -52,6 +54,10 @@ use term::{Way, Writer};
 const LOOK_EVERY: Duration = Duration::from_millis(250);
 /// The longest one wait for a pane's change lasts.
 const WAIT_MS: u64 = 500;
+/// How long the client tries to get back to a server that is being replaced.
+const BACK_WAIT: Duration = Duration::from_secs(5);
+/// The pause between two tries.
+const BACK_STEP: Duration = Duration::from_millis(20);
 
 /// Runs `boltty-cli attach` with the arguments after it.
 pub fn run(args: &[String]) -> ExitCode {
@@ -83,17 +89,17 @@ fn run_inner(args: &[String]) -> Result<ExitCode, Problem> {
         Some(name) => Some(crate::sessions::find(&client, name)?),
         None => None,
     };
-    start(client, chosen, parsed.flag("-d"), None, faults)
+    start(client, chosen, parsed.flag("-d"), Place::Here(socket), faults)
 }
 
 /// The steps after the session is found, the same for this computer's server and for a host's: the terminal
 /// check, this computer's config file (the keys are this terminal's), the client's name, `-d`, the wait lane, and the
-/// client itself. `remote` is HOST's connection, kept open while attached.
+/// client itself.
 fn start(
     client: Client,
     chosen: Option<String>,
     detach_others: bool,
-    remote: Option<Remote>,
+    place: Place,
     faults: Faults,
 ) -> Result<ExitCode, Problem> {
     if !term::is_terminal() {
@@ -109,7 +115,10 @@ fn start(
             .exchange(3, "session_detach_others", &json!({"tab_id": chosen}))
             .map_err(|e| failed(crate::sessions::said(&e)))?;
     }
-    let mut remote = remote;
+    let (mut remote, home) = match place {
+        Place::Here(socket) => (None, Home::of(&client, socket, &id)),
+        Place::There(remote) => (Some(remote), None),
+    };
     let lane = match &mut remote {
         // The planted fault `connect-attach-second-ssh`: the wait lane comes over a second ssh.
         Some(remote) if faults.is("connect-attach-second-ssh") => {
@@ -122,11 +131,71 @@ fn start(
     };
     let mut app = App::new(client, lane, config.attach, faults, remote);
     app.copy_keys = config.copy_keys;
+    app.home = home;
     if !term::entered() {
         term::enter(faults.is("attach-no-restore"))
             .map_err(|e| failed(format!("cannot set up the terminal: {e}")))?;
     }
     Ok(app.run(chosen))
+}
+
+/// Where the session server is.
+enum Place {
+    /// This computer, at this socket.
+    Here(PathBuf),
+    /// Another one. Its connection is kept open while attached.
+    There(Remote),
+}
+
+/// This computer's session server, as the client needs it to come back after the server was replaced.
+#[derive(Clone)]
+struct Home {
+    socket: PathBuf,
+    /// The client's id, which its connections name themselves with.
+    client: String,
+    /// The server's process, which an update keeps, and its image, which an update changes.
+    pid: u32,
+    image: Value,
+}
+
+impl Home {
+    /// The server `client` is connected to; None when it does not say its process.
+    fn of(client: &Client, socket: PathBuf, id: &str) -> Option<Self> {
+        let hello = client.exchange(3, "hello", &json!({})).ok()?;
+        let pid = u32::try_from(hello["server_pid"].as_u64()?).ok()?;
+        Some(Self { socket, client: id.to_owned(), pid, image: hello["image"].clone() })
+    }
+
+    /// Connects to the new build once it answers in the same process: the client's connection, its wait lane and the
+    /// new image. Err(true) while that can still come, Err(false) when it cannot: the process ended, its socket is
+    /// gone, or another server is there, whose sessions are not these. `any` plants `attach-retry-any-server`, which
+    /// takes whichever server answers.
+    fn connect(&self, any: bool) -> Result<(Client, Client, Value), bool> {
+        if any {
+            let client = Client::connect_owner(&self.socket).map_err(|_| true)?;
+            let lane = client.fork_owner().map_err(|_| true)?;
+            return Ok((client, lane, Value::Null));
+        }
+        if !boltty_core::platform::process_running(self.pid) || !self.socket.exists() {
+            return Err(false);
+        }
+        let client = Client::connect_owner(&self.socket).map_err(|_| true)?;
+        let hello = client.exchange(3, "hello", &json!({})).map_err(|_| true)?;
+        if hello["server_pid"].as_u64() != Some(u64::from(self.pid)) {
+            return Err(false);
+        }
+        // The old image answers until the moment it is replaced.
+        if hello["image"] == self.image {
+            return Err(true);
+        }
+        // An update that ended the shells keeps the process too, but this pane's program is gone.
+        if hello["shells_ended"] == true {
+            return Err(false);
+        }
+        client.name_client(&self.client).map_err(|_| true)?;
+        let lane = client.fork_owner().map_err(|_| true)?;
+        Ok((client, lane, hello["image"].clone()))
+    }
 }
 
 /// HOST's session server, reached over ssh: the name as typed (the status line and the last line show it) and the
@@ -177,7 +246,7 @@ fn run_remote_inner(host: &str, name: &str, faults: Faults) -> Result<ExitCode, 
         Err(error) => return Err(failed(crate::sessions::said(&error))),
     };
     let remote = Remote { host: host.to_owned(), lanes: vec![lanes] };
-    start(client, Some(chosen), false, Some(remote), faults)
+    start(client, Some(chosen), false, Place::There(remote), faults)
 }
 
 /// Inside one of the server's panes: the pane's window switches to the session instead.
@@ -219,6 +288,8 @@ struct Leave {
     way: Way,
     line: String,
     code: ExitCode,
+    /// The connection to this computer's server was lost: it may be coming back as a new build.
+    lost: bool,
 }
 
 struct App {
@@ -232,6 +303,10 @@ struct App {
     host: String,
     /// HOST's connection when attached over ssh.
     remote: Option<Remote>,
+    /// This computer's server, to come back to; None over ssh.
+    home: Option<Home>,
+    /// Typing the server did not take, oldest first, with when: sent again if the server comes back.
+    unsent: Vec<(Instant, Action)>,
     /// The terminal's size, rows and columns.
     size: (usize, usize),
     mode: Mode,
@@ -259,16 +334,19 @@ impl App {
     fn new(client: Client, lane: Client, settings: AttachSettings, faults: Faults, remote: Option<Remote>) -> Self {
         let mut writer = Writer::default();
         writer.keep_all = faults.is("attach-queues-frames");
+        term::KEYS_LEFT.store(faults.is("attach-keys-left"), std::sync::atomic::Ordering::Release);
         draw::PASS_TEXT.store(faults.is("attach-passes-output"), std::sync::atomic::Ordering::Relaxed);
         Self {
             client,
             lane: Some(lane),
             settings,
             faults,
-            keys: Keys::new(settings, faults.is("attach-prefix-sends"), faults.is("attach-detach-key-always")),
+            keys: Keys::new(settings, faults.is("attach-prefix-sends"), faults.is("attach-detach-key-always"), faults.is("attach-prefix-plain")),
             writer,
             host: remote.as_ref().map_or_else(term::host_name, |remote| remote.host.clone()),
             remote,
+            home: None,
+            unsent: Vec::new(),
             size: term::size(),
             mode: Mode::Pane,
             pane: Arc::new(Mutex::new(None)),
@@ -398,28 +476,115 @@ impl App {
 
     fn serve(&mut self) -> Leave {
         loop {
-            if let Err(leave) = self.turn() {
-                return leave;
+            let mut step = self.turn();
+            // The server may be replaced again while the client is still coming back.
+            while let Err(leave) = step {
+                if let Err(leave) = self.reconnect(leave) {
+                    return leave;
+                }
+                step = self.resume();
             }
         }
     }
 
+    /// After `leave`: when the server was lost, waits for its new build and connects to it. Err when the client leaves
+    /// after all.
+    fn reconnect(&mut self, leave: Leave) -> Result<(), Leave> {
+        if !leave.lost || self.faults.is("attach-no-retry") {
+            return Err(leave);
+        }
+        self.client.disconnect();
+        let Some(home) = self.home.clone() else { return Err(leave) };
+        // On a thread of its own: a server that takes the connection and does not answer must not hold up a signal.
+        let (tx, tries) = mpsc::channel();
+        let any = self.faults.is("attach-retry-any-server");
+        let deadline = Instant::now() + BACK_WAIT;
+        thread::spawn(move || {
+            loop {
+                match home.connect(any) {
+                    Err(true) if Instant::now() < deadline => thread::sleep(BACK_STEP),
+                    outcome => {
+                        let _ = tx.send(outcome.ok());
+                        return;
+                    }
+                }
+            }
+        });
+        let (client, lane, image) = loop {
+            self.signalled()?;
+            match tries.recv_timeout(BACK_STEP) {
+                Ok(Some(back)) => break back,
+                Err(mpsc::RecvTimeoutError::Timeout) if Instant::now() < deadline => {}
+                _ => return Err(leave),
+            }
+        };
+        if let Some(home) = &mut self.home {
+            home.image = image;
+        }
+        self.client = client;
+        self.lane = Some(lane);
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.start_waiting(tx);
+        self.wake = Some(rx);
+        Ok(())
+    }
+
+    /// Goes on with the same pane on the new build, and sends what was typed meanwhile.
+    fn resume(&mut self) -> Result<(), Leave> {
+        // The new build knows nothing of this client's view. The next look finds a session that ended.
+        if let Some(session) = self.shown_pane().or_else(|| self.members.first().cloned()) {
+            match self.client.exchange(3, "session_show", &json!({"tab_id": session})) {
+                Err(error) if error.code == "transport_error" => return Err(self.lost(&error)),
+                _ => {}
+            }
+        }
+        self.send_size()?;
+        self.dirty = true;
+        self.redraw = true;
+        let unsent = std::mem::take(&mut self.unsent);
+        let fresh = unsent.into_iter().filter(|(at, _)| at.elapsed() < BACK_WAIT * 2).map(|(_, action)| action);
+        let mut fresh: Vec<Action> = fresh.collect();
+        if self.faults.is("attach-retry-keys-twice") {
+            fresh.extend(fresh.clone());
+        }
+        self.act_all(fresh)
+    }
+
+    /// Carries `actions` out in order. When the server is lost on the way, those not done are kept for its return.
+    fn act_all(&mut self, actions: Vec<Action>) -> Result<(), Leave> {
+        let mut actions = actions.into_iter();
+        while let Some(action) = actions.next() {
+            if let Err(leave) = self.act(action) {
+                if leave.lost {
+                    let now = Instant::now();
+                    self.unsent.extend(actions.map(|action| (now, action)));
+                }
+                return Err(leave);
+            }
+        }
+        Ok(())
+    }
+
+    /// Err with the last line once a signal asked the client to end.
+    fn signalled(&self) -> Result<(), Leave> {
+        let name = match term::SIGNALLED.load(std::sync::atomic::Ordering::Acquire) {
+            0 => return Ok(()),
+            libc::SIGHUP => "SIGHUP",
+            libc::SIGINT => "SIGINT",
+            libc::SIGQUIT => "SIGQUIT",
+            _ => "SIGTERM",
+        };
+        Err(Leave {
+            way: Way::Failed,
+            line: format!("[detached from {}: {name}]", self.session_label()),
+            code: ExitCode::SUCCESS,
+            lost: false,
+        })
+    }
+
     /// One turn of the loop: signals, the terminal's size, keys, the pane's changes, the workspace, the writer.
     fn turn(&mut self) -> Result<(), Leave> {
-        let signal = term::SIGNALLED.load(std::sync::atomic::Ordering::Acquire);
-        if signal != 0 {
-            let name = match signal {
-                libc::SIGHUP => "SIGHUP",
-                libc::SIGINT => "SIGINT",
-                libc::SIGQUIT => "SIGQUIT",
-                _ => "SIGTERM",
-            };
-            return Err(Leave {
-                way: Way::Failed,
-                line: format!("[detached from {}: {name}]", self.session_label()),
-                code: ExitCode::SUCCESS,
-            });
-        }
+        self.signalled()?;
         if term::RESIZED.swap(false, std::sync::atomic::Ordering::AcqRel) {
             self.size = term::size();
             self.writer.forget();
@@ -431,7 +596,7 @@ impl App {
             Ok(bytes) if !bytes.is_empty() => self.typed(&bytes)?,
             Ok(_) => {}
             Err(_) => {
-                return Err(Leave { way: Way::Failed, line: String::new(), code: ExitCode::FAILURE });
+                return Err(Leave { way: Way::Failed, line: String::new(), code: ExitCode::FAILURE, lost: false });
             }
         }
         while let Some(wake) = self.wake.as_ref().and_then(|rx| rx.try_recv().ok()) {
@@ -451,17 +616,33 @@ impl App {
         if self.dirty && may_fetch && matches!(self.mode, Mode::Copy) {
             self.copy_refresh()?;
         }
+        let (flags, other) = self.keyboard();
+        self.writer.keyboard(flags, other);
         if self.redraw {
             self.redraw = false;
             self.draw()?;
         }
         if self.writer.flush().is_err() {
-            return Err(Leave { way: Way::Failed, line: String::new(), code: ExitCode::FAILURE });
+            return Err(Leave { way: Way::Failed, line: String::new(), code: ExitCode::FAILURE, lost: false });
         }
         if self.drew_once && !self.writer.busy() && self.faults.is("attach-crash") {
             panic!("planted fault attach-crash");
         }
         Ok(())
+    }
+
+    /// The keyboard mode the terminal should have now: the one the shown pane's program asked for, and none on the
+    /// client's own screens, which read plain keys. Planted faults: `attach-keys-never` asks for none ever,
+    /// `attach-keys-always` for flags 1 all the time.
+    fn keyboard(&self) -> (u8, u8) {
+        if self.faults.is("attach-keys-never") {
+            return (0, 0);
+        }
+        if self.faults.is("attach-keys-always") {
+            return (1, 0);
+        }
+        let shown = self.snapshot.as_ref().filter(|_| matches!(self.mode, Mode::Pane));
+        shown.and_then(|snapshot| snapshot.keyboard).map_or((0, 0), |asked| (asked.kitty, asked.modify_other_keys))
     }
 
     fn fetch(&mut self) -> Result<(), Leave> {
@@ -500,6 +681,7 @@ impl App {
                 way: Way::Left,
                 line: format!("[detached from {}: another client attached with -d]", self.session_label()),
                 code: ExitCode::SUCCESS,
+                lost: false,
             });
         }
         let name = group.name.clone().unwrap_or_else(|| format!("({})", group.focus));
@@ -559,6 +741,10 @@ impl App {
     fn typed(&mut self, bytes: &[u8]) -> Result<(), Leave> {
         match self.mode {
             Mode::Keys => {
+                // Letting go of the key that opened it does not close it.
+                if keys::plain(bytes).is_empty() {
+                    return Ok(());
+                }
                 self.mode = Mode::Pane;
                 self.writer.forget();
                 self.redraw = true;
@@ -570,7 +756,7 @@ impl App {
                 {
                     let _ = self.client.input(&pane, bytes);
                 }
-                for choice in keys::choices(bytes) {
+                for choice in keys::choices(&keys::plain(bytes)) {
                     self.picked(choice)?;
                     if !matches!(self.mode, Mode::Picker { .. }) {
                         break;
@@ -579,10 +765,8 @@ impl App {
                 Ok(())
             }
             Mode::Pane => {
-                for action in self.keys.feed(bytes) {
-                    self.act(action)?;
-                }
-                Ok(())
+                let actions = self.keys.feed(bytes);
+                self.act_all(actions)
             }
             Mode::Copy => self.copy_typed(bytes),
         }
@@ -657,7 +841,7 @@ impl App {
         {
             let _ = self.client.input(&pane, bytes);
         }
-        let keys = copy::keys(bytes);
+        let keys = copy::keys(&keys::plain(bytes));
         for (at, (key, raw)) in keys.iter().enumerate() {
             let (key, raw) = (*key, raw.as_slice());
             // The keys after one that left copy mode are the pane's again.
@@ -710,6 +894,7 @@ impl App {
             Action::Send(bytes) => {
                 let Some(pane) = self.shown_pane() else { return Ok(()) };
                 let modes = self.snapshot.as_ref().map_or(0, |s| s.modes);
+                let typed = Action::Send(bytes.clone());
                 let bytes = if modes & MODE_MOUSE_REPORT != 0 {
                     let (rows, offset) = self.area();
                     keys::mouse_to_pane(&bytes, offset, rows)
@@ -717,12 +902,14 @@ impl App {
                     bytes
                 };
                 for chunk in bytes.chunks(60_000) {
-                    if let Err(error) = self.client.input(&pane, chunk)
-                        && error.code == "transport_error"
-                    {
-                        return Err(self.lost(&error));
-                    }
+                    let Err(error) = self.client.input(&pane, chunk) else { continue };
+                    // A server about to be replaced has already given its terminals up and takes no input, so a
+                    // refusal is kept as well; without a new build soon after, it is forgotten.
+                    self.unsent.retain(|(at, _)| at.elapsed() < BACK_WAIT * 2);
+                    self.unsent.push((Instant::now(), typed));
+                    return if error.code == "transport_error" { Err(self.lost(&error)) } else { Ok(()) };
                 }
+                self.unsent.clear();
                 Ok(())
             }
             Action::Prefixed | Action::Nothing => {
@@ -733,6 +920,7 @@ impl App {
                 way: Way::Left,
                 line: format!("[detached from {}]", self.session_label()),
                 code: ExitCode::SUCCESS,
+                lost: false,
             }),
             Action::Picker => {
                 self.mode = Mode::Picker { only: None, pick: 0, first: false };
@@ -780,7 +968,7 @@ impl App {
             }
             Choice::Close if first => {
                 let line = if self.members.is_empty() { String::new() } else { format!("[detached from {}]", self.session_label()) };
-                return Err(Leave { way: Way::Left, line, code: ExitCode::SUCCESS });
+                return Err(Leave { way: Way::Left, line, code: ExitCode::SUCCESS, lost: false });
             }
             Choice::Close => {
                 self.mode = Mode::Pane;
@@ -1001,7 +1189,12 @@ impl App {
         if error.code == "transport_error" {
             return self.lost_line();
         }
-        Leave { way: Way::Failed, line: format!("[{}]", crate::sessions::said(error)), code: ExitCode::FAILURE }
+        Leave {
+            way: Way::Failed,
+            line: format!("[{}]", crate::sessions::said(error)),
+            code: ExitCode::FAILURE,
+            lost: false,
+        }
     }
 
     fn lost_line(&self) -> Leave {
@@ -1017,11 +1210,16 @@ impl App {
             }
             None => "[lost the session server]".into(),
         };
-        Leave { way: Way::Failed, line, code: ExitCode::FAILURE }
+        Leave { way: Way::Failed, line, code: ExitCode::FAILURE, lost: self.remote.is_none() }
     }
 
     fn ended(&self) -> Leave {
-        Leave { way: Way::Left, line: format!("[session {} ended]", self.session_label()), code: ExitCode::SUCCESS }
+        Leave {
+            way: Way::Left,
+            line: format!("[session {} ended]", self.session_label()),
+            code: ExitCode::SUCCESS,
+            lost: false,
+        }
     }
 }
 

@@ -48,6 +48,8 @@ pub struct Config {
     pub restore_save_seconds: u64,
     /// Programs started again after a restart in a pane that was running exactly one of them.
     pub restore_programs: Vec<String>,
+    /// Which coding agents come back after a restart, each through its own resume command.
+    pub restore_agents: RestoreAgents,
     /// When those programs and agents start: when the first client connects, or as the server starts.
     pub restore_when: RestoreWhen,
     /// A server update keeps the shells running (the new build takes them over); off, an update ends them unless
@@ -193,6 +195,18 @@ pub enum RestoreWhen {
     Connect,
     /// As the server starts, with no client.
     Start,
+}
+
+/// Which coding agents a restore brings back (`restore_agents`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RestoreAgents {
+    /// None.
+    Off,
+    /// Those started from Boltty.
+    Boltty,
+    /// Those too that were typed into a shell.
+    #[default]
+    Typed,
 }
 
 /// The most entries `restore_programs` holds, and the longest one.
@@ -416,56 +430,133 @@ pub struct AgentTool {
     /// Typed in a pane that ran this agent, in its folder, after a restart (`claude --continue`); without it the pane
     /// comes back as a shell. Boltty never guesses one.
     pub resume_command: Option<String>,
+    /// Typed instead when the conversation the pane had open is known, `{conversation}` standing for it
+    /// (`claude --resume {conversation}`).
+    pub resume_conversation_command: Option<String>,
+    /// Where a running agent says which conversation it has open: a file named by its process id (`{pid}`) and the
+    /// top-level field of its JSON. Both or neither.
+    pub conversation_source: Option<(String, String)>,
+}
+
+/// What stands for the conversation's id in `resume_conversation_command`.
+pub const CONVERSATION: &str = "{conversation}";
+/// Why a `resume_conversation_command` is refused.
+pub const CONVERSATION_MISSING: &str = "Write {conversation} where the conversation's id goes.";
+
+/// Whether `command` holds [`CONVERSATION`] once, as a word of its own. The planted `placeholder-not-required` takes
+/// any command.
+pub fn names_conversation(command: &str) -> bool {
+    if crate::faults::planted("placeholder-not-required") {
+        return true;
+    }
+    command.matches(CONVERSATION).count() == 1 && command.split_whitespace().any(|word| word == CONVERSATION)
 }
 
 impl AgentTool {
+    /// The file name of the program its command starts.
+    pub fn program(&self) -> Option<&str> {
+        self.command.split_whitespace().next()?.rsplit('/').next()
+    }
+
+    /// What the command that brings this agent back usually is, for a button that writes it when the user presses it:
+    /// for the folder's latest conversation, or with `own` for the one a pane had open. Only for an agent whose
+    /// command is that one program, with its path if it has one: Boltty does not know what other flags or a wrapper
+    /// need. Never used without that press.
+    pub fn usual_resume(&self, own: bool) -> Option<String> {
+        // The planted `fill-for-any-command` knows one for every command.
+        let any = crate::faults::planted("fill-for-any-command");
+        if self.command.contains(char::is_whitespace) && !any {
+            return None;
+        }
+        let words = match (self.program()?, own) {
+            ("claude", false) | ("pi", false) => "--continue",
+            ("claude", true) => "--resume {conversation}",
+            ("pi", true) => "--session {conversation}",
+            ("codex", false) => "resume --last",
+            (_, false) if any => "--continue",
+            _ => return None,
+        };
+        Some(format!("{} {words}", self.command))
+    }
+
+    /// Whether the agent is one that has no way to tell which conversation it has open.
+    pub fn keeps_its_conversation(&self) -> bool {
+        self.conversation_source.is_none() && matches!(self.program(), Some("codex" | "agy"))
+    }
+
+    /// The file and field that name a running agent's conversation: the entry's own, else what is known of `claude`.
+    pub fn conversation_source(&self) -> Option<(&str, &str)> {
+        if let Some((file, field)) = &self.conversation_source {
+            return Some((file, field));
+        }
+        (self.program() == Some("claude")).then_some(("~/.claude/sessions/{pid}.json", "sessionId"))
+    }
+
     /// `acp_command` as the program and its arguments, split as a shell splits words: on blanks, with 'single' and
     /// "double" quotes and backslash escapes, and nothing expanded. None without one, or when a quote is not closed.
     pub fn acp_argv(&self) -> Option<Vec<String>> {
-        let command = self.acp_command.as_deref()?;
-        let (mut words, mut word, mut started) = (Vec::new(), String::new(), false);
-        let mut chars = command.chars();
-        while let Some(c) = chars.next() {
-            match c {
-                ' ' | '\t' => {
-                    if started {
-                        words.push(std::mem::take(&mut word));
-                        started = false;
-                    }
-                }
-                '\'' => {
-                    started = true;
-                    loop {
-                        match chars.next()? {
-                            '\'' => break,
-                            c => word.push(c),
-                        }
-                    }
-                }
-                '"' => {
-                    started = true;
-                    loop {
-                        match chars.next()? {
-                            '"' => break,
-                            '\\' => word.push(chars.next()?),
-                            c => word.push(c),
-                        }
-                    }
-                }
-                '\\' => {
-                    started = true;
-                    word.push(chars.next()?);
-                }
-                c => {
-                    started = true;
-                    word.push(c);
+        shell_words(self.acp_command.as_deref()?)
+    }
+}
+
+/// `command` split into words as [`AgentTool::acp_argv`] says; None for none, or when a quote is not closed.
+pub fn shell_words(command: &str) -> Option<Vec<String>> {
+    let (mut words, mut word, mut started) = (Vec::new(), String::new(), false);
+    let mut chars = command.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            ' ' | '\t' => {
+                if started {
+                    words.push(std::mem::take(&mut word));
+                    started = false;
                 }
             }
+            '\'' => {
+                started = true;
+                loop {
+                    match chars.next()? {
+                        '\'' => break,
+                        c => word.push(c),
+                    }
+                }
+            }
+            '"' => {
+                started = true;
+                loop {
+                    match chars.next()? {
+                        '"' => break,
+                        '\\' => word.push(chars.next()?),
+                        c => word.push(c),
+                    }
+                }
+            }
+            '\\' => {
+                started = true;
+                word.push(chars.next()?);
+            }
+            c => {
+                started = true;
+                word.push(c);
+            }
         }
-        if started {
-            words.push(word);
-        }
-        (!words.is_empty()).then_some(words)
+    }
+    if started {
+        words.push(word);
+    }
+    (!words.is_empty()).then_some(words)
+}
+
+#[cfg(test)]
+#[test]
+fn only_a_known_program_alone_has_a_usual_resume_command() {
+    let tool = |command: &str| AgentTool { command: command.into(), ..AgentTool::default() };
+    let usual = |command: &str| (tool(command).usual_resume(false), tool(command).usual_resume(true));
+    let some = |text: &str| Some(text.to_owned());
+    assert_eq!(usual("claude"), (some("claude --continue"), some("claude --resume {conversation}")));
+    assert_eq!(usual("/opt/pi"), (some("/opt/pi --continue"), some("/opt/pi --session {conversation}")));
+    assert_eq!(usual("codex"), (some("codex resume --last"), None));
+    for other in ["claude --model x", "claude-work", "agy", "env claude"] {
+        assert_eq!(usual(other), (None, None), "{other}");
     }
 }
 
@@ -484,7 +575,7 @@ fn acp_commands_split_into_words() {
 pub fn default_agents() -> Vec<AgentTool> {
     [("Claude Code", "claude"), ("Codex", "codex"), ("Pi", "pi")]
         .into_iter()
-        .map(|(name, command)| AgentTool { name: name.into(), command: command.into(), acp_command: None, resume_command: None })
+        .map(|(name, command)| AgentTool { name: name.into(), command: command.into(), ..AgentTool::default() })
         .collect()
 }
 
@@ -541,6 +632,7 @@ impl Default for Config {
             restore_scrollback_lines: 2_000,
             restore_save_seconds: 30,
             restore_programs: Vec::new(),
+            restore_agents: RestoreAgents::Typed,
             restore_when: RestoreWhen::Connect,
             keep_shells_on_upgrade: true,
             opacity: 0.94,
@@ -966,6 +1058,14 @@ impl Config {
                     }
                     config.restore_programs = programs;
                 }
+                "restore_agents" => {
+                    config.restore_agents = match value.as_str() {
+                        Some("off") => RestoreAgents::Off,
+                        Some("boltty") => RestoreAgents::Boltty,
+                        Some("typed") => RestoreAgents::Typed,
+                        _ => return Err("restore_agents must be \"off\" (no agent comes back), \"boltty\" (only those started from Boltty) or \"typed\" (also those you typed)".into()),
+                    };
+                }
                 "restore_when" => {
                     config.restore_when = match value.as_str() {
                         Some("connect") => RestoreWhen::Connect,
@@ -1218,11 +1318,29 @@ impl Config {
                         // A field Boltty does not read is ignored and named in the unknown-keys notice
                         // ([`crate::unknown_keys`]), like an unknown setting (Y86 A); the entry still applies.
                         let entry = item.as_object().filter(|o| o.contains_key("name") && o.contains_key("command"))
-                            .ok_or("each agents entry must have \"name\" and \"command\", and may have \"acp_command\" (the command that starts it over the Agent Client Protocol) and \"resume_command\" (the command that resumes it after a restart)")?;
+                            .ok_or("each agents entry must have \"name\" and \"command\", and may have \"acp_command\" (the command that starts it over the Agent Client Protocol) \"resume_command\" (the command that resumes it after a restart) and \"resume_conversation_command\" (the same for the conversation a pane had open)")?;
                         let text = |field: &str, most: usize| entry[field].as_str().map(str::trim).filter(|t| !t.is_empty() && t.len() <= most && !t.chars().any(char::is_control))
                             .map(str::to_owned).ok_or_else(|| format!("agents {field} must be a nonempty string of at most {most} bytes without controls"));
                         let acp_command = entry.contains_key("acp_command").then(|| text("acp_command", 4096)).transpose()?;
                         let resume_command = entry.contains_key("resume_command").then(|| text("resume_command", 256)).transpose()?;
+                        let resume_conversation_command = entry
+                            .contains_key("resume_conversation_command")
+                            .then(|| text("resume_conversation_command", 256))
+                            .transpose()?;
+                        if resume_conversation_command.as_deref().is_some_and(|command| !names_conversation(command)) {
+                            return Err(format!("agents resume_conversation_command: {CONVERSATION_MISSING}"));
+                        }
+                        let conversation_source = match (entry.contains_key("conversation_file"), entry.contains_key("conversation_field")) {
+                            (false, false) => None,
+                            (true, true) => {
+                                let file = text("conversation_file", 4096)?;
+                                if !(file.starts_with('/') || file.starts_with("~/")) || !file.contains("{pid}") {
+                                    return Err("agents conversation_file must be an absolute path (or one from ~/) that holds {pid}".into());
+                                }
+                                Some((file, text("conversation_field", 256)?))
+                            }
+                            _ => return Err("agents conversation_file and conversation_field go together".into()),
+                        };
                         let mut command = text("command", 256)?;
                         // The planted fault `agents-prompt-key-ok` takes a prompt for the agent from its entry and
                         // adds it to the agent's command line.
@@ -1231,7 +1349,7 @@ impl Config {
                         {
                             command = format!("{command} {flag} '{}'", prompt.replace('\'', "'\\''"));
                         }
-                        agents.push(AgentTool { name: text("name", 256)?, command, acp_command, resume_command });
+                        agents.push(AgentTool { name: text("name", 256)?, command, acp_command, resume_command, resume_conversation_command, conversation_source });
                     }
                     config.agents = agents;
                 }
@@ -1591,6 +1709,7 @@ pub const DEFAULTS: &[SettingDefault] = {
         setting("restore_scrollback_lines", Whole(2_000), Range::Whole(0, 10_000)),
         setting("restore_save_seconds", Whole(30), Range::Whole(5, 600)),
         setting("restore_programs", List(&[]), Free),
+        setting("restore_agents", Text("typed"), Choices(&["off", "boltty", "typed"])),
         setting("restore_when", Text("connect"), Choices(&["connect", "start"])),
         // Sessions, Windows
         setting("window_tabs", Text("own"), Choices(&["own", "all"])),

@@ -468,12 +468,16 @@ class Window:
 
     def shown_tab(self):
         """The tab the window shows: the one whose side row or title-bar tab is checked."""
-        boxes = self.tab_boxes()
-        for c in self.controls():
-            if c.get("checked") and (c.get("group") == "side-tabs" or c.get("kind") == "tab"):
-                for tab, box in boxes.items():
-                    if box == c["box"]:
-                        return tab
+        # The rows and the controls are read one after the other: while rows move, the two do not match.
+        end = time.monotonic() + 2
+        while time.monotonic() < end:
+            boxes = self.tab_boxes()
+            for c in self.controls():
+                if c.get("checked") and (c.get("group") == "side-tabs" or c.get("kind") == "tab"):
+                    for tab, box in boxes.items():
+                        if box == c["box"]:
+                            return tab
+            time.sleep(0.05)
         raise Fail("no tab is drawn as the current one")
 
     def pane_focused(self, pane):

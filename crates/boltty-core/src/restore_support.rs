@@ -18,21 +18,56 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::{CoreError, Engine, ai_help::ai_store, error};
+use super::{CoreError, Engine, Value, ai_help::ai_store, error};
 
 /// What the restore keeps of a pane besides its output.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PaneFacts {
+    /// The folder the shell reported, else that of its foreground process.
     pub cwd: Option<String>,
     pub rows: usize,
     pub cols: usize,
     /// The command running in the pane, masked: the running block's command line as the shell integration reported
     /// it, else the foreground program's arguments; None while the shell waits at its prompt.
     pub command: Option<String>,
-    /// The agent tool the pane was opened for (an owner named it), if any.
+    /// That command as it is, for telling which program it starts: it may hold a secret, so it stays in memory. It is
+    /// there also while `command` is not, because the stored secrets are not known yet.
+    pub line: Option<String>,
+    /// The names of the program that has the terminal, when `command` came from it rather than from the shell
+    /// integration (a script run by an interpreter is also named by its own file).
+    pub programs: Vec<String>,
+    /// The pid and start time of the program that has the terminal, also when a prompt mark says the shell waits: any
+    /// text a program shows can hold such a mark.
+    pub process: Option<(u32, u64)>,
+    /// The agent tool the pane was opened for (an owner named it), if any; it stays after the agent has quit.
     pub agent: Option<String>,
     /// The pane runs its agent over the Agent Client Protocol (drawn as Blocks).
     pub acp: bool,
+}
+
+/// The line that runs in a pane, for the user to keep: unmasked, so it never leaves the server but to the owner.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RunningLine {
+    /// As the shell reported it.
+    Typed(String),
+    /// The running program's arguments, all of them, where no shell reported the line.
+    Arguments(Vec<String>),
+}
+
+/// Answers `restore_program_check` for a pane: the restore's, which knows the settings.
+type ProgramCheck = Box<dyn Fn(&str) -> Result<Value, CoreError> + Send + Sync>;
+static PROGRAM_CHECK: OnceLock<ProgramCheck> = OnceLock::new();
+
+/// Sets what answers `restore_program_check` (one server per process).
+pub fn on_program_check(answer: ProgramCheck) {
+    let _ = PROGRAM_CHECK.set(answer);
+}
+
+/// `restore_program_check`: whether the command running in pane `tab_id` can go on `restore_programs`, as
+/// `{command, reason}`.
+pub(super) fn program_check(tab_id: &str) -> Result<Value, CoreError> {
+    let answer = PROGRAM_CHECK.get().ok_or_else(|| error("unavailable", "this server restores nothing"))?;
+    answer(tab_id)
 }
 
 /// Removes every control character (C0, DEL, C1) but the line breaks, and the bidirectional controls: what is left
@@ -100,6 +135,18 @@ pub(super) fn before_stop(engine: &Engine) {
     }
 }
 
+/// What holds the id of the conversation a restored pane had open, in the environment of that pane's shell only.
+pub const CONVERSATION_VARIABLE: &str = "BOLTTY_CONVERSATION";
+/// The conversations given to panes whose shell has not started yet, by pane id (one server per process).
+static CONVERSATIONS: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+
+/// The variable for the program pane `tab_id` starts now, when a conversation was given to it: once, so what the pane
+/// starts later does not have it.
+pub(super) fn conversation_for(tab_id: &str) -> Option<(String, String)> {
+    let id = CONVERSATIONS.lock().unwrap().as_mut()?.remove(tab_id)?;
+    Some((CONVERSATION_VARIABLE.to_owned(), id))
+}
+
 /// Each open pane's restore id, by its pane id (one server per process).
 static RESTORE_IDS: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
 
@@ -153,37 +200,118 @@ impl Engine {
     }
 
     /// The facts the restore keeps of pane `tab_id`.
-    pub fn pane_facts(&self, tab_id: &str) -> Result<PaneFacts, CoreError> {
+    /// With `fresh` who has the terminal is looked up now, for a save; a look may give an answer a few seconds old.
+    pub fn pane_facts(&self, tab_id: &str, fresh: bool) -> Result<PaneFacts, CoreError> {
         let tab = self.tab(tab_id, true)?;
+        let front = tab.process.lock().unwrap().as_ref().map(|process| process.front(fresh));
+        let leader = front.as_ref().and_then(|front| front.leader);
         let (cwd, (rows, cols), waiting, running) = {
             let terminal = tab.terminal.lock().unwrap();
             let running = terminal.running_command().map(str::to_owned);
-            (terminal.cwd(), (terminal.size.0, terminal.size.1), terminal.prompt_waiting(), running)
+            // A program that its command started, that was there before the mark that ended the command and still has
+            // the terminal, has not ended: the mark was in text it showed. A shell inside the shell was there before
+            // the command, and what a prompt runs came after it. Process times are 10 ms apart at best. (The planted `prompt-mark-ends-agent` believes the mark.)
+            let still = leader
+                .filter(|_| terminal.prompt_waiting() && !crate::faults::planted("prompt-mark-ends-agent"))
+                .and_then(|(_, start)| crate::platform::started_unix_ms(start))
+                .zip(terminal.last_command())
+                .filter(|(started, (_, ran))| (ran.start - 20..ran.end).contains(started))
+                .map(|(_, (command, _))| command.to_owned());
+            let waiting = terminal.prompt_waiting() && still.is_none();
+            (terminal.cwd(), (terminal.size.0, terminal.size.1), waiting, still.or(running))
         };
+        let cwd = cwd.or_else(|| tab.process.lock().unwrap().as_ref()?.looked_cwd(fresh));
+        let mut programs = Vec::new();
         let command = if waiting {
             None
         } else {
             running.filter(|command| !command.trim().is_empty()).or_else(|| {
                 let guard = tab.process.lock().unwrap();
                 let process = guard.as_ref()?;
-                let foreground = process.foreground()?;
-                let members = process.session_members().ok()?;
-                let member = members.into_iter().find(|member| member.pid == foreground.pid)?;
-                Some(member.argv.join(" "))
+                if let Some(own) = front.as_ref().and_then(|front| front.own.clone()) {
+                    let argv = crate::platform::process_arguments(own.pid)?;
+                    programs = own.names;
+                    let short = argv.iter().take(8).map(|arg| arg.chars().take(256).collect::<String>());
+                    return Some(short.collect::<Vec<_>>().join(" "));
+                }
+                let foreground = process.foreground_command(fresh)?;
+                programs = foreground.names;
+                Some(foreground.argv.join(" "))
             })
         };
+        let line = command.as_ref().map(|command| plain_text(command.trim())).filter(|command| !command.is_empty());
         // Masked like everything else that reaches the state file: a command line may hold a secret.
         let command = command
             .and_then(|command| super::masking::saving(|| self.0.1.policy.text(command.trim(), true)).ok())
             .map(|command| plain_text(command.trim())).filter(|command| !command.is_empty());
+        let process = leader.or_else(|| {
+            let own = front?.own?;
+            Some((u32::try_from(own.pid).ok()?, own.start))
+        });
         let agent = tab.agent_tool.lock().unwrap().clone();
         let acp = tab.agent.lock().unwrap().is_some();
-        Ok(PaneFacts { cwd, rows, cols, command, agent, acp })
+        Ok(PaneFacts { cwd, rows, cols, command, line, programs, process, agent, acp })
     }
 
     /// Whether masked text is held back until the stored secrets are known: nothing of the panes can be saved now.
     pub fn secrets_held(&self) -> bool {
         self.0.1.policy.held().is_some()
+    }
+
+    /// The line that runs in pane `tab_id`, whole and as it is: [`Engine::pane_facts`] has it cut when it comes from a
+    /// program's arguments. None while the shell waits at its prompt.
+    pub fn running_line(&self, tab_id: &str) -> Option<RunningLine> {
+        let tab = self.tab(tab_id, true).ok()?;
+        let typed = tab.terminal.lock().unwrap().running_command().map(str::to_owned);
+        if let Some(line) = typed.filter(|line| !line.trim().is_empty()) {
+            return Some(RunningLine::Typed(line.trim().to_owned()));
+        }
+        let guard = tab.process.lock().unwrap();
+        let process = guard.as_ref()?;
+        let program = process.own_program().or_else(|| process.foreground())?;
+        crate::platform::process_arguments(program.pid).map(RunningLine::Arguments)
+    }
+
+    /// Gives pane `tab_id` the conversation `id`: the shell it starts next has it in [`CONVERSATION_VARIABLE`].
+    pub fn give_conversation(&self, tab_id: &str, id: &str) {
+        CONVERSATIONS.lock().unwrap().get_or_insert_with(HashMap::new).insert(tab_id.to_owned(), id.to_owned());
+    }
+
+    /// Whether a program in pane `tab_id` reported how to start it again (OSC 7577).
+    pub fn has_reports(&self, tab_id: &str) -> bool {
+        self.tab(tab_id, true).is_ok_and(|tab| !tab.reports.lock().unwrap().is_empty())
+    }
+
+    /// What the last of `processes` that reported said about starting it again; see [`crate::program_resume`].
+    pub fn reported(&self, tab_id: &str, processes: &[(u32, u64)]) -> Option<crate::program_resume::Said> {
+        self.tab(tab_id, true).ok()?.reports.lock().unwrap().said(processes).cloned()
+    }
+
+    /// The token of pane `tab_id`'s programs: only for the planted `token-saved`.
+    pub fn planted_token(&self, tab_id: &str) -> Option<String> {
+        self.tab(tab_id, true).ok()?.reports.lock().unwrap().variable().map(|(_, token)| token)
+    }
+
+    /// For the handover sample: a pane with a report.
+    #[cfg(test)]
+    pub(crate) fn handover_sample_report(&self, tab_id: &str) {
+        *self.tab(tab_id, true).unwrap().reports.lock().unwrap() = crate::program_resume::Reports::sample();
+    }
+
+    /// The processes that may be the agent in pane `tab_id`, by pid and start time: the innermost one that has the
+    /// terminal, then its parents up to the leader of its process group.
+    pub fn foreground_chain(&self, tab_id: &str) -> Vec<(u32, u64)> {
+        let Ok(tab) = self.tab(tab_id, true) else { return Vec::new() };
+        let process = tab.process.lock().unwrap();
+        process.as_ref().map(|process| process.foreground_chain()).unwrap_or_default()
+    }
+
+    /// The names of the program that has pane `tab_id`'s terminal, the innermost of its process group: empty while
+    /// nobody has it.
+    pub fn foreground_names(&self, tab_id: &str) -> Vec<String> {
+        let Ok(tab) = self.tab(tab_id, true) else { return Vec::new() };
+        let process = tab.process.lock().unwrap();
+        process.as_ref().and_then(|process| process.foreground()).map(|foreground| foreground.names).unwrap_or_default()
     }
 
     /// How many rows pane `tab_id`'s history holds now: fewer than before means it was cleared.
@@ -201,6 +329,11 @@ impl Engine {
         Ok(terminal.history_size())
     }
 
+    /// When pane `tab_id` last had input; None before the first since its shell started.
+    pub fn last_input(&self, tab_id: &str) -> Option<Instant> {
+        *self.tab(tab_id, true).ok()?.last_input.lock().unwrap()
+    }
+
     /// When pane `tab_id` last had output.
     pub fn last_output(&self, tab_id: &str) -> Result<Instant, CoreError> {
         Ok(*self.tab(tab_id, true)?.last_output.lock().unwrap())
@@ -209,6 +342,12 @@ impl Engine {
     /// Pane `tab_id`'s output to save, masked, at most `max_lines` logical lines and `max_bytes` bytes: None while a
     /// full-screen program shows (its screen is never saved, and what was saved before stays). The empty prompt the
     /// shell waits at is left out.
+    ///
+    /// The masker hides the end of a text that may go on into a secret. A line above the shell's own prompt cannot go
+    /// on, so it is masked with its line end; everything else keeps that guard.
+    ///
+    /// The planted `last-line-undecided` leaves the line end out; `any-mark-finishes` takes every prompt mark for the
+    /// shell's; `open-text-finished` drops the guard at the cursor.
     ///
     /// The planted `unmasked-save` saves the text as printed; `rows-masked-one-by-one` masks each row alone, so a
     /// secret wrapped over two rows is not found.
@@ -233,7 +372,15 @@ impl Engine {
             rows.truncate(row);
             wraps.truncate(row);
         }
-        let cursor = cursor.filter(|(row, _)| *row < rows.len());
+        let cursor = cursor.filter(|(row, _)| *row < rows.len() && !crate::faults::planted("open-text-finished"));
+        // Asked after the text was read: a program that printed it and has ended since adds nothing to it.
+        let at_prompt = || tab.process.lock().unwrap().as_ref().is_some_and(|process| process.shell_edits_line());
+        let finished = waiting && (crate::faults::planted("any-mark-finishes") || at_prompt());
+        if finished && !crate::faults::planted("last-line-undecided") {
+            // An empty row under the last line gives the masker its line end; it is dropped below.
+            rows.push(String::new());
+            wraps.push(false);
+        }
         if crate::faults::planted("rows-masked-one-by-one") {
             let alone = vec![false; rows.len()];
             for row in rows.iter_mut() {
@@ -254,6 +401,8 @@ impl Engine {
             lines.pop();
         }
         let lines: Vec<String> = keep_last(lines, max_lines, max_bytes).into_iter().map(|line| plain_text(&line)).collect();
+        #[cfg(feature = "control-faults")]
+        hold_save();
         Ok(Some(lines.join("\n")))
     }
 
@@ -340,9 +489,26 @@ impl Engine {
     }
 }
 
+/// Holds a save whose text is read, so a gate can print into the pane before the save ends: when the file
+/// BOLTTY_GATE_SAVE_HOLD names exists, it is renamed to `<file>.held`, and the save goes on once that is gone (10 s at
+/// most).
+#[cfg(feature = "control-faults")]
+fn hold_save() {
+    let Some(path) = std::env::var_os("BOLTTY_GATE_SAVE_HOLD").map(std::path::PathBuf::from) else { return };
+    let held = path.with_extension("held");
+    if std::fs::rename(&path, &held).is_err() {
+        return;
+    }
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while held.exists() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn wrapped_rows_join_and_padding_goes() {
@@ -363,5 +529,44 @@ mod tests {
     #[test]
     fn control_characters_never_survive() {
         assert_eq!(plain_text("a\x1b]52;c;aGk=\x07b\u{9b}31mc\u{202e}d\r\ne"), "a]52;c;aGk=b31mcd\ne");
+    }
+
+    /// The first program of a pipeline ends while the rest still has the terminal: a look right after it names it no
+    /// more, also when one just before it did. The shell reports no commands.
+    #[test]
+    fn a_program_that_ended_is_not_named_again() {
+        struct Session(Engine);
+        impl Drop for Session {
+            fn drop(&mut self) {
+                self.0.shutdown();
+            }
+        }
+        let session = Session(Engine::new());
+        let engine = &session.0;
+        let opened = engine.request("open_tab", &json!({"rows": 8, "cols": 80, "allow_agent": true}), true).unwrap();
+        let tab = opened["tab_id"].as_str().unwrap();
+        let shell = json!({"tab_id": tab, "argv": ["bash", "--norc", "--noprofile", "-i"], "cwd": "/"});
+        engine.request("run", &shell, true).unwrap();
+        let command = || engine.pane_facts(tab, false).unwrap().command;
+        let until = |wanted: Option<&str>| {
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while command().as_deref() != wanted {
+                assert!(Instant::now() < deadline, "{:?}, want {wanted:?}", command());
+                thread::sleep(Duration::from_millis(20));
+            }
+        };
+        // A busy machine can take so long that a kept answer would have run out by itself: that try proves nothing.
+        for _ in 0..5 {
+            engine.input(tab, b"sleep 0.5 | sleep 3\r").unwrap();
+            until(Some("sleep 0.5"));
+            let seen = Instant::now();
+            // Its end is due 500 ms after its start, which was before `seen`.
+            thread::sleep(Duration::from_millis(700));
+            let after = command();
+            if seen.elapsed() < Duration::from_millis(950) {
+                assert_eq!(after, None);
+                return;
+            }
+        }
     }
 }

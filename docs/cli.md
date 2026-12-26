@@ -43,7 +43,7 @@ boltty-cli [--instance NAME] COMMAND ...
 boltty-cli server status [--socket PATH]
 boltty-cli server start [--socket PATH]
 boltty-cli server stop [--socket PATH]
-boltty-cli server restart [--end-shells] [--socket PATH]
+boltty-cli server restart [--end-shells] [--drop-runs] [--socket PATH]
 boltty-cli server reset [--socket PATH]
 boltty-cli instance list [--json]
 boltty-cli instance new NAME [--profile full|light]
@@ -56,11 +56,12 @@ boltty-cli windows move SESSION ID|new
 boltty-cli windows merge ID
 boltty-cli windows end ID
 boltty-cli connect HOST [SESSION]
-boltty-cli update-server [--end-shells] [--socket PATH]
+boltty-cli update-server [--end-shells] [--drop-runs] [--socket PATH]
 boltty-cli attach [NAME] [-d] [--socket PATH]
-boltty-cli new [-d] [-s NAME] [--title TITLE] [-c DIR] [--window ID] [-- COMMAND...]
+boltty-cli new [-d] [-s NAME] [--title TITLE] [-c DIR] [--size WxH] [--window ID] [-- COMMAND...]
 boltty-cli has NAME
 boltty-cli ls [--json]
+boltty-cli value NAME KEY [VALUE]
 boltty-cli rename OLD NEW
 boltty-cli kill NAME
 boltty-cli detach NAME
@@ -70,8 +71,8 @@ boltty-cli wait NAME (--exit | --input) [--timeout S]
 boltty-cli close PANE
 boltty-cli switch NAME
 boltty-cli access
-boltty-cli run SESSION [--new] [-c DIR] [-t SECONDS] [--no-wait] (-- COMMAND [ARG...] | -)
-boltty-cli run --result SESSION
+boltty-cli run SESSION [--new [--size WxH]] [-c DIR] [-t SECONDS] [--no-wait] (-- COMMAND [ARG...] | -)
+boltty-cli run --result SESSION [ID]
 boltty-cli history [path|list|search|show|export|delete|clear]
 boltty-cli agent [--tab] NAME [DIR]
 boltty-cli mcp [--socket PATH] [--config PATH] [--post-ai]
@@ -111,7 +112,7 @@ HOST must not be empty, must not start with `-`, and must not hold a space or a 
 
 ### update-server
 
-`update-server [--end-shells] [--socket PATH]` moves a running session server to the `boltty-server` installed now, and
+`update-server [--end-shells] [--drop-runs] [--socket PATH]` moves a running session server to the `boltty-server` installed now, and
 keeps its shells. The server replaces itself in its own process, so its pid, its shells and the programs in them, their
 screens and history, and the recent events all stay. Windows reconnect by themselves. It prints `The session server
 runs VERSION. N shells kept running.` When no server runs it says so and exits 0.
@@ -120,6 +121,14 @@ runs VERSION. N shells kept running.` When no server runs it says so and exits 0
   and the reason is printed.
 - An update is refused while a coding agent runs in Blocks view, since its connection cannot be carried. Update between
   its turns.
+- Commands started by [`run`](#run) go on: the one that goes keeps going, the ones that wait their turn start on the new
+  build, and every `run` that waits for one gets its output and exit status. `--end-shells` ends the ones that go.
+- A server from before 2.7 cannot hand such commands over. While there are any, `update-server`, `server restart` and the
+  window's update change nothing and say how many and in which sessions: `3 commands started by run have not ended
+  (build: 1 running, 1 waiting; main: 1 running). Nothing changed. Wait for them or interrupt them, then try again.`
+  `--drop-runs` goes ahead: a command that runs goes on without its result and its log record, and those that wait never
+  start. A window that was open before the upgrade is still the old program and does not look, so update with the new
+  `boltty-cli` or a new window. A command that starts between the look and the update is lost.
 - A server from before 2.1 cannot keep its shells. `--end-shells` restarts it instead.
 - With `keep_shells_on_upgrade` off, the command says how many shells would end, what comes back, and `Nothing was
   changed. To go ahead: boltty-cli update-server --end-shells`. With `--end-shells` the panes come back as after any
@@ -144,6 +153,9 @@ detaches the other clients of the session first. The keys, the prefix and the la
 - Inside one of the server's panes it does not nest. It switches that pane's window to the session, as `switch NAME`
   does, and needs a NAME there: `from inside a pane, attach needs a session name: it switches this pane's window`.
 - A config file it cannot read stops it: `the config file: ...`.
+- An update of the server (`update-server`, `server restart`) does not end it: it comes back to the same pane by itself,
+  and what you typed meanwhile is sent then. It tries for 5 seconds; a server that stopped, another one in its
+  place, or an update that ended the shells (`--end-shells`) ends it with `[lost the session server]` and exit 1. `connect HOST SESSION` does not come back.
 
 ### Session commands
 
@@ -154,13 +166,14 @@ Every one takes `--socket PATH` (before or after the command name; `attach` acce
 
 | Command | What it does |
 | --- | --- |
-| `new [-d] [-s NAME] [--title TITLE] [-c DIR] [-- COMMAND...]` | Starts a new session, in `DIR` (the current folder by default), running `COMMAND` or your shell, and prints its id. From a terminal, and without `-d`, it then attaches. With no server running it starts `boltty-server`, never a window. `--title` goes with `-s` and needs `session_names` set to `title_and_handle` |
+| `new [-d] [-s NAME] [--title TITLE] [-c DIR] [--size WxH] [-- COMMAND...]` | Starts a new session, in `DIR` (the current folder by default), running `COMMAND` or your shell, and prints its id. From a terminal, and without `-d`, it then attaches. With no server running it starts `boltty-server`, never a window. `--title` goes with `-s` and needs `session_names` set to `title_and_handle`. `--size 200x50` makes it 200 columns wide and 50 rows high until a window or a terminal shows it, 80x24 without it; each side is 1 to 1000, with at most 250000 cells |
 | `has NAME` | Exits 0 when the session exists, 1 when it does not. Never starts a server |
-| `ls [--json]` | Prints the sessions, one name per line (an unnamed session as `(ID) TITLE`), or the server's JSON with `--json`. With no server it prints nothing and exits 0 |
+| `ls [--json]` | Prints the sessions, one name per line (an unnamed session as `(ID) TITLE`), or the server's JSON with `--json`: for each session `tab_id`, `name`, `attached` (how many terminals `attach` or `connect` show it in), `program` and `cwd` (the program in the foreground of its focused pane and its folder, null when none runs), `log_folder` (null while nothing is logged) and `values`. Inside one of the server's own panes it has `tab_id` and `name` only. With no server it prints nothing and exits 0 |
+| `value NAME KEY [VALUE]` | Prints the value the session keeps under KEY, or keeps VALUE there and prints nothing. `value NAME KEY ""` takes it away; put `--` before a VALUE that starts with `-`. Exit 1 when there is none. See [Values](sessions.md#values-on-a-session) |
 | `rename OLD NEW` | Renames a session |
 | `kill NAME` | Ends every pane of the session |
 | `detach NAME` | Detaches every window showing the session. The shells keep running |
-| `send NAME [--text TEXT] [--keys KEY...]` | Types into the session's focused pane. One of `--text` and `--keys` is needed |
+| `send NAME [--text TEXT] [--keys KEY...]` | Types into the session's focused pane. One of `--text` and `--keys` is needed. During an update of the server it waits, and types once the new build is there; from inside a pane it exits 1 then |
 | `capture NAME [--history N] [--json]` | Prints the session's screen as the window shows it, masked, after `N` lines of history (0 to 100000). `--json` prints `{"history": [...], "screen": [...]}` |
 | `wait NAME (--exit | --input) [--timeout S]` | Waits until the pane's command ends and prints its exit code (`signal N` when a signal ended it), or until the program waits for input. `--timeout` takes 1 to 3600 seconds (default 30) and ends with `timed out` and exit 1 |
 | `close PANE` | Closes a pane by its id. Inside a pane it closes another pane of its session, with the rights `access` gives |
@@ -178,9 +191,9 @@ masked, on standard output, and its exit status as `run`'s own (128 + N when sig
 session whose pane has no shell: each run is that pane's program in turn, so `attach SESSION` or a window can watch it.
 
 ```text
-boltty-cli run SESSION [--new] [--tty] [-c DIR] [-t SECONDS] [--no-wait] -- COMMAND [ARG...]
-boltty-cli run SESSION [--new] [--tty] [-c DIR] [-t SECONDS] [--no-wait] -
-boltty-cli run --result SESSION
+boltty-cli run SESSION [--new [--size WxH]] [--tty] [-c DIR] [-t SECONDS] [--no-wait] -- COMMAND [ARG...]
+boltty-cli run SESSION [--new [--size WxH]] [--tty] [-c DIR] [-t SECONDS] [--no-wait] -
+boltty-cli run --result SESSION [ID]
 ```
 
 - `-- COMMAND [ARG...]` runs COMMAND as it is, with no shell. `-` reads a script from standard input (at most 1 MiB)
@@ -188,6 +201,9 @@ boltty-cli run --result SESSION
 - `--new` makes SESSION a runner session first when there is no session of that name. `run` on a session that is not
   a runner, such as one with your shell, is refused with `SESSION is a shell session; run needs a runner session
   (boltty-cli run SESSION --new makes one)` and exit 2; that shell is never touched.
+- `--size WxH` goes with `--new`: the session it makes is W columns wide and H rows high, 80x24 without it (each 1 to
+  1000, at most 250000 cells), until a window or a terminal shows it. A session that exists already keeps its size and
+  the command runs, so a script can pass the same line every time. `--size` without `--new` exits 2.
 - It runs in DIR, the current folder by default, and passes on only `PATH`, `HOME` and `LANG` from your environment;
   the server's panes add `BOLTTY_SOCKET`, `BOLTTY_INSTANCE` and `TERM`.
 - A run has no keyboard, so nothing in it may wait in a pager: it gets `TERM=dumb`, and `PAGER`, `GIT_PAGER`,
@@ -196,17 +212,26 @@ boltty-cli run --result SESSION
   (`TERM=xterm-256color` and no pager variables), for a program that needs one; a pager in it then waits for keys
   that never come.
 - Runs in one session wait their turn, in the order they came. Runs in different sessions do not wait for each other.
+- An update of the server ([update-server](#update-server)) does not disturb a run: `run` connects again by itself, for up
+  to 10 seconds, and goes on waiting. A `run` that comes while an update is on its way starts on the new build. When the
+  server ends instead, `run` prints `the session server went away; whether the command ended is not known` and exits 1;
+  it never starts the command a second time.
+- At most 256 runs wait in one session, and their words may take 16 MiB together. One more is refused, with nothing
+  queued, and exits 1.
 - `-t SECONDS` (1 to 86400) stops waiting after that long: it prints `[still running after S s; last line: TEXT;
   boltty-cli run --result SESSION]` and exits 124, and the command goes on. TEXT is the last line the run has printed
   so far, as a terminal would show it (escape sequences left out, at most 200 characters); a run that has printed
-  nothing yet gets `[still running after S s; boltty-cli run --result SESSION]`. `--no-wait` queues the run and exits 0 at once. `--result SESSION`
-  waits for the session's latest run and prints its output and status as if `run` had waited.
+  nothing yet gets `[still running after S s; boltty-cli run --result SESSION]`. `--no-wait` queues the run and exits 0 at once.
+- With `--no-wait`, and when `-t` gives up, the run's id is the one line on standard error, so a script can keep it:
+  `id=$(boltty-cli run build --no-wait -- make 2>&1)`. `--result SESSION ID` waits for that run and prints its output and
+  status as if `run` had waited, by the name the session has now. `--result SESSION` does the same for the session's latest run. The server keeps the last 16 runs of a
+  session, also through an update, until it is stopped; an id it does not have prints `no run ID in session SESSION` and exits 1.
 - At most 8 MiB of output is printed. Past that, the last line is `[output cut at 8 MiB; the whole of it is in
   FILE]`, the run's log, when the server logs (see [Logs](sessions.md#logs)).
 - A line end the pane's terminal wrote as CR LF comes out as the LF the program wrote.
 
 Exit status: the command's own; 124 on `-t`; 1 when the session does not exist (`no session named SESSION`), has no
-run (`no run in session SESSION`) or the run could not start; 2 for bad use, a script over 1 MiB, or a session that
+run (`no run in session SESSION`), the run could not start or the server went away; 2 for bad use, a script over 1 MiB, or a session that
 is not a runner. `run` needs the session server's owner: from inside a pane it exits 1 with `permission_denied`.
 
 ### Which server
@@ -258,7 +283,7 @@ The server is chosen as [Which server](#which-server) says.
 | `status` | Prints `Session server version VERSION, pid PID, N pane.` or `N panes.` | 0, or 3 when none is running |
 | `start` | Starts the server when none runs, the way a window does, and prints `Session server started (version VERSION).`; when one runs it prints `The session server is already running.` | 0 |
 | `stop` | Asks the running server to stop. Every pane ends at once. Waits until the socket is gone and the process has ended. Only the server's owner may stop it, the same check as every owner request, so a program inside one of the server's panes cannot. When the server runs as the user unit, this runs `systemctl --user stop boltty-server.service` instead | 0 |
-| `restart` | Hands the running server over to the installed build in its own process, as `update-server` does: the same pid, and every shell, screen and permission kept. Prints `Session server restarted (version VERSION). N shells kept running.` (`1 shell kept running.`). Refused, it changes nothing and exits 1: while a coding agent runs in Blocks view it prints the reason and `To end the shells and start afresh: boltty-cli server reset`; with `keep_shells_on_upgrade` off it says how many shells would end and `To go ahead: boltty-cli server restart --end-shells`. With `--end-shells` it resets. A server from before 2.1 cannot keep its shells, and `restart` says so | 0, or 1 when refused |
+| `restart` | Hands the running server over to the installed build in its own process, as `update-server` does: the same pid, and every shell, screen and permission kept. Prints `Session server restarted (version VERSION). N shells kept running.` (`1 shell kept running.`). Refused, it changes nothing and exits 1: while a coding agent runs in Blocks view it prints the reason and `To end the shells and start afresh: boltty-cli server reset`; with `keep_shells_on_upgrade` off it says how many shells would end and `To go ahead: boltty-cli server restart --end-shells`; while commands started by `run` go on a server from before 2.7 it names `--drop-runs` (see [update-server](#update-server)). With `--end-shells` it resets. A server from before 2.1 cannot keep its shells, and `restart` says so | 0, or 1 when refused |
 | `reset` | Stops it as `stop` does, then starts a new one: every shell ends, and the restore brings back what it can. When the server runs as the user unit, this runs `systemctl --user restart` of the unit. Otherwise it starts a new server the way a window does. Prints `Session server reset (version VERSION). Its shells were ended.` | 0 |
 
 When none is running, `status` and `stop` print `No session server is running.` `stop` still exits 0. `status` exits 3. `restart` and `reset` start one, and `restart` then prints `Session server started (version VERSION).` A stop that finds a server prints `Session server stopped.`

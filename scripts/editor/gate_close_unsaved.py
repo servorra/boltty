@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gates U1 to U13: a close never loses unsaved editor files (mockups/close-confirm.html, "Rules: when it asks";
+"""Gates U1 to U14: a close never loses unsaved editor files (mockups/close-confirm.html, "Rules: when it asks";
 Marc's Y135 A for the shell after exit).
 
 Usage: gate_close_unsaved.py [--app PATH] [--only U1,U2,...] [--fault NAME] [--keep]
@@ -67,6 +67,12 @@ Expected results, fixed before the run:
                      button within 2 s, the window runs, the sleep is alive, the editor still unsaved with line 1
                      starting "kept-me-7391".
 
+  U14 tab-elsewhere  the only tab leaves the window without the person at it: (a) `tab_move` over the owner API puts it
+                     in a new window; (b) a second tab, moved to a window of its own, and `windows_merge` into that
+                     one takes the first tab too. Each asks with "This window has no terminal left. Save or discard
+                     first: edit.txt."; Cancel: within 3 s a new shell in ~/HIH, the editor still unsaved, and the tab
+                     that left still in list_tabs.
+
 Test requirements for U12 only: sway, wtype, python-pywayland and wlr-protocols.
 
 Prints one "PASS Un name", "FAIL Un name: why" or "SKIP Un name: why" line per check, then PASS (exit 0) or FAIL
@@ -74,6 +80,7 @@ Prints one "PASS Un name", "FAIL Un name: why" or "SKIP Un name: why" line per c
   wm-close-unguarded U1 U8 U12    title-x-unguarded U2     side-x-unguarded U3    close-pane-unguarded U4 U8 U13
   palette-close-unguarded U5      pane-finished-unguarded U6 U7    cancel-after-exit-no-shell U6 U7
   one-question-for-all U8         other-close-asks U9      guard-follows-setting U10    saved-still-asks U11
+  exit-loses-editor U6 U7 U14     merged-window-stays U14
   files-after-command U13 (the command question comes first, or alone without the file question)
 """
 
@@ -122,6 +129,7 @@ ENDS_SECONDS = 5.0
 WINDOW_TEXT = "Save or discard first: {} {} unsaved changes."
 LAST_TEXT = "Closing this closes the window. Save or discard first: {}."
 ENDED_TEXT = "The shell ended. Save or discard first: {}."
+GONE_TEXT = "This window has no terminal left. Save or discard first: {}."
 
 NAMES = {
     "U1": "wm-close",
@@ -137,6 +145,7 @@ NAMES = {
     "U11": "saved",
     "U12": "wayland",
     "U13": "files-then-command",
+    "U14": "tab-elsewhere",
 }
 FAULTS = {
     "wm-close-unguarded": ("U1", "U8", "U12"),
@@ -151,6 +160,8 @@ FAULTS = {
     "guard-follows-setting": ("U10",),
     "saved-still-asks": ("U11",),
     "files-after-command": ("U13",),
+    "exit-loses-editor": ("U6", "U7", "U14"),
+    "merged-window-stays": ("U14",),
 }
 SLEEP_ARGV = [b"sleep", b"600"]
 COMMAND_TITLE = "Close this pane?"
@@ -714,7 +725,7 @@ def close_tab_button(w):
         rows = [
             c
             for c in w.controls()
-            if c.get("kind") == "list-row" and c.get("group") == "side-tabs"
+            if c.get("kind") == "list-row" and c.get("group") == "side-tabs" and c.get("label") == "HIH"
         ]
         if rows:
             x, y, width, height = rows[0]["box"]
@@ -1066,6 +1077,46 @@ def u13():
     check("U13", not wrong, "; ".join(wrong))
 
 
+def tab_elsewhere(w, merged):
+    """U14's step: the only tab goes to another window, by a move or by a merge."""
+    call = w.win.owner.call
+    pane = w.win.pane_of(0)
+    if merged:
+        other = call(1, "open_tab", rows=24, cols=80)["tab_id"]
+        into = call(3, "tab_move", tab_id=other, window="new")["window"]
+        before = set(w.win.panes())
+        call(3, "windows_merge", into=into)
+    else:
+        before = set(w.win.panes())
+        call(3, "tab_move", tab_id=pane, window="new")
+    wrong = w.asks(GONE_TEXT.format("edit.txt"))
+    if wrong:
+        return wrong
+    w.press("Cancel")
+    if not wait(lambda: any(w.win.cwd(new).endswith("/HIH") for new in set(w.win.panes()) - before), 3):
+        wrong.append("after Cancel no new shell in ~/HIH within 3 s")
+    if not w.unsaved() or not w.editor_shown():
+        wrong.append("after Cancel the editor is gone or no longer unsaved")
+    if pane not in w.win.panes():
+        wrong.append("the tab that left was closed")
+    return wrong
+
+
+def u14():
+    if "U14" not in chosen():
+        return
+    wrong = []
+    for merged, name in ((False, "move"), (True, "merge")):
+        w = Unsaved(config())
+        try:
+            wrong += [f"{name}: {why}" for why in tab_elsewhere(w, merged)]
+        except (Fail, KeyError, IndexError, OSError, ValueError) as error:
+            wrong.append(f"{name}: stopped: {error}")
+        finally:
+            w.close()
+    check("U14", not wrong, "; ".join(wrong))
+
+
 def u12():
     if "U12" not in chosen():
         return
@@ -1114,6 +1165,7 @@ def main():
     one("U11", config(), u11, typed=False)
     u12()
     u13()
+    u14()
     for number in chosen():
         if number not in results:
             check(number, False, "not run")

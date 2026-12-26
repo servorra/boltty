@@ -7,7 +7,7 @@
 
 use boltty_core::{layout::Axis, platform::UrlOpener};
 use boltty_state::{
-    context_menu::{self, Item, Menu},
+    context_menu::{self, Item, Menu, StartAgain},
     keys::{Action, Chord, chords_for},
     list_selection::ListKey,
 };
@@ -47,7 +47,7 @@ fn icon_of(item: Item) -> Icon {
         Item::Copy | Item::CopyCommand | Item::CopyOutput => Icon::Copy,
         Item::Paste => Icon::Paste,
         Item::SelectAll => Icon::SelectAll,
-        Item::RunAgain => Icon::RunAgain,
+        Item::RunAgain | Item::StartAgain => Icon::RunAgain,
         Item::AskAbout => Icon::Message,
         Item::Find => Icon::Search,
         Item::Compose => Icon::Edit,
@@ -89,6 +89,7 @@ impl MainWindow {
                 }
             };
         }
+        context.again = self.start_again(pane);
         self.popover.open(
             SCREEN,
             Opener::point(at, pane.to_owned()),
@@ -97,6 +98,46 @@ impl MainWindow {
             cx,
         );
         self.pane_menu.open = Some((pane.to_owned(), Menu::new(context)));
+        cx.notify();
+    }
+
+    /// Whether the command that runs in `pane` is, or can go, on Programs to start again. None when the server is too
+    /// old to say, which leaves the row out. In a remote window the list is in the host's own settings.
+    fn start_again(&self, pane: &str) -> Option<StartAgain> {
+        if self.remote_host().is_some() {
+            return Some(StartAgain { command: None, on: false, why: Some(super::remote_link::NOT_REMOTE) });
+        }
+        let answer = self.client.exchange(3, "restore_program_check", &json!({"tab_id": pane})).ok()?;
+        let mut again = StartAgain::of(&answer, &self.settings.config()?.restore_programs);
+        // The planted `greyed-program-added` greys no row.
+        if self.kit.record().faults().is("greyed-program-added") {
+            again.why = None;
+            again.command = again.command.or(Some("command".to_owned()));
+        }
+        Some(again)
+    }
+
+    /// Puts the command the menu was opened over on Programs to start again, or takes it off, and says so. The list is
+    /// read anew: the settings may have changed while the menu was open.
+    fn toggle_start_again(&mut self, context: &context_menu::Context, cx: &mut Context<Self>) {
+        let Some(command) = context.again.as_ref().and_then(|again| again.command.clone()) else { return };
+        let mut programs = self.settings.config().map(|config| config.restore_programs.clone()).unwrap_or_default();
+        let listed = programs.contains(&command);
+        if listed {
+            programs.retain(|program| *program != command);
+        } else {
+            programs.push(command.clone());
+        }
+        // The planted `program-toggle-not-written` says it was done and writes nothing.
+        if !self.kit.record().faults().is("program-toggle-not-written") {
+            self.store_settings(&vec![("restore_programs", Some(json!(programs)))], cx);
+            if self.settings.config().is_none_or(|config| config.restore_programs != programs) {
+                self.notice = Some("Programs to start again could not be saved in the settings file.".to_owned());
+                return;
+            }
+        }
+        let done = if listed { "Removed from" } else { "Added to" };
+        self.notice = Some(format!("{done} Programs to start again: {command}"));
         cx.notify();
     }
 
@@ -153,7 +194,9 @@ impl MainWindow {
                         // Classic mode is also checked while its pane is Classic.
                         .checked(
                             selected == Some(index)
-                                || (row.item == Item::ClassicMode && menu.context.classic),
+                                || (row.item == Item::ClassicMode && menu.context.classic)
+                                || (row.item == Item::StartAgain
+                                    && menu.context.again.as_ref().is_some_and(|again| again.on)),
                         )
                         .on_click(move |window, cx| {
                             this.update(cx, |this, cx| this.pick_menu_row(index, window, cx));
@@ -161,7 +204,23 @@ impl MainWindow {
                 if !row.keys.is_empty() {
                     control = control.keys(row.keys);
                 }
+                if let Some(why) = row.why {
+                    control = control.tooltip(why);
+                }
                 rows = rows.child(self.kit.build(SCREEN, control, window, cx));
+                // A greyed row's reason, under its label.
+                if let Some(why) = row.why {
+                    rows = rows.child(
+                        div()
+                            .flex_none()
+                            .pl(px(t::SPACE_8 + t::ICON_SIZE_ROW + t::SPACE_8 + t::hairline(scale)))
+                            .pr(px(t::SPACE_8))
+                            .pb(px(t::SPACE_4))
+                            .text_size(px(t::MENU_REASON_TEXT))
+                            .text_color(paint(self.colors.muted_foreground, 1.0))
+                            .child(why),
+                    );
+                }
                 index += 1;
             }
         }
@@ -270,6 +329,7 @@ impl MainWindow {
                 };
                 self.toggle_classic(&target, cx);
             }
+            Item::StartAgain => self.toggle_start_again(&menu.context, cx),
             _ => {
                 self.notice = self.run_pane_row(item, &pane, menu.context, cx).err();
                 cx.notify();
@@ -364,7 +424,8 @@ impl MainWindow {
             | Item::Find
             | Item::Compose
             | Item::StartAgent
-            | Item::ClassicMode => Ok(()),
+            | Item::ClassicMode
+            | Item::StartAgain => Ok(()),
         }
     }
 }

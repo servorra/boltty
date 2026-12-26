@@ -17,6 +17,7 @@ use gpui::{
 
 use super::{MainWindow, SCREEN as MAIN_SCREEN, chord_of};
 use crate::{
+    clipboard_text::pasted_by,
     control_look::paint,
     controls::{Control, Group, Kind},
     icons::Icon,
@@ -286,10 +287,15 @@ impl MainWindow {
             }
         }
         let modifiers = &stroke.modifiers;
-        if modifiers.control || modifiers.alt || modifiers.platform {
+        let pasted = pasted_by(stroke, cx);
+        if pasted.is_none() && (modifiers.control || modifiers.alt || modifiers.platform) {
             return false;
         }
-        let changed = if chord_of(stroke).is_some_and(|chord| chord.key == Key::Backspace) {
+        let paste = pasted.is_some();
+        let changed = if let Some(text) = pasted {
+            let outcome = self.palette_state.query.paste(&text);
+            self.paste_outcome(outcome, cx)
+        } else if chord_of(stroke).is_some_and(|chord| chord.key == Key::Backspace) {
             self.palette_state.query.backspace()
         } else {
             stroke
@@ -302,7 +308,7 @@ impl MainWindow {
             self.popover.restart_list(self.palette_entries().len());
             cx.notify();
         }
-        changed
+        changed || paste
     }
 
     /// Runs the row at `index` of the list, after closing the palette, which gives the pane back its keyboard.
@@ -555,7 +561,7 @@ impl MainWindow {
             .font_weight(FontWeight(f32::from(t::WEIGHT_REGULAR)))
             .text_color(paint(ink, 1.0))
             .child(text)
-            .child(self.kit.record().landmark("popover-input", 0));
+            .child(self.kit.record().landmark_with_text("popover-input", 0, typed.to_owned()));
         let caret = holds.then(|| {
             div()
                 .flex_none()

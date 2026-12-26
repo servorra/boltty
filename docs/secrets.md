@@ -15,6 +15,7 @@ A token character is an ASCII letter or digit, `_` or `-`.
 | `sk-` | At least 6 token characters after the prefix. This covers OpenAI-style and OpenRouter-style keys (`sk-or-v1-` included). The run of token characters after that is masked too. |
 | `ghp_`, `github_pat_`, `hf_`, `rpa_` | At least 12 token characters after the prefix. The rest of the token run is masked too. |
 | Slack `xox` + an ASCII letter + `-` | At least 12 token characters after that. `xoxb-` is the usual form. Any ASCII letter in that fourth place counts. |
+| `xosc7577_` | At least 12 token characters after the prefix. Each pane's own token for [resume reports](terminal.md#resume-reports). |
 | AWS `AKIA` | Exactly 16 following ASCII upper-case letters or digits. Other AWS key shapes are not recognised. |
 | `Authorization: Bearer ` | The prefix, case ignored, with those exact spaces, then at least one character from letters, digits and `-._~+/=`. The rest of that run is masked too. |
 | Private-key blocks | A `BEGIN` line for `PRIVATE KEY`, `RSA PRIVATE KEY`, `EC PRIVATE KEY`, `DSA PRIVATE KEY`, `OPENSSH PRIVATE KEY` or `ENCRYPTED PRIVATE KEY`. Masking runs through the matching `END` line, or through the end of the text if the end line never comes. |

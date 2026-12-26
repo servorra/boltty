@@ -284,7 +284,15 @@ def t5(win, hih):
     click_at(win, point, ctrl=True)
     wrong = []
     if not wait(lambda: editor_open(win) and line(win, "editor-pane").get("path", "").endswith("victim.txt"), 3):
-        check("T5", False, "Ctrl+click opened no editor on victim.txt within 3 s")
+        screen = win.owner.call(4, "screen", tab_id=win.pane_of(0))["lines"]
+        rows = [str(row) for row in screen if str(row).strip()]
+        check(
+            "T5",
+            False,
+            f"Ctrl+click opened no editor on victim.txt within 3 s; clicked {point}, pane-text "
+            f"{line(win, 'pane-text').get('box')}, screen now {rows}, now at {text_cell(win, '/HIH/outside/victim.txt:1')}, "
+            f"notice {notice(win)!r}, editor path {line(win, 'editor-pane').get('path')!r}",
+        )
         return
     if line(win, "editor-pane").get("read_only") is not True:
         wrong.append(f"read_only {line(win, 'editor-pane').get('read_only')!r}, want true")

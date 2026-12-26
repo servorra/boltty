@@ -17,7 +17,7 @@ use std::path::PathBuf;
 
 use boltty_state::themes::Colors;
 use gpui::{
-    AnyWindowHandle, AppContext, Context, Entity, FocusHandle, IntoElement, ParentElement, Pixels, Render, Size,
+    AnyWindowHandle, AppContext, Context, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement, Pixels, Render, Size,
     Styled, Subscription, WeakEntity, Window, div,
 };
 use serde_json::json;
@@ -188,6 +188,8 @@ impl Render for HelpWindow {
             .bg(paint(t::frame(&colors), 1.0))
             .font_family(interface_font())
             .text_color(paint(colors.foreground, 1.0))
+            .on_key_down(|event, _, _| crate::whole_text::key_untaken(event))
+            .child(crate::whole_text::handler())
             .children(panel)
             .child(record.landmark_with_fields("help-window", 0, fields))
             .child(record.flush())

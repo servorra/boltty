@@ -286,6 +286,8 @@ pub enum Faults {
     RenameFollowsIndex,
     RenameRowNotDrawn,
     RenameFoldedOpensField,
+    /// A pane's question that was answered or ran out leaves the keyboard where it was, on a button that is gone.
+    QuestionKeepsKeyboard,
     WmCloseUnguarded,
     TitleXUnguarded,
     SideXUnguarded,
@@ -720,6 +722,7 @@ pub enum Faults {
     SideShellSigintHitsAgent,
     SideShellHideKills,
     SideShellPasswordLeaks,
+    SideShellPasteAnswers,
     SideShellLogOnByDefault,
     SideShellLogUnmasked,
     SideShellVisibleToAgentApi,
@@ -896,6 +899,10 @@ pub enum Faults {
     DialogWrapperOutline,
     TabKeepsTyping,
     SpaceNotAChord,
+    CardLetsMouseThrough,
+    FieldDropsSpace,
+    FieldClickDropsKeys,
+    SecretCopies,
     RenameEndsOnDragOut,
     SplitIgnored,
     TemplateIgnored,
@@ -930,6 +937,16 @@ pub enum Faults {
     HistoryPressesKeys,
     HistoryDeleteLeavesText,
     HistoryDeleteOneRun,
+    /// The history panel's buttons do nothing when clicked.
+    HistoryButtonsDead,
+    /// Alt+V and its button switch, but the list keeps every server's runs.
+    HistoryServerIgnored,
+    /// A row does not say that its latest run was on another server.
+    HistoryServerUnmarked,
+    /// Alt+V and its button are offered with one server too.
+    HistoryServerAlways,
+    /// The delete question does not say that other servers' runs go too.
+    HistoryServerDeleteSilent,
     QuestionCountsWindow,
     RemoteHistoryLocalList,
     RemoteHistoryLocalDelete,
@@ -1052,6 +1069,22 @@ pub enum Faults {
     OmarchyRowResetDropsCards,
     OmarchyRowResetShownFollowing,
     WindowNoReconnect,
+    /// Escape in an editor's menu, field or card leaves it open and gives the keyboard to the terminal.
+    EscapeLeavesPopup,
+    /// A quick fix or the rename field keeps the keyboard a click gave it.
+    EditorPopupKeepsKeyboard,
+    /// The editor draws no second time when its text area changed size, so its last lines stay blank.
+    EditorSizeWaits,
+    /// What the window reads while its connection is replaced leaves its failure on the status line.
+    GapNoticeStays,
+    /// A window that took its server for stopped does not notice that the same one answers again.
+    LostStaysLost,
+    /// A release X11 sends before a held key's repeat ends the hold, so the repeat counts as a second press.
+    FakeReleaseCounts,
+    /// A window whose last tab went ends at once, with the unsaved files of its editors.
+    ExitLosesEditor,
+    /// Text an input method hands over whole reaches no field.
+    WholeTextLost,
     /// A pane whose connection was lost never opens it again (the client then gives an interrupted read up, too).
     PaneLinkStaysLost,
     PaletteNoAsk,
@@ -1141,6 +1174,18 @@ pub enum Faults {
     SideKeyEveryFrame,
     /// Working badges freeze after one step instead of advancing 4 steps a second.
     BadgeFrozen,
+    /// Bring back coding agents: a choice of its menu writes nothing.
+    RestoreAgentsRowNotWritten,
+    /// Start this again after a restart says it was done and writes nothing.
+    ProgramToggleNotWritten,
+    /// Start this again after a restart is never greyed.
+    GreyedProgramAdded,
+    /// A fill button stays by a field that holds text.
+    FillOverText,
+    /// A fill button writes both of the agent's resume fields.
+    FillWritesBoth,
+    /// A fill button also starts the agent.
+    FillStartsAgent,
 }
 
 impl Faults {
@@ -1334,6 +1379,7 @@ impl Faults {
             "rename-follows-index" => Self::RenameFollowsIndex,
             "rename-row-not-drawn" => Self::RenameRowNotDrawn,
             "rename-folded-opens-field" => Self::RenameFoldedOpensField,
+            "question-keeps-keyboard" => Self::QuestionKeepsKeyboard,
             "wm-close-unguarded" => Self::WmCloseUnguarded,
             "title-x-unguarded" => Self::TitleXUnguarded,
             "side-x-unguarded" => Self::SideXUnguarded,
@@ -1769,6 +1815,7 @@ impl Faults {
             "side-shell-sigint-hits-agent" => Self::SideShellSigintHitsAgent,
             "side-shell-hide-kills" => Self::SideShellHideKills,
             "side-shell-password-leaks" => Self::SideShellPasswordLeaks,
+            "side-shell-paste-answers" => Self::SideShellPasteAnswers,
             "side-shell-log-on-by-default" => Self::SideShellLogOnByDefault,
             "side-shell-log-unmasked" => Self::SideShellLogUnmasked,
             "side-shell-visible-to-agent-api" => Self::SideShellVisibleToAgentApi,
@@ -1925,6 +1972,10 @@ impl Faults {
             "dialog-wrapper-outline" => Self::DialogWrapperOutline,
             "tab-keeps-typing" => Self::TabKeepsTyping,
             "space-not-a-chord" => Self::SpaceNotAChord,
+            "card-lets-mouse-through" => Self::CardLetsMouseThrough,
+            "field-drops-space" => Self::FieldDropsSpace,
+            "field-click-drops-keys" => Self::FieldClickDropsKeys,
+            "secret-copies" => Self::SecretCopies,
             "rename-ends-on-drag-out" => Self::RenameEndsOnDragOut,
             "split-ignored" => Self::SplitIgnored,
             "template-ignored" => Self::TemplateIgnored,
@@ -1959,6 +2010,11 @@ impl Faults {
             "history-presses-keys" => Self::HistoryPressesKeys,
             "history-delete-leaves-text" => Self::HistoryDeleteLeavesText,
             "history-delete-one-run" => Self::HistoryDeleteOneRun,
+            "history-buttons-dead" => Self::HistoryButtonsDead,
+            "history-server-ignored" => Self::HistoryServerIgnored,
+            "history-server-unmarked" => Self::HistoryServerUnmarked,
+            "history-server-always" => Self::HistoryServerAlways,
+            "history-server-delete-silent" => Self::HistoryServerDeleteSilent,
             "question-counts-window" => Self::QuestionCountsWindow,
             "remote-history-local-list" => Self::RemoteHistoryLocalList,
             "remote-history-local-delete" => Self::RemoteHistoryLocalDelete,
@@ -2017,6 +2073,12 @@ impl Faults {
             "agent-blank-written" => Self::AgentBlankWritten,
             "agent-rows-capped-16" => Self::AgentRowsCapped16,
             "restore-row-not-written" => Self::RestoreRowNotWritten,
+            "restore-agents-row-not-written" => Self::RestoreAgentsRowNotWritten,
+            "program-toggle-not-written" => Self::ProgramToggleNotWritten,
+            "greyed-program-added" => Self::GreyedProgramAdded,
+            "fill-over-text" => Self::FillOverText,
+            "fill-writes-both" => Self::FillWritesBoth,
+            "fill-starts-agent" => Self::FillStartsAgent,
             "restore-layout-in-general" => Self::RestoreLayoutInGeneral,
             "page-reset-clears-agents" => Self::PageResetClearsAgents,
             "terminal-colour-not-written" => Self::TerminalColourNotWritten,
@@ -2040,6 +2102,14 @@ impl Faults {
             "omarchy-row-reset-drops-cards" => Self::OmarchyRowResetDropsCards,
             "omarchy-row-reset-shown-following" => Self::OmarchyRowResetShownFollowing,
             "window-no-reconnect" => Self::WindowNoReconnect,
+            "escape-leaves-popup" => Self::EscapeLeavesPopup,
+            "editor-popup-keeps-keyboard" => Self::EditorPopupKeepsKeyboard,
+            "editor-size-waits" => Self::EditorSizeWaits,
+            "gap-notice-stays" => Self::GapNoticeStays,
+            "lost-stays-lost" => Self::LostStaysLost,
+            "fake-release-counts" => Self::FakeReleaseCounts,
+            "exit-loses-editor" => Self::ExitLosesEditor,
+            "whole-text-lost" => Self::WholeTextLost,
             "pane-link-stays-lost" => Self::PaneLinkStaysLost,
             "palette-no-ask" => Self::PaletteNoAsk,
             // Moving tabs and projects in the side tabs (side_drag.rs).
@@ -6314,6 +6384,38 @@ fn inside(inner: DeviceBox, outer: DeviceBox) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A fault asked for by a name the table does not have would never be planted, and its gate run would prove nothing.
+    #[test]
+    fn every_fault_asked_for_by_name_is_in_the_table() {
+        fn sources(folder: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(folder).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    sources(&path, found);
+                } else if path.extension().is_some_and(|extension| extension == "rs") {
+                    found.push(path);
+                }
+            }
+        }
+        let mut files = Vec::new();
+        sources(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+        let mut asked = 0;
+        for file in files {
+            let text = std::fs::read_to_string(&file).unwrap();
+            for call in text.split(".is(").skip(1) {
+                let Some(rest) = call.trim_start().strip_prefix('"') else { continue };
+                let Some((name, after)) = rest.split_once('"') else { continue };
+                let plain = name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+                if !plain || !after.trim_start().starts_with(')') {
+                    continue;
+                }
+                asked += 1;
+                assert!(Faults::from_name(name) != Faults::None, "{name} ({}) is not in Faults::from_name", file.display());
+            }
+        }
+        assert!(asked > 300, "only {asked} names were found: the test no longer sees the calls");
+    }
 
     /// A shared buffer the record writes into, so a test can read what was written.
     #[derive(Clone, Default)]

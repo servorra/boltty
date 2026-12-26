@@ -7,7 +7,11 @@
 //! step), Ctrl+Enter also runs it; control characters other than tab and newline never reach the input. Alt+S moves
 //! the scope (Everywhere, This folder, This repository), Alt+F hides commands whose last run failed and Alt+A adds the
 //! commands agents ran; all three are kept while the window is open. Shift+Delete twice deletes every saved run of
-//! the chosen command, its text overwritten in the file.
+//! the chosen command, its text overwritten in the file. The header has a button for each of these, and the last line
+//! names the keys.
+//!
+//! Every session server saves to one history. Once the list holds commands another server ran, a row says where its
+//! latest run was, and Alt+V lists this server's runs only (mockups/history-server-filter.html).
 //!
 //! In a window on another host the saved history is the host's, for reading and deleting: its server reads its file,
 //! looks up its repositories and deletes there. This computer's history file is never opened, not even when the host's
@@ -28,6 +32,7 @@ use boltty_core::{
     history::{self, DeleteHow, SavedRun, Store},
 };
 use boltty_state::{
+    field_paste::{LINE, paste},
     history_panel::{self as model, HOST_FOLDER, HostBudget, Listing, ListFaults, Query, Scope},
     keys::Key,
 };
@@ -39,9 +44,10 @@ use serde_json::{Map, Value, json};
 
 use super::{MainWindow, chord_of};
 use crate::{
+    clipboard_text::{self, is_paste},
     control_look::paint,
     control_record::Faults,
-    controls::{Control, Group, Kind},
+    controls::{Control, Group, Kind, Switcher},
     icons::Icon,
     popover::{Opener, Placement},
     request_log, tokens as t,
@@ -50,11 +56,32 @@ use crate::{
 /// The panel's screen name in the control record.
 pub(super) const SCREEN: &str = "history-panel";
 const FIELD_ID: u32 = 1;
+const HIDE_FAILED_ID: u32 = 2;
+const AGENTS_ID: u32 = 3;
+const THIS_SERVER_ID: u32 = 4;
+const SCOPE_IDS: [u32; 3] = [5, 6, 7];
 const FIRST_ROW_ID: u32 = 10;
+const SCOPES: Group = Group::horizontal("history-scope");
+const TITLE: &str = "History";
+/// The last line's keys and what they do, as the mockup has them; Alt+V's comes after Alt+A's when it is offered.
+const KEYS: [(&str, &str); 8] = [
+    ("Enter", "to the input"),
+    ("Ctrl+Enter", "run"),
+    ("Ctrl+R", "older"),
+    ("Alt+S", "scope"),
+    ("Alt+F", "failed"),
+    ("Alt+A", "agents"),
+    ("Shift+Del", "delete"),
+    ("Esc", "close"),
+];
+const SERVER_KEY: (&str, &str) = ("Alt+V", "this server");
 const ROWS: Group = Group::vertical("history-rows");
 const FIELD_LABEL: &str = "Search history";
 /// How many matches the panel draws; the selection moves the window of drawn rows.
 const SHOWN_ROWS: usize = 12;
+/// How few it draws in a low window, and the height everything else in the panel takes, with a command of one line.
+const FEWEST_ROWS: usize = 3;
+const AROUND_ROWS: f32 = 300.0;
 /// How long a read of the history file waits for another process's lock before it gives up.
 const READ_WAIT: Duration = Duration::from_secs(2);
 /// How many folders one question to a host names: at most 4,096 bytes each, they fit in one request.
@@ -77,6 +104,11 @@ pub(super) struct HistoryPanel {
     scope: Option<Scope>,
     hide_failed: bool,
     agents: Option<bool>,
+    /// Alt+V: this server's runs only. Kept while the window is open, and without effect while [`Self::several`] is
+    /// false.
+    this_server: bool,
+    /// The list holds runs of another server than the window's.
+    several: bool,
     folder: Option<String>,
     repository: Option<String>,
     home: Option<String>,
@@ -117,7 +149,16 @@ impl Drop for Reading {
     }
 }
 
-type CacheKey = (u64, String, Scope, bool, bool);
+/// The read, the search, the scope, and the three switches: Alt+F, Alt+A and Alt+V.
+type CacheKey = (u64, String, Scope, bool, bool, bool);
+
+/// The three switches of the panel's header.
+#[derive(Clone, Copy)]
+enum Toggle {
+    HideFailed,
+    Agents,
+    ThisServer,
+}
 
 /// What a background read found.
 struct Read {
@@ -277,6 +318,8 @@ impl MainWindow {
         if generation != state.generation {
             return;
         }
+        state.several = model::several_servers(&read.runs, &self.instance.name)
+            || self.kit.record().faults().is("history-server-always");
         state.runs = Arc::new(read.runs);
         state.repositories = Arc::new(read.repositories);
         state.note = read.note;
@@ -296,28 +339,20 @@ impl MainWindow {
             let read = slow_read(&self.history_ask());
             self.history_loaded(self.history.generation, read);
         }
+        let faults = self.kit.record().faults();
         let state = &self.history;
         let scope = state.scope.unwrap_or_default();
         let agents = state.agents.unwrap_or(false);
-        let key: CacheKey = (state.generation, state.query.clone(), scope, state.hide_failed, agents);
+        let here = self.history_filters_server() && !faults.is("history-server-ignored");
+        let key: CacheKey = (state.generation, state.query.clone(), scope, state.hide_failed, agents, here);
         if let Some((cached, listing)) = &state.cached
             && *cached == key
         {
             return listing.clone();
         }
-        let faults = self.kit.record().faults();
         let query = Query {
-            text: state.query.clone(),
-            scope,
-            hide_failed: state.hide_failed,
-            agents,
-            folder: state.folder.clone(),
-            repository: state.repository.clone(),
-            faults: ListFaults {
-                lists_secrets: faults.history_lists_secrets(),
-                hides_by_stars: faults.history_hides_by_stars(),
-                ranks_matches: faults.history_ranks_matches(),
-            },
+            server: here.then(|| self.instance.name.clone()),
+            ..self.history_query()
         };
         let repositories = state.repositories.clone();
         let listing = Rc::new(model::list(&state.runs, &query, &|folder| {
@@ -327,11 +362,81 @@ impl MainWindow {
         listing
     }
 
+    /// What the panel asks its list for, whichever server the runs were made on.
+    fn history_query(&self) -> Query {
+        let faults = self.kit.record().faults();
+        let state = &self.history;
+        Query {
+            text: state.query.clone(),
+            scope: state.scope.unwrap_or_default(),
+            hide_failed: state.hide_failed,
+            agents: state.agents.unwrap_or(false),
+            server: None,
+            folder: state.folder.clone(),
+            repository: state.repository.clone(),
+            faults: ListFaults {
+                lists_secrets: faults.history_lists_secrets(),
+                hides_by_stars: faults.history_hides_by_stars(),
+                ranks_matches: faults.history_ranks_matches(),
+            },
+        }
+    }
+
+    /// Whether only this server's runs are listed: Alt+V is on, and the history holds another server's.
+    fn history_filters_server(&self) -> bool {
+        self.history.this_server && self.history.several
+    }
+
+    /// The list is empty only because Alt+V is on: other servers' runs match.
+    fn history_matches_elsewhere(&self) -> bool {
+        let state = &self.history;
+        self.history_filters_server()
+            && !model::list(&state.runs, &self.history_query(), &|folder| {
+                state.repositories.get(folder).cloned().flatten()
+            })
+            .rows
+            .is_empty()
+    }
+
+    /// Moves the panel to `scope`; the newest match is selected.
+    fn history_scope(&mut self, scope: Scope) {
+        self.history.scope = Some(scope);
+        self.history.selected = 0;
+    }
+
+    /// Flips one of the header's switches; the newest match is selected. Alt+V does nothing while there is no other
+    /// server's run to leave out.
+    fn history_toggle(&mut self, toggle: Toggle) {
+        let state = &mut self.history;
+        match toggle {
+            Toggle::HideFailed => state.hide_failed = !state.hide_failed,
+            Toggle::Agents => state.agents = Some(!state.agents.unwrap_or(false)),
+            Toggle::ThisServer if state.several => state.this_server = !state.this_server,
+            Toggle::ThisServer => return,
+        }
+        state.selected = 0;
+    }
+
+    /// A click on one of the header's buttons does `act`, as its key does: an open question or message goes, and after
+    /// a click the search has the keyboard again.
+    fn history_pressed(&mut self, act: impl FnOnce(&mut Self), window: &mut Window, cx: &mut Context<Self>) {
+        self.history.touched += 1;
+        self.history.asking = None;
+        self.history.message = None;
+        if !self.kit.record().faults().is("history-buttons-dead") {
+            act(self);
+        }
+        if !window.last_input_was_keyboard() {
+            self.popover.take_keyboard(window, cx);
+        }
+        cx.notify();
+    }
+
     /// Every key while the panel has the keyboard is the panel's: none reaches the shell or the window.
     fn history_typed(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.history.touched += 1;
         let Some(chord) = chord_of(&event.keystroke) else {
-            // A key the window has no chord for (the space bar among them) types what it types.
+            // A key the window has no chord for types what it types.
             let typed = event.keystroke.key_char.clone().unwrap_or_default();
             self.history_type(&typed);
             return;
@@ -355,20 +460,21 @@ impl MainWindow {
             }
             Key::Down => self.history.selected = self.history.selected.saturating_sub(1),
             Key::Char('s') if alt && !ctrl => {
-                let state = &mut self.history;
-                state.scope = Some(state.scope.unwrap_or_default().next(state.repository.is_some()));
-                state.selected = 0;
+                let state = &self.history;
+                self.history_scope(state.scope.unwrap_or_default().next(state.repository.is_some()));
             }
-            Key::Char('f') if alt && !ctrl => {
-                self.history.hide_failed = !self.history.hide_failed;
-                self.history.selected = 0;
-            }
-            Key::Char('a') if alt && !ctrl => {
-                let agents = self.history.agents.unwrap_or(false);
-                self.history.agents = Some(!agents);
-                self.history.selected = 0;
-            }
+            Key::Char('f') if alt && !ctrl => self.history_toggle(Toggle::HideFailed),
+            Key::Char('a') if alt && !ctrl => self.history_toggle(Toggle::Agents),
+            Key::Char('v') if alt && !ctrl => self.history_toggle(Toggle::ThisServer),
             Key::Char('a') if ctrl && !alt => self.history.all_selected = true,
+            _ if is_paste(chord) => {
+                let state = &mut self.history;
+                match paste(&mut state.query, &mut state.all_selected, &clipboard_text::read(cx), &LINE) {
+                    Ok(true) => state.selected = 0,
+                    Ok(false) => {}
+                    Err(why) => state.message = Some(why),
+                }
+            }
             Key::Backspace if !ctrl && !alt => {
                 if std::mem::take(&mut self.history.all_selected) {
                     self.history.query.clear();
@@ -540,8 +646,99 @@ impl MainWindow {
         self.history.drawn = false;
     }
 
-    /// The panel: rows (oldest at the top, the newest beside the field), the line under the list, the field and the
-    /// footer, over a backdrop that closes it on a press outside.
+    /// The panel's header: its name, the scope's switcher and a button for each switch, Alt+V's only when there is
+    /// something to leave out. It wraps when a line has no room for them all.
+    fn history_header(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let colors = &self.colors;
+        let state = &self.history;
+        let scope = state.scope.unwrap_or_default();
+        let segments: Vec<(u32, &str)> = SCOPE_IDS.into_iter().zip(Scope::ALL.map(Scope::label)).collect();
+        // Not greyed while a host still has to say where the pane is.
+        let off = [(1, "This folder is in no repository")];
+        let outside = state.loaded && state.repository.is_none();
+        let chosen = cx.entity();
+        let switcher = Switcher {
+            group: SCOPES,
+            segments: &segments,
+            selected: Scope::ALL.iter().position(|one| *one == scope).unwrap_or(0),
+            choose: Rc::new(move |index, window, cx: &mut App| {
+                chosen.update(cx, |this, cx| {
+                    this.history_pressed(|this| this.history_scope(Scope::ALL[index]), window, cx);
+                });
+            }),
+            narrow: true,
+            off: if outside { &off } else { &[] },
+        };
+        let mut switches = vec![
+            (HIDE_FAILED_ID, "Hide failed", state.hide_failed, Toggle::HideFailed),
+            (AGENTS_ID, "Agents' too", state.agents.unwrap_or(false), Toggle::Agents),
+        ];
+        if state.several {
+            switches.push((THIS_SERVER_ID, "This server only", state.this_server, Toggle::ThisServer));
+        }
+        let header = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .w_full()
+            .gap(px(t::SPACE_4))
+            .pb(px(t::SPACE_4))
+            .border_b(px(t::hairline(window.scale_factor())))
+            .border_color(paint(colors.border, 1.0))
+            .child(
+                div()
+                    .px(px(t::SPACE_4))
+                    .text_color(paint(colors.foreground, 1.0))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(TITLE),
+            )
+            .child(self.kit.segmented(SCREEN, &switcher, window, cx));
+        // The switches stay together at the right, so one that wraps never looks like a row of the list.
+        let mut right = div().flex().flex_wrap().justify_end().ml_auto().gap(px(t::SPACE_4));
+        for (id, label, on, toggle) in switches {
+            let this = cx.entity();
+            let mut button = Control::new(Kind::ButtonBar, id, label).checked(on).on_click(move |window, cx| {
+                this.update(cx, |this, cx| this.history_pressed(|this| this.history_toggle(toggle), window, cx));
+            });
+            if on {
+                button = button.icon(Icon::Check);
+            }
+            right = right.child(self.kit.build(SCREEN, button, window, cx));
+        }
+        header.child(right).into_any_element()
+    }
+
+    /// The panel's last line: its keys and what each does.
+    fn history_keys(&self) -> (AnyElement, Vec<String>) {
+        let mut keys = KEYS.to_vec();
+        if self.history.several {
+            let after = keys.iter().position(|(key, _)| *key == "Alt+A").map_or(keys.len(), |place| place + 1);
+            keys.insert(after, SERVER_KEY);
+        }
+        let colors = &self.colors;
+        let mut line = div()
+            .flex()
+            .flex_wrap()
+            .w_full()
+            .gap_x(px(t::SPACE_12))
+            .gap_y(px(t::SPACE_4))
+            .text_size(px(t::TEXT_STATUS))
+            .text_color(paint(colors.muted_foreground, 1.0));
+        for (key, does) in &keys {
+            line = line.child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .gap(px(t::SPACE_4))
+                    .child(div().text_color(paint(colors.foreground, 1.0)).child(*key))
+                    .child(*does),
+            );
+        }
+        (line.into_any_element(), keys.iter().map(|(key, does)| format!("{key} {does}")).collect())
+    }
+
+    /// The panel: its header, rows (oldest at the top, the newest beside the field), the line under the list, the field and the
+    /// footer, and the keys, over a backdrop that closes it on a press outside.
     pub(super) fn history_panel(
         &mut self,
         window: &mut Window,
@@ -553,16 +750,28 @@ impl MainWindow {
         let record = self.kit.record().clone();
         let selected = state.selected.min(listing.rows.len().saturating_sub(1));
         let now = history::now_ms();
-        let first = selected.saturating_sub(SHOWN_ROWS - 1);
-        let shown: Vec<usize> = (first..listing.rows.len()).take(SHOWN_ROWS).collect();
+        // A low window draws fewer rows, so the search field under them stays in sight.
+        let below = f32::from(window.viewport_size().height) - t::TITLE_BAR_HEIGHT - t::SPACE_12 - t::POPOVER_WINDOW_MARGIN;
+        let fitting = ((below - AROUND_ROWS) / (t::MENU_ITEM_HEIGHT + t::SPACE_4)).max(0.0) as usize;
+        let most = fitting.clamp(FEWEST_ROWS, SHOWN_ROWS);
+        let first = selected.saturating_sub(most - 1);
+        let shown: Vec<usize> = (first..listing.rows.len()).take(most).collect();
+        // A window too narrow for the panel gets a narrower one, so the header's buttons stay in reach.
+        let room = f32::from(window.viewport_size().width) - 2.0 * (t::POPOVER_WINDOW_MARGIN + 1.0);
+        let width = (t::MENU_WIDTH * 2.0).min(room);
         let mut column = div()
             .relative()
             .flex()
             .flex_col()
-            .w(px(t::MENU_WIDTH * 2.0))
+            .w(px(width))
             .p(px(t::POPOVER_PADDING))
             .gap(px(t::SPACE_4))
-            .text_size(px(t::TEXT_UI));
+            .text_size(px(t::TEXT_UI))
+            .child(self.history_header(window, cx));
+        let state = &self.history;
+        let own = self.instance.name.clone();
+        let names_servers = state.several && !record.faults().is("history-server-unmarked");
+        let elsewhere = |run: &SavedRun| names_servers && run.instance != own;
         // Drawn bottom up: the newest match last, beside the field.
         for &index in shown.iter().rev() {
             let row = &listing.rows[index];
@@ -576,6 +785,10 @@ impl MainWindow {
             }
             if let Some(agent) = &row.agent {
                 detail.push_str(&format!(" \u{b7} {}", model::shown_text(agent)));
+            }
+            let server = elsewhere(&row.latest).then(|| model::server_shown(&row.latest.instance));
+            if let Some(server) = &server {
+                detail.push_str(&format!(" \u{b7} on {server}"));
             }
             let this = cx.entity();
             let control = Control::new(Kind::MenuItem, FIRST_ROW_ID + index as u32, command.clone())
@@ -597,6 +810,7 @@ impl MainWindow {
             fields.insert("ago".into(), json!(ago));
             fields.insert("times".into(), json!(row.count));
             fields.insert("agent".into(), json!(row.agent));
+            fields.insert("server".into(), json!(server));
             fields.insert("selected".into(), json!(index == selected));
             let taker = cx.entity();
             let row_radius = t::radius(t::RADIUS_ROW, window.scale_factor());
@@ -622,19 +836,14 @@ impl MainWindow {
         }
         let state = &self.history;
         let scope = state.scope.unwrap_or_default();
-        let empty = (state.loaded && listing.rows.is_empty()).then(|| match scope {
-            Scope::Everywhere => "No command matches\nErase a word to see more.".to_owned(),
-            Scope::Folder => "No command matches in this folder.\nAlt+S searches more widely.".to_owned(),
-            Scope::Repository => "No command matches in this repository.\nAlt+S searches more widely.".to_owned(),
-        });
+        let empty = (state.loaded && listing.rows.is_empty())
+            .then(|| model::empty_text(scope, self.history_matches_elsewhere()));
         let detail = if let Some(count) = state.asking {
-            if count == 1 {
-                "Delete the 1 saved run of this command? Shift+Delete again deletes; any other key keeps it.".to_owned()
-            } else {
-                format!(
-                    "Delete all {count} saved runs of this command? Shift+Delete again deletes; any other key keeps them."
-                )
-            }
+            let everywhere = listing.rows.get(selected).is_some_and(|row| {
+                model::ran_elsewhere(&state.runs, &row.command, &own)
+                    && !record.faults().is("history-server-delete-silent")
+            });
+            model::delete_question(count, everywhere)
         } else if let Some(message) = &state.message {
             message.clone()
         } else if let Some(row) = listing.rows.get(selected) {
@@ -645,6 +854,9 @@ impl MainWindow {
             );
             if let Some(code) = row.latest.exit_code {
                 last.push_str(&format!(" \u{b7} exit {code}"));
+            }
+            if elsewhere(&row.latest) {
+                last.push_str(&format!(" \u{b7} on {}", model::one_line(&row.latest.instance)));
             }
             format!("{}\n{last}", model::shown_text(&model::start_of(&row.command, PREVIEW_CHARS)))
         } else {
@@ -694,10 +906,15 @@ impl MainWindow {
         if state.agents.unwrap_or(false) {
             status.push_str(" \u{b7} agents included");
         }
-        column = column.child(text_block(status, colors.muted_foreground));
+        if self.history_filters_server() {
+            status.push_str(" \u{b7} this server only");
+        }
+        column = column.child(text_block(status.clone(), colors.muted_foreground));
         if let Some(note) = &state.note {
             column = column.child(text_block(note.clone(), colors.muted_foreground));
         }
+        let (keys_line, keys) = self.history_keys();
+        column = column.child(keys_line);
         let mut fields = Map::new();
         fields.insert("query".into(), json!(query));
         fields.insert("scope".into(), json!(scope.label()));
@@ -706,6 +923,13 @@ impl MainWindow {
         fields.insert("empty".into(), empty.map_or(Value::Null, Value::from));
         fields.insert("note".into(), state.note.clone().map_or(Value::Null, Value::from));
         fields.insert("loaded".into(), json!(state.loaded));
+        fields.insert("title".into(), json!(TITLE));
+        fields.insert("status".into(), json!(status));
+        fields.insert("keys".into(), json!(keys));
+        fields.insert("hide_failed".into(), json!(state.hide_failed));
+        fields.insert("agents".into(), json!(state.agents.unwrap_or(false)));
+        fields.insert("servers".into(), json!(state.several));
+        fields.insert("this_server".into(), json!(self.history_filters_server()));
         column = column.child(record.landmark_with_fields("history-panel", 0, fields));
         for index in std::mem::take(&mut self.history.recorded) {
             if !shown.contains(&index) {
@@ -722,7 +946,7 @@ impl MainWindow {
             column.into_any_element(),
             move |event, window, cx: &mut App| {
                 keys.update(cx, |this, cx| {
-                    if this.popover.holds_keyboard(window) {
+                    if this.popover.takes_typing(&this.kit, FIELD_ID, window) {
                         this.history_typed(event, window, cx);
                         cx.stop_propagation();
                         cx.notify();

@@ -24,7 +24,8 @@ The contract read here (fixed 2026-12-05):
              arguments> --take-over FD`): exit 0 and stdout exactly "ok <version>"; a newer version:
              exit 1, stderr "state version V is newer than this build reads (1)"; damage: exit 1, a line starting
              "state unreadable: ". State only in a memfd named boltty-handover; no file; no token in argv or environ.
-  hello      server_pid; capability "handover"; state_format 7 (format 2 added started_from). Samples: crates/boltty-core/tests/handover/*.state,
+  hello      server_pid; capability "handover"; state_format 10 (format 2 added started_from,
+             8 the values kept on sessions, 9 the runs, 10 resume reports). Samples: crates/boltty-core/tests/handover/*.state,
              magic BOLTTYHS then the version as a little-endian u32.
   faults     BOLTTY_CONTROL_FAULT, a control-faults build (kept across the exec): handover-skip-mode,
              handover-drop-parser, handover-skip-check,
@@ -111,11 +112,11 @@ started_from through an update (format 2):
       the started-from line kept
   H2  (--release-build) the 2.1.0 release's server updated to this build: same pid, shells kept, x without
       started_from (format 1 carries none)
-  H3  (--release-build) this build's server updated to 2.1.0: "The new server could not take over: state version 7 is
+  H3  (--release-build) this build's server updated to 2.1.0: "The new server could not take over: state version 10 is
       newer than this build reads (1) (exit 1). Nothing changed."; image and shells as before
   H4  --check-state on v1.state and v2.state: ok 1, ok 2
   H5  (--tree) cargo test -p boltty-core handover in the checkout under test passes
-  H6  hello's state_format is 7
+  H6  hello's state_format is 10
 Setting keep_shells_on_upgrade:
   S1  written as true: an update keeps three shells (same pids, server their parent)
   S2  false, window, three shells, one running sleep 60: the palette's "Update the session server" shows "This update
@@ -176,7 +177,7 @@ GATE = "gate-handover"
 FAKE_ACP = REPO / "scripts/agent-view/fake_acp_agent.py"
 # The handover state format this build writes and reads (2 added started_from; 6 carries session logs and runner
 # sessions; 7 window groups). Fixed here, never read from the build under test.
-STATE_FORMAT = 7
+STATE_FORMAT = 10
 NOT_TAKEN = "The new server could not take over: "
 UNCHANGED = "Nothing changed."
 BUSY = "An update is already running."
@@ -260,18 +261,21 @@ class Server(Headless):
         return conn
 
 
-def reconnect(sock: Path, token: str, pid: int, limit: float) -> Conn:
-    """An owner connection to the server at `sock`, which must answer hello with `pid` within `limit` seconds."""
+def reconnect(sock: Path, token: str, pid: int, limit: float, old: str | None = None) -> Conn:
+    """An owner connection to the server at `sock`, which must answer hello with `pid` within `limit` seconds. With
+    `old`, the image it named before, only once it names another: a server that ends its shells still answers for a
+    moment while it finishes its files, and that connection goes when it is replaced."""
     deadline = time.monotonic() + limit
     last = "no answer"
     while time.monotonic() < deadline:
         try:
             conn = Conn(sock)
             conn.call(3, "auth", token=token)
-            got = int(conn.call(3, "hello")["server_pid"])
-            if got == pid:
+            hello = conn.call(3, "hello")
+            got = int(hello["server_pid"])
+            if got == pid and (old is None or str(hello.get("image") or "") != old):
                 return conn
-            last = f"pid {got}, want {pid}"
+            last = f"pid {got}, want {pid}" if got != pid else "the old server still answers"
         except Exception as error:  # noqa: BLE001  (any failure means: not serving yet)
             last = repr(error)
         time.sleep(0.1)
@@ -1458,6 +1462,7 @@ def s2(suite: Handover, expect: Expect) -> None:
                     os.stat(f"/proc/{server}/exe").st_ino == image and all(alive(p) for p in pids),
                     f"{key} did not keep",
                 )
+            before = image_of(win)
             mark = len(win.records())
             win.palette_run("Update the session server")
             end = wait(lambda mark=mark: control_since(win, mark, "End shells and update"), 5)
@@ -1468,7 +1473,7 @@ def s2(suite: Handover, expect: Expect) -> None:
             expect.that(wait(lambda pids=pids: not any(alive(p) for p in pids), 15), "the old shells still run")
             # Ending the shells restarts the server in its own process: the gate's owner connection closed with it.
             sock = win.work / "window.sock"
-            win.owner = reconnect(sock, Path(str(sock) + ".owner").read_text().strip(), server, 15.0)
+            win.owner = reconnect(sock, Path(str(sock) + ".owner").read_text().strip(), server, 15.0, old=before)
             time.sleep(3)
             names = sorted(str(g.get("name")) for g in win.workspace().get("groups", []) if g.get("name"))
             expect.equal(

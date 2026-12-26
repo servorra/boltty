@@ -10,6 +10,7 @@
 //! - a query that is not empty and has no control characters also offers, last, to run it as a command in the pane
 //!   that had the keyboard when the palette opened, when one had it.
 
+use crate::field_paste;
 use crate::keys::{Action, chords_for};
 
 /// What a palette entry does when it is picked.
@@ -397,6 +398,11 @@ impl Query {
         }
         self.text.push_str(typed);
         true
+    }
+
+    /// The clipboard's text after what is typed; see [`field_paste::paste`].
+    pub fn paste(&mut self, text: &str) -> Result<bool, String> {
+        field_paste::paste(&mut self.text, &mut false, text, &field_paste::Rule::search(QUERY_LIMIT))
     }
 
     /// Removes the last character; false when there was none.

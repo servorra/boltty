@@ -8,7 +8,7 @@
 //!   succeeds at once when one runs.
 //! - `restart` hands the running server over to the installed build in its own process: same pid, every shell kept
 //!   (`update-server`'s handover). Refused (an agent mid-turn, or `keep_shells_on_upgrade` off without
-//!   `--end-shells`), it changes nothing and says what to run instead.
+//!   `--end-shells`, or commands started by `run` that an older server would lose, without `--drop-runs`), it changes nothing and says what to run instead.
 //! - `reset` stops it as above and starts a new one from the installed `boltty-server`, the way a window starts
 //!   one, or through systemd when the unit is enabled. Open windows find the new server by themselves and open a new
 //!   tab on it.
@@ -39,7 +39,7 @@ use boltty_state::config;
 /// `status`'s exit code when no server runs.
 const EXIT_NONE: u8 = 3;
 const USAGE: &str =
-    "usage: boltty-cli [--instance NAME] server start|stop|restart [--end-shells]|reset|status [--socket PATH]";
+    "usage: boltty-cli [--instance NAME] server start|stop|restart [--end-shells] [--drop-runs]|reset|status [--socket PATH]";
 
 /// The planted faults this command reads (BOLTTY_CONTROL_FAULT, in builds with control-faults).
 fn faults() -> Faults {
@@ -76,11 +76,12 @@ fn run_inner(args: &[String]) -> Result<ExitCode, Problem> {
         return Err(Problem::Usage("say what to do".to_owned()));
     };
     let mut socket: Option<PathBuf> = None;
-    let mut end_shells = false;
+    let mut give_up = servers::GiveUp::default();
     let mut items = rest.iter();
     while let Some(item) = items.next() {
         match item.as_str() {
-            "--end-shells" if command == "restart" => end_shells = true,
+            "--end-shells" if command == "restart" => give_up.shells = true,
+            "--drop-runs" if command == "restart" => give_up.runs = true,
             "--socket" => {
                 let path = items
                     .next()
@@ -149,7 +150,7 @@ fn run_inner(args: &[String]) -> Result<ExitCode, Problem> {
         }
         // The handover: same process, same shells, the installed build. A refusal changes nothing and says how to
         // reset instead.
-        "restart" => match servers::restart_at(&socket, &name, end_shells, None) {
+        "restart" => match servers::restart_at(&socket, &name, give_up, None) {
             Ok(restarted) => {
                 println!("{}", restarted.line());
                 Ok(ExitCode::SUCCESS)

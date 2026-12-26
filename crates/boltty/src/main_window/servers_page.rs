@@ -8,6 +8,7 @@
 use std::time::{Duration, Instant};
 
 use boltty_client::servers::{self, ServerState};
+use boltty_state::field_paste::{LINE, paste};
 use boltty_state::instances::{MAIN, NAME_RULE, Profile};
 use gpui::{
     AnyElement, Context, FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
@@ -17,6 +18,7 @@ use serde_json::{Map, Value, json};
 
 use super::MainWindow;
 use crate::{
+    clipboard_text::pasted_by,
     control_look::paint,
     control_record::RoundedSurface,
     controls::{Control, Group, Kind, interface_font},
@@ -70,7 +72,8 @@ pub(super) struct Dialog {
 
 /// What a question asks.
 enum Ask {
-    Add { name: String, profile: Profile, select_all: bool },
+    /// `refused` says why the last paste into the name was refused, until the next key.
+    Add { name: String, profile: Profile, select_all: bool, refused: Option<String> },
     Stop { name: String, panes: usize },
     Reset { name: String, panes: usize },
     Remove { name: String },
@@ -186,7 +189,7 @@ impl MainWindow {
     pub(super) fn server_button(&mut self, button: ServerButton, window: &mut Window, cx: &mut Context<Self>) {
         let config = self.config_file.clone();
         if button.act == ServerAct::Add {
-            self.open_server_dialog(Ask::Add { name: String::new(), profile: Profile::Light, select_all: false }, window, cx);
+            self.open_server_dialog(Ask::Add { name: String::new(), profile: Profile::Light, select_all: false, refused: None }, window, cx);
             return;
         }
         let Some(state) = self.server_at(button.place) else {
@@ -224,7 +227,7 @@ impl MainWindow {
                 self.run_server(
                     name,
                     move || {
-                        servers::restart(&who, false, config.as_deref())
+                        servers::restart(&who, servers::GiveUp::default(), config.as_deref())
                             .map(|restarted| Some(restarted.line()))
                             .map_err(|lines| lines.join(" "))
                     },
@@ -236,7 +239,11 @@ impl MainWindow {
                 let who = name.clone();
                 self.run_server(
                     name,
-                    move || servers::update(&who, false, config.as_deref()).map(Some).map_err(|lines| lines.join(" ")),
+                    move || {
+                        servers::update(&who, servers::GiveUp::default(), config.as_deref())
+                            .map(Some)
+                            .map_err(|lines| lines.join(" "))
+                    },
                     window,
                     cx,
                 );
@@ -465,7 +472,7 @@ impl MainWindow {
             && self.add_problem(name).is_some()
             && !self.kit.record().faults().is("add-dialog-accepts-bad-name")
         {
-            let kind = Ask::Add { name: name.clone(), profile: *profile, select_all: false };
+            let kind = Ask::Add { name: name.clone(), profile: *profile, select_all: false, refused: None };
             self.servers_page.dialog = Some(Dialog { kind, ..dialog });
             return;
         }
@@ -521,7 +528,7 @@ impl MainWindow {
             self.close_server_dialog(window, cx);
             return true;
         }
-        let Ask::Add { name, select_all, .. } = &mut dialog.kind else {
+        let Ask::Add { name, select_all, refused, .. } = &mut dialog.kind else {
             // Enter answers with the button that has the keyboard: Keep it, unless the arrows moved to the other.
             if keystroke.key == "enter" {
                 let go = self.kit.focused_control(window).is_some_and(|(_, id, _)| id == GO_ID);
@@ -533,6 +540,12 @@ impl MainWindow {
             }
             return true;
         };
+        *refused = None;
+        if let Some(text) = pasted_by(keystroke, cx) {
+            *refused = paste(name, select_all, &text, &LINE).err();
+            cx.notify();
+            return true;
+        }
         let modifiers = &keystroke.modifiers;
         match keystroke.key.as_str() {
             "enter" => {
@@ -576,6 +589,7 @@ impl MainWindow {
         let colors = self.colors.clone();
         let muted = paint(colors.muted_foreground, 1.0);
         let focus = dialog.focus.clone();
+        let mut refused_paste = None;
         let (title, text, keep, go, danger, body) = match &dialog.kind {
             Ask::Stop { name, panes } => (
                 format!("Stop the server {name}?"),
@@ -619,8 +633,9 @@ impl MainWindow {
                 false,
                 None,
             ),
-            Ask::Add { name, profile, .. } => {
+            Ask::Add { name, profile, refused, .. } => {
                 let name = name.clone();
+                refused_paste = refused.clone();
                 let profile = *profile;
                 (
                     "Add a server".to_owned(),
@@ -650,7 +665,7 @@ impl MainWindow {
         let mut addable = true;
         if let Some((name, profile)) = &body {
             let problem = self.add_problem(name);
-            let shown = problem.clone().filter(|text| !text.is_empty());
+            let shown = refused_paste.or_else(|| problem.clone()).filter(|text| !text.is_empty());
             addable = problem.is_none() || faults.is("add-dialog-accepts-bad-name");
             let field = Control::new(Kind::Field, NAME_ID, "Name")
                 .group(DIALOG_GROUP)

@@ -999,6 +999,11 @@ impl Kit {
             .any(|stop| stop.focus.is_focused(window))
     }
 
+    /// Whether one of the controls `ids` that the last frame drew has the keyboard.
+    pub fn has_focus_in(&self, ids: std::ops::Range<u32>, window: &Window) -> bool {
+        self.all_stops().iter().any(|stop| ids.contains(&stop.id) && stop.focus.is_focused(window))
+    }
+
     /// Gives the keyboard to the first control in reading order (Ctrl+F6 from a pane). False when there is none.
     pub fn focus_first_control(&self, window: &mut Window, cx: &mut App) -> bool {
         let Some(first) = self.reading_order().into_iter().next() else {

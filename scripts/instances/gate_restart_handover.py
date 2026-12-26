@@ -19,9 +19,9 @@ Fixed contract strings (from mockups/instances-windows.html and designs/2.5-deci
   Reset confirmation dialog (Settings > Servers, when panes > 0):
     title "Reset the server NAME?", body holds "This ends N shells and agents.", buttons "Keep it" (focused) and
     "Reset NAME".
-  State format version: 7 (v3 hello state_format == 7; saved samples v1.state through v7.state). Format 6 carries
-  session logs and runner sessions (H10), 7 window groups; the number is fixed here, never read from the build under
-  test.
+  State format version: 10 (v3 hello state_format == 10; saved samples v1.state through v10.state). Format 6 carries
+  session logs and runner sessions (H10), 7 window groups, 8 the values kept on sessions, 9 the runs; the number is
+  fixed here, never read from the build under test.
 
 Checks, expected results fixed before the build:
   H1  restart-keeps-shells     boltty-cli server restart (on main) and boltty-cli --instance agents server restart
@@ -41,10 +41,10 @@ Checks, expected results fixed before the build:
                                shell pid and terminal modes; boltty-server@main refuses with
                                "main runs as boltty-server.service".
   H5  handover-keeps-state     Across boltty-cli --instance agents server restart, instance name, Light profile,
-                               state_format 7, log setting, driven_from list and window ownership all survive intact.
-  H6  state-format-v7          v3 hello reports state_format 7; crates/boltty-core/tests/handover/ holds v1.state
-                               through v7.state and --check-state accepts each with "ok N"; version 999 fails with
-                               "state version 999 is newer than this build reads (7)"; truncated v7.state fails with
+                               state_format 10, log setting, driven_from list and window ownership all survive intact.
+  H6  state-format-v10         v3 hello reports state_format 10; crates/boltty-core/tests/handover/ holds v1.state
+                               through v10.state and --check-state accepts each with "ok N"; version 999 fails with
+                               "state version 999 is newer than this build reads (10)"; truncated v10.state fails with
                                "state unreadable: ...".
   H7  keep-shells-off-restart  With keep_shells_on_upgrade = false on main and on agents, server restart exits 1 with
                                the exact --end-shells hint and leaves shells alive; server restart --end-shells ends
@@ -783,7 +783,7 @@ CHECKS: dict[str, tuple[str, Callable[[InstanceSuite, Expect], None]]] = {
     "H3": ("server-reset-and-confirm", check_h3),
     "H4": ("systemd-reload-handover", check_h4),
     "H5": ("handover-keeps-state", check_h5),
-    "H6": ("state-format-v7", check_h6),
+    "H6": ("state-format-v10", check_h6),
     "H7": ("keep-shells-off-restart", check_h7),
     "H8": ("update-server-instance", check_h8),
     "H9": ("servers-ui-restart", check_h9),

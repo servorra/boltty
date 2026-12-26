@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Gate for reaching side-tab rows that sit out of view in a tall list (12 projects, 70 panes).
 
-Usage: gate_side_reach.py [--app PATH] [--only R1,R2,...] [--keep]
+Usage: gate_side_reach.py [--app PATH] [--only R1,R2,...] [--fault NAME] [--keep]
 
 Fixture: one 1800 x 900 window, tab_style vertical, tab_groups project, tools panel off, animations off,
 cursor blink off, change counts on, holding 58 tabs across 12 small dirty git repositories with 12 split tabs
@@ -34,10 +34,12 @@ Checks (expected values match 2.6.2):
                      tab 57 with row 57 present in landmarks and checked in controls; scrolling to LastTab57 shows
                      its active highlight in the screenshot compared with tab 55 active.
   R7 drag-last       dragging repo01's header to the bottom edge of side-tabs-list auto-scrolls LastTab57 into
-                     view while repo01 stays drawn with moving=true; dropping below LastTab57 moves repo01 to the
+                     view within 25 s of scroll steps (a step is 30 ms and one frame, so within 833 frames, however
+                     long each takes) while repo01 stays drawn with moving=true; dropping below LastTab57 moves repo01 to the
                      end in landmarks, server workspace order and the bottom screenshot.
 
-Prints one "PASS Rn name" or "FAIL Rn name: why" line per check, then PASS (exit 0) or FAIL (exit 1).
+Prints one "PASS Rn name" or "FAIL Rn name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted fault
+(--fault, a boltty built with control-faults): no-edge-scroll fails R7.
 """
 
 from __future__ import annotations
@@ -62,7 +64,7 @@ sys.path.insert(0, str(REPO / "scripts/window-chrome"))
 import chrome_harness
 from chrome_harness import Fail, until
 from gate_change_counts import committed, drawn, wait
-from side_window import SideWindow
+from side_window import SideWindow, edge_scroll, steady
 
 ARGS = sys.argv[1:]
 
@@ -73,6 +75,7 @@ def arg(name: str, default: str | None = None) -> str | None:
 
 APP = Path(arg("--app", os.environ.get("BOLTTY_BIN", str(REPO / "target/release/boltty")))).resolve()
 ONLY = set((arg("--only") or "").split(",")) - {""}
+FAULT = arg("--fault")
 KEEP = "--keep" in ARGS
 
 WIN_W, WIN_H = 1800, 900
@@ -327,6 +330,7 @@ def build_rig(work: Path) -> tuple[SideWindow, list[list[str]]]:
         wdir,
         APP,
         settings,
+        fault=FAULT,
         extra_env={"SHELL": "/bin/bash", "PATH": "/usr/bin:/bin"},
         keep=KEEP,
     )
@@ -738,13 +742,13 @@ def run_r7(win: SideWindow, list_box: tuple[int, int, int, int]) -> None:
     win.move(sx, edge_y)
 
     wrong: list[str] = []
-    scrolled = wait(
-        lambda: box_in_view((win.rows_by_tab().get(LAST_TAB) or {}).get("box"), list_box, pad=12),
-        25.0,
-        0.15,
-    )
-    if not scrolled:
-        wrong.append(f"edge-scroll did not bring LastTab57 into view within 25 s (box={(win.rows_by_tab().get(LAST_TAB) or {}).get('box')})")
+
+    def last_box() -> list[int] | None:
+        return (win.rows_by_tab().get(LAST_TAB) or {}).get("box")
+
+    late = edge_scroll(win, lambda: box_in_view(last_box(), list_box, pad=12), last_box, 25.0)
+    if late:
+        wrong.append(f"edge-scroll did not bring LastTab57 into view: {late} (box={last_box()})")
         win.x("key", "Escape")
         win.x("mouseup", "1")
         check("R7", False, "; ".join(wrong))
@@ -752,7 +756,7 @@ def run_r7(win: SideWindow, list_box: tuple[int, int, int, int]) -> None:
 
     # Move out of the edge zone to stop auto-scroll.
     win.move(sx, int(ly1 - 110))
-    time.sleep(0.35)
+    steady(last_box)
 
     # Check dragged header stays drawn with moving=true even though repo01 scrolled off the top.
     sd = win.landmark_lines("side-drag").get(0) or {}
@@ -768,7 +772,8 @@ def run_r7(win: SideWindow, list_box: tuple[int, int, int, int]) -> None:
     r57 = win.rows_by_tab()[LAST_TAB]["box"]
     drop_y = int(r57[1] + r57[3] * 0.78)
     win.move(sx, drop_y)
-    time.sleep(0.25)
+    # The window has taken in the move once its drop line stands below LastTab57 (its tab's pane rows included).
+    wait(lambda: drawn(dl := win.landmark_lines("side-drop-line").get(0)) and dl["box"][1] >= drop_y, 10.0, 0.05)
     dl = win.landmark_lines("side-drop-line").get(0) or {}
     if not drawn(dl):
         wrong.append(f"side-drop-line not drawn below LastTab57: {dl}")

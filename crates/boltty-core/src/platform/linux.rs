@@ -620,6 +620,29 @@ pub(crate) enum Control {
     /// Hand the terminal back for a server update ([`Process::release`]).
     Release(SyncSender<Released>),
 }
+/// What has a terminal: its foreground group, and what was read about it.
+#[derive(Clone, Debug)]
+pub struct Front {
+    group: i32,
+    /// The group's leader, as [`Process::foreground_leader`] gives it.
+    pub leader: Option<(u32, u64)>,
+    /// The program the terminal was opened for, when that is no shell and has the terminal itself.
+    pub own: Option<Foreground>,
+}
+
+/// How long [`Process::front`] gives an answer again while the same group has the terminal.
+const FRONT_KEPT: Duration = Duration::from_secs(5);
+
+/// The program that has a terminal, by the names an agent list can match, and its first arguments.
+#[derive(Clone, Debug)]
+pub(crate) struct ForegroundCommand {
+    pub names: Vec<String>,
+    pub argv: Vec<String>,
+}
+
+/// How long a look at a terminal is told again what the last one found: that the shell itself has it, and the folder.
+const LOOK_KEPT: Duration = Duration::from_secs(1);
+
 pub(crate) struct Process {
     pub tx: SyncSender<Control>,
     wake: UnixStream,
@@ -630,6 +653,12 @@ pub(crate) struct Process {
     queued: Arc<AtomicUsize>,
     stop: Arc<AtomicBool>,
     join: Mutex<Option<thread::JoinHandle<()>>>,
+    /// Who had the terminal when it was last looked up: see [`Process::front`].
+    front: Mutex<Option<(Instant, Front)>>,
+    /// When the shell itself was last found to have the terminal: see [`Process::foreground_command`].
+    shell_seen: Mutex<Option<Instant>>,
+    /// The folder last found, when, and for which foreground group: see [`Process::looked_cwd`].
+    folder: Mutex<Option<(Instant, i32, Option<String>)>>,
 }
 impl Process {
     pub(crate) fn pid(&self) -> u32 {
@@ -677,6 +706,18 @@ impl Process {
             canonical: termios.c_lflag & libc::ICANON != 0,
             echo: termios.c_lflag & libc::ECHO != 0,
         })
+    }
+
+    /// Whether the pane's own shell edits a command line now: it has the terminal, it is a shell that runs no script,
+    /// and the terminal is not in line mode. A shell sets that while its prompt shows and takes it back for each
+    /// command, its own built-in ones too, so a prompt mark that a program printed does not pass for the shell's.
+    pub(crate) fn shell_edits_line(&self) -> bool {
+        let Some(shell) = self.identity else { return false };
+        self.foreground_group() == shell.pid
+            && process_identity(shell.pid).ok() == Some(shell)
+            && self.describe_reader(InputWait::Read, shell.pid).is_some_and(|reader| {
+                matches!(reader.program.as_str(), "bash" | "zsh" | "fish") && !reader.script && !reader.canonical
+            })
     }
 
     /// The terminal's foreground process group, or 0 when the terminal cannot say (one ioctl, no /proc reads).
@@ -837,6 +878,73 @@ impl Process {
             .then_some(Foreground { pid: current.pid, start: current.start, names })
     }
 
+    /// The innermost process of the terminal's foreground group, then its parents up to the group's leader, as pids and
+    /// start times. Empty when the group changed meanwhile.
+    pub fn foreground_chain(&self) -> Vec<(u32, u64)> {
+        let found = self.foreground().and_then(|found| process_identity(found.pid).ok());
+        found.map(|found| up_to_leader(found, &|pid| process_identity(pid).ok())).unwrap_or_default()
+    }
+
+    /// The program the terminal was opened for, when that is no shell and has the terminal itself: its pid, start time
+    /// and names (as [`Process::foreground`] gives them).
+    pub fn own_program(&self) -> Option<Foreground> {
+        const SHELLS: [&str; 12] =
+            ["sh", "bash", "dash", "ash", "zsh", "fish", "ksh", "mksh", "csh", "tcsh", "nu", "elvish"];
+        let root = self.identity?;
+        // SAFETY: tcgetpgrp only reads the terminal's foreground group.
+        if unsafe { libc::tcgetpgrp(self.master.as_raw_fd()) } != root.pid {
+            return None;
+        }
+        let found = self.foreground().filter(|found| found.pid == root.pid)?;
+        let users = std::env::var("SHELL").unwrap_or_default();
+        let users = users.rsplit('/').next().unwrap_or_default();
+        let is_shell = |name: &String| {
+            let name = name.trim_start_matches('-');
+            SHELLS.contains(&name) || name == users
+        };
+        (!found.names.iter().any(is_shell)).then_some(found)
+    }
+
+    /// Process `pid` when it is one of this terminal's session and of this user.
+    pub fn member(&self, pid: u32) -> Option<crate::program_resume::Process> {
+        let found = process_identity(i32::try_from(pid).ok()?).ok()?;
+        (found.session == self.identity?.session && process_is_ours(pid))
+            .then(|| crate::program_resume::Process { start: found.start, folder: identity_cwd(found) })
+    }
+
+    /// Who has the terminal. Looked up anew when another group has it, every few seconds, and with `fresh`; otherwise
+    /// the last answer, which costs no file, since every pane is looked at a few times a second. It can name a leader
+    /// that has just ended while the rest of its pipeline goes on, so a save asks for a fresh one.
+    pub fn front(&self, fresh: bool) -> Front {
+        // SAFETY: tcgetpgrp only reads the terminal's foreground group.
+        let group = unsafe { libc::tcgetpgrp(self.master.as_raw_fd()) };
+        let mut last = self.front.lock().unwrap();
+        if let Some((at, front)) = last.as_ref()
+            && !fresh
+            && front.group == group
+            && at.elapsed() < FRONT_KEPT
+        {
+            return front.clone();
+        }
+        let front = Front { group, leader: self.foreground_leader(), own: self.own_program() };
+        *last = Some((Instant::now(), front.clone()));
+        front
+    }
+
+    /// The leader of the terminal's foreground group, as its pid and start time: one for the whole run of a script,
+    /// whatever step it is at. None while the shell itself has it, or no group of this terminal's session.
+    pub fn foreground_leader(&self) -> Option<(u32, u64)> {
+        let root = self.identity?;
+        // SAFETY: tcgetpgrp only reads the terminal's foreground group.
+        let group = unsafe { libc::tcgetpgrp(self.master.as_raw_fd()) };
+        if group == root.pid {
+            return None;
+        }
+        let leader = process_identity(group).ok()?;
+        (leader.group == group && leader.session == root.session && leader.start >= root.start)
+            .then_some((u32::try_from(leader.pid).ok()?, leader.start))
+    }
+
     /// Invocation name of the foreground group leader, not the resolved binary
     /// symlink (for example, sh may execute the bash binary).
     pub fn foreground_program(&self) -> io::Result<String> {
@@ -908,19 +1016,10 @@ impl Process {
                 continue;
             }
             let name = fs::read_to_string(format!("/proc/{pid}/comm")).map(|n| n.trim_end().to_owned()).unwrap_or_default();
-            let argv = fs::read(format!("/proc/{pid}/cmdline"))
-                .map(|data| {
-                    data.split(|byte| *byte == 0)
-                        .filter(|arg| !arg.is_empty())
-                        .take(8)
-                        .map(|arg| String::from_utf8_lossy(&arg[..arg.len().min(256)]).into_owned())
-                        .collect()
-                })
-                .unwrap_or_default();
             members.push(SessionMember {
                 pid,
                 name,
-                argv,
+                argv: shown_arguments(pid),
                 state,
                 foreground: group == foreground,
                 seconds: (uptime - start / ticks).max(0.0) as u64,
@@ -929,6 +1028,49 @@ impl Process {
         verify()?;
         members.sort_by_key(|member| member.pid);
         Ok(members)
+    }
+
+    /// The program of the terminal's foreground group ([`Process::foreground`]), with its arguments as
+    /// [`Process::session_members`] gives them; None when it is the shell itself. It reads a few files, where the
+    /// session's members take some for every thread of this server. The restore asks for each pane several times a
+    /// second, so "the shell itself" is said again for a moment while the shell's group has the terminal, except with
+    /// `fresh`. A program is always looked up: it can end while the rest of its pipeline goes on in the same group, and
+    /// one that ended must not be named.
+    pub(crate) fn foreground_command(&self, fresh: bool) -> Option<ForegroundCommand> {
+        if crate::faults::planted("restore-walks-sessions") {
+            let foreground = self.foreground()?;
+            let member = self.session_members().ok()?.into_iter().find(|member| member.pid == foreground.pid)?;
+            return Some(ForegroundCommand { names: foreground.names, argv: member.argv });
+        }
+        let shell = self.identity?.pid;
+        let shells = self.foreground_group() == shell;
+        let mut seen = self.shell_seen.lock().unwrap();
+        if shells && !fresh && seen.is_some_and(|at| at.elapsed() < LOOK_KEPT) {
+            return None;
+        }
+        let command = self
+            .foreground()
+            .filter(|foreground| foreground.pid != shell)
+            .map(|foreground| ForegroundCommand { argv: shown_arguments(foreground.pid), names: foreground.names });
+        *seen = (shells && command.is_none()).then(Instant::now);
+        command
+    }
+
+    /// The folder as [`Process::cwd`] finds it, given again for a moment while the same group has the terminal, except
+    /// with `fresh`.
+    pub(crate) fn looked_cwd(&self, fresh: bool) -> Option<String> {
+        let group = self.foreground_group();
+        let mut last = self.folder.lock().unwrap();
+        if let Some((at, of, folder)) = last.as_ref()
+            && !fresh
+            && *of == group
+            && at.elapsed() < LOOK_KEPT
+        {
+            return folder.clone();
+        }
+        let folder = self.cwd();
+        *last = Some((Instant::now(), group, folder.clone()));
+        folder
     }
 
     pub fn current_exe(&self) -> io::Result<PathBuf> {
@@ -1350,6 +1492,9 @@ pub(crate) fn spawn(
         run_pane(pty, pid, child_event, wake_reader, rx, stopping, pending_count, command, tab, Resume::default())
     });
     Ok(Process {
+        front: Mutex::new(None),
+        shell_seen: Mutex::new(None),
+        folder: Mutex::new(None),
         tx,
         wake,
         pid: pid as u32,
@@ -1400,6 +1545,9 @@ pub(crate) fn adopt(
         run_pane(pty, pid, child_event, wake_reader, rx, stopping, pending_count, command, tab, resume)
     });
     Ok(Process {
+        front: Mutex::new(None),
+        shell_seen: Mutex::new(None),
+        folder: Mutex::new(None),
         tx,
         wake,
         pid: pid as u32,
@@ -1661,6 +1809,36 @@ struct ProcessIdentity {
     session: i32,
     start: u64,
 }
+/// The first arguments of process `pid`, as a question or a saved command line shows them: at most 8, of 256 bytes.
+fn shown_arguments(pid: i32) -> Vec<String> {
+    let data = fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+    data.split(|byte| *byte == 0)
+        .filter(|arg| !arg.is_empty())
+        .take(8)
+        .map(|arg| String::from_utf8_lossy(&arg[..arg.len().min(256)]).into_owned())
+        .collect()
+}
+
+/// `found` and its parents as pids and start times, up to the leader of its process group and never past it: what
+/// started the leader (a shell, or a wrapper with a group of its own) is not part of what has the terminal.
+fn up_to_leader(found: ProcessIdentity, look: &dyn Fn(i32) -> Option<ProcessIdentity>) -> Vec<(u32, u64)> {
+    let (group, mut current) = (found.group, found);
+    let mut chain = Vec::new();
+    // No process group nests deeper in practice; the limit only bounds a race with changing parents.
+    for _ in 0..64 {
+        let Ok(pid) = u32::try_from(current.pid) else { break };
+        chain.push((pid, current.start));
+        if current.pid == group {
+            break;
+        }
+        match look(current.parent) {
+            Some(parent) if parent.group == group => current = parent,
+            _ => break,
+        }
+    }
+    chain
+}
+
 /// The processes that can be in `shell`'s session, for `session_members`: the shell's descendants, and the processes
 /// this server adopted (it is a child subreaper, so a program that left the pane's tree by a double fork is its child)
 /// with theirs when they are still in the shell's session. The caller checks each one's session. Walking these reads a few files per process in Boltty's panes instead of one per process on the machine;
@@ -2135,6 +2313,13 @@ fn in_other_server_cgroup(pid: i32) -> bool {
         return false;
     };
     cgroup_of("self").as_deref() != Some(peer.as_str()) && cgroup_marked(&peer)
+}
+
+/// Every argument of process `pid`, empty ones too; None when it is gone.
+pub fn process_arguments(pid: i32) -> Option<Vec<String>> {
+    let bytes = fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    let bytes = bytes.strip_suffix(b"\0").unwrap_or(&bytes);
+    (!bytes.is_empty()).then(|| bytes.split(|byte| *byte == 0).map(|arg| String::from_utf8_lossy(arg).into_owned()).collect())
 }
 
 /// The arguments of process `pid`, from /proc/<pid>/cmdline.
@@ -3485,6 +3670,83 @@ pub fn process_start(pid: u32) -> Option<u64> {
     process_identity(i32::try_from(pid).ok()?).ok().map(|identity| identity.start)
 }
 
+/// When a process of this boot with the start time `start` started, on the wall clock.
+fn started_at(start: u64) -> Option<std::time::SystemTime> {
+    // SAFETY: sysconf has no preconditions; clock_gettime writes only the timespec we own.
+    let ticks = u64::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) }).ok().filter(|ticks| *ticks > 0)?;
+    let mut now: libc::timespec = unsafe { std::mem::zeroed() };
+    if unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &mut now) } != 0 {
+        return None;
+    }
+    let up = Duration::new(u64::try_from(now.tv_sec).ok()?, u32::try_from(now.tv_nsec).ok()?);
+    let start = Duration::from_millis(start.saturating_mul(1000) / ticks);
+    std::time::SystemTime::now().checked_sub(up.checked_sub(start)?)
+}
+
+/// When a process of this boot with the start time `start` started, in Unix milliseconds.
+pub fn started_unix_ms(start: u64) -> Option<i64> {
+    let since = started_at(start)?.duration_since(std::time::UNIX_EPOCH).ok()?;
+    i64::try_from(since.as_millis()).ok()
+}
+
+/// What a running process wrote about itself into `path`, at most `most` bytes: only from a regular file of this user,
+/// not through a link, written after the process with the start time `start` began. `NotFound` when there is no such
+/// file or it is an older process's; `InvalidData` for one that is not read. Never waits (a FIFO is refused) and never
+/// changes the file.
+///
+/// The planted `session-file-link-followed`, `session-file-any-owner`, `session-file-unbounded`,
+/// `session-file-limit-too-low` and `stale-conversation-file` each leave out one of these rules.
+pub fn read_process_file(path: &Path, most: u64, start: u64) -> io::Result<Vec<u8>> {
+    use crate::faults::planted;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let refused = |why: &str| io::Error::new(io::ErrorKind::InvalidData, why.to_owned());
+    let follow = if planted("session-file-link-followed") { 0 } else { libc::O_NOFOLLOW };
+    let file = File::options().read(true).custom_flags(follow | libc::O_NONBLOCK | libc::O_NOCTTY).open(path).map_err(|e| {
+        if e.kind() == io::ErrorKind::NotFound { e } else { refused("cannot be opened") }
+    })?;
+    let about = file.metadata()?;
+    if !about.is_file() || (about.uid() != uid() && !planted("session-file-any-owner")) {
+        return Err(refused("not a regular file of this user"));
+    }
+    // The clocks of the file system and of processes are coarse, and the wall clock may have been set a little since.
+    let old = started_at(start).zip(about.modified().ok()).is_none_or(|(start, written)| written + Duration::from_secs(2) < start);
+    if old && !planted("stale-conversation-file") {
+        return Err(io::Error::from(io::ErrorKind::NotFound));
+    }
+    let most = match () {
+        () if planted("session-file-unbounded") => u64::MAX - 1,
+        () if planted("session-file-limit-too-low") => most / 2,
+        () => most,
+    };
+    let mut bytes = Vec::new();
+    file.take(most + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > most {
+        return Err(refused("too large"));
+    }
+    Ok(bytes)
+}
+
+/// This boot's id: a pid and start time name a process only together with it. None when it cannot be read.
+pub fn boot_id() -> Option<String> {
+    static ID: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    ID.get_or_init(|| {
+        let id = fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?.trim().to_owned();
+        (!id.is_empty()).then_some(id)
+    })
+    .clone()
+}
+
+/// The user this process runs as.
+pub fn user_id() -> u32 {
+    uid()
+}
+
+/// Whether process `pid` belongs to the user this process runs as.
+pub fn process_is_ours(pid: u32) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    fs::metadata(format!("/proc/{pid}")).is_ok_and(|process| process.uid() == uid())
+}
+
 /// Whether process `pid`, started at `start`, still comes from the terminal whose program is `root`, by the rule a
 /// connection is admitted with: it or a parent is in `root`'s group or session, or is `root`. The first read settles
 /// the usual case, a process in the pane's session; only one that left it walks its parents.
@@ -3680,5 +3942,36 @@ mod runtime_directory_tests {
         assert_eq!(open_files_target(65_536, 1_048_576), None);
         assert_eq!(open_files_target(1024, 1024), None);
         assert_eq!(open_files_target(100_000, 1_048_576), None);
+    }
+}
+
+#[cfg(test)]
+mod chain_tests {
+    use super::*;
+    use crate::program_resume::{Reports, Said};
+
+    #[test]
+    fn what_started_the_leader_never_counts_and_the_leaders_own_report_settles_it() {
+        // A wrapper with a group of its own (5) started the leader (7), which started a child in its group (8).
+        let known = [(5, 1, 5), (7, 5, 7), (8, 7, 7)];
+        let look = |pid: i32| {
+            let (pid, parent, group) = *known.iter().find(|(known, ..)| *known == pid)?;
+            Some(ProcessIdentity { pid, parent, group, session: 5, start: 100 + u64::from(pid.unsigned_abs()) })
+        };
+        let chain = up_to_leader(look(8).unwrap(), &look);
+        assert_eq!(chain, [(8, 108), (7, 107)]);
+        let leader = [(7, 107)];
+        let id = |said: Option<&Said>| match said {
+            Some(Said::Command { argv, .. }) => argv.last().cloned(),
+            _ => None,
+        };
+        // All three reported, each a conversation of its own.
+        let reports = Reports::of(&[(5, 105, "wrapper"), (7, 107, "leader"), (8, 108, "child")]);
+        assert_eq!(id(reports.said(&chain)).as_deref(), Some("leader"));
+        assert_eq!(reports.said(&leader), reports.said(&chain));
+        // Without one of its own the leader leaves it to its child; the wrapper still has no say.
+        let reports = Reports::of(&[(5, 105, "wrapper"), (8, 108, "child")]);
+        assert_eq!(reports.said(&leader), None);
+        assert_eq!(id(reports.said(&chain)).as_deref(), Some("child"));
     }
 }

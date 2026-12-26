@@ -63,6 +63,11 @@ impl Engine {
         self.0.1.post_ai_chosen.store(enabled, Ordering::Release);
     }
 
+    /// Whether the user has AI features off, in the settings or by `--post-ai`; a Light profile alone does not count.
+    pub fn ai_features_refused(&self) -> bool {
+        self.0.1.post_ai_chosen.load(Ordering::Acquire) || self.0.1.post_ai_forced.load(Ordering::Acquire)
+    }
+
     /// Gives the server the function that writes a profile change to its settings file.
     pub fn set_profile_writer(&self, writer: ProfileWriter) {
         *self.0.1.profile_writer.lock().unwrap() = Some(writer);

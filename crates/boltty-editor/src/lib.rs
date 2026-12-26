@@ -14,7 +14,7 @@ mod language;
 
 use std::{ops::Range, path::Path, time::Duration};
 
-use boltty_edit::{Document, Open, Rope, TextEdit};
+use boltty_edit::{Document, Open, Rope, TextEdit, with_line_ends};
 use boltty_syntax::Syntax;
 
 pub use clock::Clock;
@@ -431,10 +431,10 @@ impl Editor {
         &self.clip.text
     }
 
-    /// Puts text on the editor's clipboard, as a paste from elsewhere brings it.
+    /// Puts text on the editor's clipboard, as a paste from elsewhere brings it, with the file's own line ends.
     pub fn set_clipboard(&mut self, text: &str) {
         self.clip = Clip {
-            text: text.to_owned(),
+            text: with_line_ends(text, self.newline).into_owned(),
             pieces: Vec::new(),
             lines: false,
         };

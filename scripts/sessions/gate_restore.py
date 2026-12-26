@@ -47,13 +47,22 @@ Checks (expected values fixed before the build; texts from the approved restore 
       none on General; each writes its key; out of range the exact banner text and nothing written; Reset takes the
       key out; Restore layout off disables the rest; Settings > Agents: Resume command writes and an empty field
       takes resume_command out
+  V16 a line printed while a save has read the pane's text and not finished (the save is held there through
+      BOLTTY_GATE_SAVE_HOLD): in the file within 7 s; the pane then left alone for 11 s: the file not written again;
+      the same with a server stop as soon as the held save goes on: in the file when the server has ended
+  V17 the last line before the prompt, in the saved file: ending in the first one or four characters of GATE_TOKEN's
+      value, whole; holding the whole value, as stars; holding the first line of a secret of two lines, as stars. Text
+      that may go on, its program still running, never shows the beginning of the value: at the cursor; filling the
+      row up to the pane's edge; wrapped over it; above a prompt mark that the program printed itself, also when
+      that is the pane's first process or the shell runs a built-in command
 
 Planted faults (BOLTTY_CONTROL_FAULT on the server) and the checks each must fail, all others passing:
   restored-pane-in-home V1, restored-line-missing V2 V2b, restored-not-dimmed V2, unmasked-save V3,
   rows-masked-one-by-one V3, world-readable V4, files-kept V5, any-command-run V6, state-line-typed V6,
   resume-guessed V7, started-before-client V8, written-on-output V9, files-left V10, raw-bytes-shown V11,
   all-or-nothing V11, programs-restarted V12, socket-ignored V13, handover-as-restart V14; in the window:
-  restore-row-not-written V15, restore-layout-in-general V15
+  restore-row-not-written V15, restore-layout-in-general V15; saved-time-after-text V16,
+  last-line-undecided V17, open-text-finished V17, any-mark-finishes V17
 
 Prints "PASS Vn name" or "FAIL Vn name: why" per check, then "gate-restore: PASS" (exit 0) or "gate-restore: FAIL
 Vn ..." (exit 1).
@@ -178,6 +187,7 @@ class Server:
             self.runtime / "boltty/server.sock" if self.default_socket else folder / options.get("name", "s.sock")
         )
         self.umask = options.get("umask")
+        self.more_env: dict[str, str] = options.get("env", {})
         self.process: subprocess.Popen | None = None
         self.owner: Conn | None = None
         self.pid = 0
@@ -204,10 +214,11 @@ class Server:
             "TERM": "xterm-256color",
             "GATE_TOKEN": GATE_TOKEN,
             "GATE_AGENT_LOG": str(self.folder / "agent.log"),
+            "BOLTTY_GATE_SAVE_HOLD": str(self.folder / "save"),
         }
         if self.fault:
             env["BOLTTY_CONTROL_FAULT"] = self.fault
-        return env
+        return env | self.more_env
 
     def start(self) -> Server:
         arguments = [str(self.program), "--server", "--config", str(self.config)]
@@ -251,9 +262,8 @@ class Server:
             self.process.wait(10)
         for pid in processes(["sleep", "3001"]) + processes(["sleep", "3002"]) + processes(["sleep", "3003"]):
             try:
-                if str(self.home) in os.readlink(f"/proc/{pid}/cwd") or self.folder.name in Path(
-                    f"/proc/{pid}/environ"
-                ).read_text(errors="replace"):
+                # The whole HOME, as in `started`: a short folder name would match other runs' processes too.
+                if f"HOME={self.home}\0".encode() in Path(f"/proc/{pid}/environ").read_bytes():
                     os.kill(pid, signal.SIGKILL)
             except OSError:
                 pass
@@ -539,10 +549,11 @@ def v2(suite: Suite, expect: Expect) -> None:
             fifty(h)
             time.sleep(6.5)
             saved(h)
+            # Read before the restart: the new server writes the file again, perhaps in the next minute.
+            minute = saved_minute(h)
             h.reboot()
             pane = h.panes()[0]
             until(lambda pane=pane: restored_lines(h.text(pane)), "the restored line", 10)
-            minute = saved_minute(h)
             text = h.text(pane)
             got = [line.strip() for line in text if re.fullmatch(r"L\d+", line.strip())]
             expect.equal(f"{lines} lines: saved text", got, want)
@@ -1130,6 +1141,71 @@ def v15(suite: Suite, expect: Expect) -> None:
         del config
 
 
+def print_during_save(h: Server, tab: str, word: str) -> None:
+    """Prints `word` in `tab` while a save has read the pane's text and not finished, then lets the save go on."""
+    hold, held = h.folder / "save", h.folder / "save.held"
+    hold.touch()
+    type_and_wait(h, tab, f"echo before-{word}", f"before-{word}")
+    until(held.exists, "a save held after reading the text", 8)
+    # The word is built by the shell; the prompt is back once a second line of it shows.
+    type_and_wait(h, tab, f"echo {word}-$((6*7)).", f"{word}-42.")
+    time.sleep(0.3)
+    held.unlink()
+
+
+def v16(suite: Suite, expect: Expect) -> None:
+    with suite.server({"restore_save_seconds": 5}) as h:
+        tab = h.shell(h.home)
+        file = h.restore_folder / f"{tab}.scrollback"
+        print_during_save(h, tab, "late")
+        kept = wait(lambda: file.exists() and b"late-42." in file.read_bytes(), 7)
+        expect.that(kept, "a line printed during a save is not in the file after the next one")
+        if kept:
+            written = file.stat().st_mtime_ns
+            time.sleep(11)
+            expect.equal("a quiet pane's file written again", file.stat().st_mtime_ns, written)
+        print_during_save(h, tab, "last")
+        h.stop()
+        expect.that(b"last-42." in file.read_bytes(), "a line printed during a save is not in the file after a stop")
+
+
+def v17(suite: Suite, expect: Expect) -> None:
+    first, second = "pair-secret-" + "c4e8a1f7b3d9", "second-" + "e2b6d0a4c8f1"
+    start = GATE_TOKEN[:4]
+    marks = r"\033]133;D\007\033]133;A\007\033]133;B\007"
+    # No typed command line holds what is looked for. The last value is the whole last line wanted in the file.
+    finished = {
+        "one character": (f"printf 'one%s\\n' '-{start[:1]}'", f"one-{start[:1]}"),
+        "four characters": (f"printf 'four%s\\n' '-{start}'", f"four-{start}"),
+        "the whole secret": ("printf 'whole%s%s\\n' - \"$GATE_TOKEN\"", "whole-" + "*" * len(GATE_TOKEN)),
+        "one line of two": ("printf 'pair%s%s\\n' : \"${GATE_PAIR_KEY%%$'\\n'*}\"", "pair:" + "*" * len(first)),
+    }
+    # The last value is text the file must hold, right before the secret's characters.
+    edge = 80 - len("edge-") - len(start)
+    printed = f"clear; printf 'mark%s\\033[B\\r{marks}' '-{start}'"
+    still_open = {
+        "at the cursor": (f"clear; printf 'open%s' '-{start}'; sleep 60", "open-"),
+        "up to the edge": (f"clear; printf '%{edge}sedge%s' '' '-{start}'; sleep 60", "edge-"),
+        "over the edge": (f"clear; printf '%{edge}swrap%s' '' \"-${{GATE_TOKEN:0:14}}\"; sleep 60", "wrap-"),
+        "above a printed mark": (f"{printed}; sleep 60", "mark-"),
+        "above a mark of the first process": (f'exec bash -c "{printed}; sleep 60; :"', "mark-"),
+        "above a mark, a built-in running": (f"{printed}; read -t 60 -r", "mark-"),
+    }
+    with suite.server({"restore_save_seconds": 5}, env={"GATE_PAIR_KEY": f"{first}\n{second}"}) as h:
+        tabs = {name: h.shell(h.home) for name in [*finished, *still_open]}
+        for name, (command, _) in finished.items():
+            h.type(tabs[name], f"{command}\r")
+        for name, (command, _) in still_open.items():
+            h.type(tabs[name], f"{command}\r")
+        time.sleep(12)
+        files = {name: (h.restore_folder / f"{tab}.scrollback").read_text("utf-8") for name, tab in tabs.items()}
+    for name, (_, want) in finished.items():
+        expect.equal(f"finished, {name}: the last saved line", files[name].splitlines()[-1:], [want])
+    for name, (_, before) in still_open.items():
+        expect.that(before in files[name], f"open, {name}: {before!r} was not saved")
+        expect.that(f"{before}{start}" not in files[name], f"open, {name}: the beginning of the secret is in the file")
+
+
 CHECKS: dict[str, tuple[str, Callable[[Suite, Expect], None]]] = {
     "V1": ("layout-back", v1),
     "V2": ("text-back", v2),
@@ -1147,6 +1223,8 @@ CHECKS: dict[str, tuple[str, Callable[[Suite, Expect], None]]] = {
     "V13": ("per-socket", v13),
     "V14": ("handover-is-not-restart", v14),
     "V15": ("settings-group", v15),
+    "V16": ("output-during-a-save", v16),
+    "V17": ("last-line-whole", v17),
 }
 # Each planted fault (BOLTTY_CONTROL_FAULT) and the checks it must fail; every other check passes under it.
 FAULTS: dict[str, list[str]] = {
@@ -1170,6 +1248,10 @@ FAULTS: dict[str, list[str]] = {
     "handover-as-restart": ["V14"],
     "restore-row-not-written": ["V15"],
     "restore-layout-in-general": ["V15"],
+    "saved-time-after-text": ["V16"],
+    "last-line-undecided": ["V17"],
+    "open-text-finished": ["V17"],
+    "any-mark-finishes": ["V17"],
 }
 
 

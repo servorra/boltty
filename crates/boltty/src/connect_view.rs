@@ -441,6 +441,11 @@ impl ConnectView {
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         let key = keystroke.key.as_str();
+        // The planted fault `field-drops-space`, as in the window's own fields.
+        if key == "space" && self.kit.record().faults().is("field-drops-space") {
+            cx.stop_propagation();
+            return;
+        }
         let screen = if matches!(self.state, State::Asking { .. }) {
             SSH_SCREEN
         } else {
@@ -464,6 +469,7 @@ impl ConnectView {
             }
             (State::Asking { prompt, typed, .. }, _) if prompt.kind != AskKind::HostKey => {
                 let mods = &keystroke.modifiers;
+                crate::clipboard_text::copy_secret_fault(crate::main_window::chord_of(keystroke), typed, self.kit.record().faults(), cx);
                 if key == "backspace" {
                     typed.pop();
                 } else if mods.control && key == "v" {
@@ -795,9 +801,12 @@ impl Render for ConnectView {
             .justify_center()
             .font_family(interface_font())
             .capture_key_down(cx.listener(Self::key))
+            .on_key_down(|event, _, _| crate::whole_text::key_untaken(event))
+            .child(crate::whole_text::handler())
             .child(card);
         if self.over_window {
-            view.absolute()
+            crate::popover::keeps_mouse(view)
+                .absolute()
                 .inset_0()
                 .bg(paint(self.colors.background, 0.5))
                 .into_any_element()

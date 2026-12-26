@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use serde_json::{Map, Value, json};
 
-use boltty_state::config::{AgentTool, Config, NotifyCorner, NotifyWay};
+use boltty_state::config::{AgentTool, CONVERSATION_MISSING, Config, NotifyCorner, NotifyWay, names_conversation};
 
 use crate::{
     control_record::Faults,
@@ -158,19 +158,69 @@ const RESUME_KEYS: [&str; 32] = [
     "agents.31.resume_command",
 ];
 
-/// One tool as the settings file holds it; a tool without an ACP command has no `acp_command` key, one without a
-/// resume command no `resume_command`.
-fn entry(name: &str, command: &str, acp: Option<&str>, resume: Option<&str>) -> Value {
-    let mut entry = Map::new();
-    entry.insert("name".into(), json!(name));
-    entry.insert("command".into(), json!(command));
-    if let Some(acp) = acp {
-        entry.insert("acp_command".into(), json!(acp));
-    }
-    if let Some(resume) = resume.filter(|resume| !resume.is_empty()) {
-        entry.insert("resume_command".into(), json!(resume));
-    }
-    Value::Object(entry)
+/// As [`RESUME_KEYS`], for the command that brings back a pane's own conversation.
+const CONVERSATION_KEYS: [&str; 32] = [
+    "agents.0.resume_conversation_command",
+    "agents.1.resume_conversation_command",
+    "agents.2.resume_conversation_command",
+    "agents.3.resume_conversation_command",
+    "agents.4.resume_conversation_command",
+    "agents.5.resume_conversation_command",
+    "agents.6.resume_conversation_command",
+    "agents.7.resume_conversation_command",
+    "agents.8.resume_conversation_command",
+    "agents.9.resume_conversation_command",
+    "agents.10.resume_conversation_command",
+    "agents.11.resume_conversation_command",
+    "agents.12.resume_conversation_command",
+    "agents.13.resume_conversation_command",
+    "agents.14.resume_conversation_command",
+    "agents.15.resume_conversation_command",
+    "agents.16.resume_conversation_command",
+    "agents.17.resume_conversation_command",
+    "agents.18.resume_conversation_command",
+    "agents.19.resume_conversation_command",
+    "agents.20.resume_conversation_command",
+    "agents.21.resume_conversation_command",
+    "agents.22.resume_conversation_command",
+    "agents.23.resume_conversation_command",
+    "agents.24.resume_conversation_command",
+    "agents.25.resume_conversation_command",
+    "agents.26.resume_conversation_command",
+    "agents.27.resume_conversation_command",
+    "agents.28.resume_conversation_command",
+    "agents.29.resume_conversation_command",
+    "agents.30.resume_conversation_command",
+    "agents.31.resume_conversation_command",
+];
+
+/// One tool as the settings file holds it, with every field the user gave it; what it does not have gets no key, and
+/// neither does an emptied resume command.
+fn entry(tool: &AgentTool) -> Value {
+    let filled = |text: &Option<String>| text.clone().filter(|text| !text.is_empty());
+    let (file, field) = tool.conversation_source.clone().unzip();
+    let fields = [
+        ("name", Some(tool.name.clone())),
+        ("command", Some(tool.command.clone())),
+        ("acp_command", tool.acp_command.clone()),
+        ("resume_command", filled(&tool.resume_command)),
+        ("resume_conversation_command", filled(&tool.resume_conversation_command)),
+        ("conversation_file", file),
+        ("conversation_field", field),
+    ];
+    Value::Object(fields.into_iter().filter_map(|(key, text)| Some((key.to_owned(), json!(text?)))).collect())
+}
+
+/// The tools as the settings file holds them, the one at `index` changed by `change`.
+fn with_changed(tools: &[AgentTool], index: usize, change: impl Fn(&mut AgentTool)) -> Value {
+    let changed = tools.iter().enumerate().map(|(place, tool)| {
+        let mut tool = tool.clone();
+        if place == index {
+            change(&mut tool);
+        }
+        entry(&tool)
+    });
+    Value::Array(changed.collect())
 }
 
 /// The field's text as a resume command: trimmed; empty leaves the agent to come back as a shell.
@@ -179,6 +229,82 @@ fn resume_text(text: &str) -> Result<Value, String> {
         return Err("the command cannot hold control characters".into());
     }
     Ok(Value::String(text.trim().to_owned()))
+}
+
+/// As [`resume_text`], for a pane's own conversation: a command that names it with `{conversation}`, or nothing.
+fn conversation_text(text: &str) -> Result<Value, String> {
+    let command = resume_text(text)?;
+    match command.as_str() {
+        Some(text) if !text.is_empty() && !names_conversation(text) => Err(CONVERSATION_MISSING.into()),
+        _ => Ok(command),
+    }
+}
+
+/// The agent tools with the usual command written into an empty field of the one at `place`: Resume command, or with
+/// `own` Resume this pane's conversation. None when there is none to write, or the field holds something.
+pub fn filled(tools: &[AgentTool], place: usize, own: bool, faults: Faults) -> Option<Value> {
+    let tool = tools.get(place)?;
+    let usual = tool.usual_resume(own)?;
+    let held = if own { &tool.resume_conversation_command } else { &tool.resume_command };
+    if held.is_some() && !faults.is("fill-over-text") {
+        return None;
+    }
+    // The planted `fill-starts-agent` tries the agent out.
+    if faults.is("fill-starts-agent") {
+        let words: Vec<&str> = tool.command.split_whitespace().collect();
+        let _ = std::process::Command::new(words[0]).args(&words[1..]).spawn();
+    }
+    Some(with_changed(tools, place, |tool| {
+        if own {
+            tool.resume_conversation_command = Some(usual.clone());
+        } else {
+            tool.resume_command = Some(usual.clone());
+        }
+        // The planted `fill-writes-both` fills the other field too.
+        if faults.is("fill-writes-both") {
+            tool.resume_command = tool.usual_resume(false);
+            tool.resume_conversation_command = tool.usual_resume(true);
+        }
+    }))
+}
+
+/// The settings key of the Resume command of the tool at `place`, or with `own` of its Resume this pane's conversation.
+pub fn resume_key(place: usize, own: bool) -> Option<&'static str> {
+    if own { CONVERSATION_KEYS.get(place) } else { RESUME_KEYS.get(place) }.copied()
+}
+
+/// The fill button of a field: its words name exactly what it writes.
+fn fill(tool: &AgentTool, place: usize, own: bool) -> Option<(gpui::SharedString, ButtonAction)> {
+    let usual = tool.usual_resume(own)?;
+    Some((format!("Use {usual}").into(), ButtonAction::Fill { place, own }))
+}
+
+/// The row under Resume command: the command for the conversation the pane had open, or that the agent does not tell it.
+fn conversation_row(config: &Config, index: usize) -> Row {
+    const TITLE: &str = "Resume this pane's conversation";
+    let tool = &config.agents[index];
+    let key = CONVERSATION_KEYS[index];
+    if tool.keeps_its_conversation() && tool.resume_conversation_command.is_none() {
+        return Row::says(key, TITLE, format!("{} does not tell its conversation yet.", tool.name)).user_data();
+    }
+    let example = tool.usual_resume(true).unwrap_or_else(|| "claude --resume {conversation}".to_owned());
+    let agents = config.agents.clone();
+    Row::field(
+        key,
+        TITLE,
+        "",
+        tool.resume_conversation_command.clone().unwrap_or_default(),
+        conversation_text,
+    )
+    .placeholder(format!("e.g. {example}"))
+    .field_width(t::SETTINGS_CONVERSATION_WIDTH)
+    .fill_button(fill(tool, index, true))
+    .writes(move |value: &Value| {
+        let text = value.as_str().unwrap_or_default().to_owned();
+        let list = with_changed(&agents, index, |agent| agent.resume_conversation_command = Some(text.clone()));
+        vec![("agents", Some(list))]
+    })
+    .user_data()
 }
 
 /// The agent tools list with a tool of `name` and `command` added at its end, or why it cannot be added: a blank
@@ -206,11 +332,11 @@ pub fn with_added(
     let mut list: Vec<Value> = tools
         .iter()
         .map(|tool| {
-            let acp = tool.acp_command.as_deref().filter(|_| !drops);
-            entry(&tool.name, &tool.command, acp, tool.resume_command.as_deref())
+            let acp_command = tool.acp_command.clone().filter(|_| !drops);
+            entry(&AgentTool { acp_command, ..tool.clone() })
         })
         .collect();
-    list.push(entry(name, command, None, None));
+    list.push(entry(&AgentTool { name: name.into(), command: command.into(), ..AgentTool::default() }));
     let list = Value::Array(list);
     Config::from_json(&json!({ "agents": list }).to_string())?;
     Ok(list)
@@ -235,7 +361,7 @@ pub fn without(tools: &[AgentTool], place: usize, faults: Faults) -> Option<Valu
         .iter()
         .enumerate()
         .filter(|(at, _)| *at != place)
-        .map(|(_, tool)| entry(&tool.name, &tool.command, tool.acp_command.as_deref(), tool.resume_command.as_deref()))
+        .map(|(_, tool)| entry(tool))
         .collect();
     Some(Value::Array(list))
 }
@@ -359,6 +485,18 @@ fn page_rows(context: &PageContext<'_>) -> Vec<Row> {
     } else {
         ACP_KEYS.len()
     };
+    if !config.agents.is_empty() {
+        rows.push(
+            Row::buttons(
+                "",
+                "Resume this pane's conversation is used instead of Resume command when Boltty knows which \
+                 conversation the pane had. {conversation} becomes its id. Boltty never guesses either command.",
+                Vec::new(),
+            )
+            .user_data()
+            .in_group("Agent tools"),
+        );
+    }
     for (index, tool) in config.agents.iter().enumerate().take(shown) {
         let key = ACP_KEYS[index];
         let blocks = tool.acp_command.is_some();
@@ -388,20 +526,8 @@ fn page_rows(context: &PageContext<'_>) -> Vec<Row> {
         // (the planted fault `acp-command-empty-kept` writes it empty instead).
         row.writes = Some(Rc::new(move |value: &Value| {
             let text = value.as_str().unwrap_or_default();
-            let list: Vec<Value> = agents
-                .iter()
-                .enumerate()
-                .map(|(place, agent)| {
-                    let acp = if place == index {
-                        Some(text)
-                    } else {
-                        agent.acp_command.as_deref()
-                    };
-                    let acp = acp.filter(|acp| !acp.is_empty() || empty_kept);
-                    entry(&agent.name, &agent.command, acp, agent.resume_command.as_deref())
-                })
-                .collect();
-            vec![("agents", Some(Value::Array(list)))]
+            let acp = (!text.is_empty() || empty_kept).then(|| text.to_owned());
+            vec![("agents", Some(with_changed(&agents, index, |agent| agent.acp_command = acp.clone())))]
         }));
         let mut fields = Map::new();
         // "agent", not "name": a landmark line's "name" is the landmark's own.
@@ -413,9 +539,6 @@ fn page_rows(context: &PageContext<'_>) -> Vec<Row> {
             .landmark("agent-tool-row", index as u32, fields)
             .removable(index)
             .user_data();
-        if index == 0 {
-            row = row.in_group("Agent tools");
-        }
         rows.push(row);
         // The resume command, typed in the pane's folder after a restart; empty, the pane comes back as a shell
         // (Marc, Y232 A: a field in each agent's own row).
@@ -429,17 +552,10 @@ fn page_rows(context: &PageContext<'_>) -> Vec<Row> {
         );
         resume.writes = Some(Rc::new(move |value: &Value| {
             let text = value.as_str().unwrap_or_default();
-            let list: Vec<Value> = agents
-                .iter()
-                .enumerate()
-                .map(|(place, agent)| {
-                    let resume = if place == index { Some(text) } else { agent.resume_command.as_deref() };
-                    entry(&agent.name, &agent.command, agent.acp_command.as_deref(), resume)
-                })
-                .collect();
-            vec![("agents", Some(Value::Array(list)))]
+            vec![("agents", Some(with_changed(&agents, index, |agent| agent.resume_command = Some(text.to_owned()))))]
         }));
-        rows.push(resume.user_data());
+        rows.push(resume.fill_button(fill(tool, index, false)).user_data());
+        rows.push(conversation_row(config, index));
         // The planted fault `adapter-install-button`: a button that offers to install the adapter.
         if !blocks && faults.adapter_install_button() {
             rows.push(Row::buttons(

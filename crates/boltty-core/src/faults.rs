@@ -375,6 +375,21 @@ pub(crate) fn run_queue_global() -> bool {
     planted("run-queue-global")
 }
 
+/// An update does not wait for a caller that is still reading the output of a run that ended.
+pub(crate) fn update_cuts_readers() -> bool {
+    planted("update-cuts-readers")
+}
+
+/// Run ids count from the start again after an update, so an old id names a later run.
+pub(crate) fn run_id_reused() -> bool {
+    planted("run-id-reused")
+}
+
+/// A run is queued while an update is on its way, and is lost with the old build.
+pub(crate) fn run_start_during_update() -> bool {
+    planted("run-start-during-update")
+}
+
 /// `run` on a shell session stops its shell and runs there.
 pub(crate) fn run_replaces_shell() -> bool {
     planted("run-replaces-shell")
@@ -461,15 +476,115 @@ pub fn pane_look_in_accept() -> bool {
     planted("pane-look-in-accept")
 }
 
-/// Any other instance's panes drive this server, listed in `driven_from` or not (also what `driver-transitive` and
-/// `run-allows-non-owner` plant).
+/// Any other instance's panes drive this server, listed in `driven_from` or not (what `driver-transitive`,
+/// `run-allows-non-owner` and `value-any-driver` plant).
 pub(crate) fn any_instance_drives() -> bool {
-    planted("driver-transitive") || planted("run-allows-non-owner")
+    planted("driver-transitive") || planted("run-allows-non-owner") || planted("value-any-driver")
+}
+
+/// A server that took over in an update refuses `op`, by the fault planted: `old-window-refused` (every change to the
+/// tabs), `update-refuses-tab-move` or `update-refuses-side-shell`.
+pub(crate) fn refused_after_update(op: &str) -> bool {
+    let fault = match op {
+        "workspace_set" => "old-window-refused",
+        "tab_move" => "update-refuses-tab-move",
+        "side_shell_open" => "update-refuses-side-shell",
+        _ => return false,
+    };
+    planted(fault) && std::env::args_os().any(|arg| arg == "--take-over")
+}
+
+/// An update does not wait for the answers to input that was taken, which come late.
+pub fn input_answer_cut() -> bool {
+    planted("input-answer-cut")
+}
+
+/// The runs that wait are not handed over at an update.
+pub(crate) fn runs_queue_dropped() -> bool {
+    planted("runs-queue-dropped")
+}
+
+/// The new build of an updated server does not wait for the run that goes.
+pub(crate) fn runs_not_followed() -> bool {
+    planted("runs-not-followed")
+}
+
+/// The old and the new build of an updated server both record a run.
+pub(crate) fn run_record_twice() -> bool {
+    planted("run-record-twice")
+}
+
+/// A server that stops while it waits for the stored secrets leaves out the record of a run that ended.
+pub(crate) fn held_run_record_dropped() -> bool {
+    planted("held-run-record-dropped")
+}
+
+/// A key a caller gave a run before starts another run.
+pub(crate) fn run_asked_again_blindly() -> bool {
+    planted("run-asked-again-blindly")
+}
+
+/// A session's queue takes any number of runs, however large.
+pub(crate) fn runs_limit_ignored() -> bool {
+    planted("runs-limit-ignored")
+}
+
+/// The sessions' facts are given to programs in panes too.
+pub(crate) fn facts_to_panes() -> bool {
+    planted("facts-to-panes")
+}
+
+/// How many terminals are attached to `session`: `now`, or under `facts-attached-stays` the most there ever were.
+pub(crate) fn attached_stays(session: &str, now: usize) -> usize {
+    static MOST: std::sync::Mutex<std::collections::BTreeMap<String, usize>> =
+        std::sync::Mutex::new(std::collections::BTreeMap::new());
+    if !planted("facts-attached-stays") {
+        return now;
+    }
+    let mut most = MOST.lock().unwrap();
+    let entry = most.entry(session.to_owned()).or_default();
+    *entry = now.max(*entry);
+    *entry
+}
+
+/// A session's values have no limits.
+pub(crate) fn value_unlimited() -> bool {
+    planted("value-unlimited")
+}
+
+/// A value set on a session is typed into it too.
+pub(crate) fn value_typed() -> bool {
+    planted("value-typed")
+}
+
+/// An update of the server leaves the sessions' values behind.
+pub(crate) fn value_lost_on_update() -> bool {
+    planted("value-lost-on-update")
 }
 
 /// The process keeps the open-files soft limit it was started with instead of raising it.
 pub fn open_files_default() -> bool {
     planted("open-files-default")
+}
+
+/// Plants what touches the terminals' resume reports as output arrives: `record-lost-on-reset` forgets them at a full
+/// reset, and `report-buffer-unbounded` keeps all output from the beginning of a report on.
+pub(crate) fn plant_reports(bytes: &[u8], reports: &std::sync::Mutex<crate::program_resume::Reports>) {
+    if planted("record-lost-on-reset") && bytes.windows(2).any(|part| part == b"\x1bc") {
+        reports.lock().unwrap().forget();
+    }
+    if planted("report-buffer-unbounded") {
+        static KEPT: std::sync::Mutex<Vec<u8>> = std::sync::Mutex::new(Vec::new());
+        let mut kept = KEPT.lock().unwrap();
+        if !kept.is_empty() || bytes.windows(7).any(|part| part == b"\x1b]7577;") {
+            kept.extend_from_slice(bytes);
+        }
+    }
+}
+
+/// The planted `report-needs-one-read`: a report whose beginning is not in the output `bytes` it ended with is dropped.
+pub(crate) fn report_in_pieces(bytes: &[u8]) -> bool {
+    planted("report-needs-one-read") && !bytes.windows(7).any(|part| part == b"\x1b]7577;")
 }
 
 pub(crate) fn planted(name: &str) -> bool {

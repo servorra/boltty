@@ -28,6 +28,7 @@ mod blocks_view;
 mod cards_view;
 mod cells;
 mod clipboard_bridge;
+mod clipboard_text;
 mod connect_view;
 // Item by item, the window chrome uses the rest of the control set and the icons.
 #[allow(dead_code)]
@@ -68,6 +69,7 @@ mod omarchy_follow;
 #[allow(dead_code)]
 mod tokens;
 mod tree_lines;
+mod whole_text;
 mod window_theme;
 
 use std::{

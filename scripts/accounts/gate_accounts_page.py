@@ -52,7 +52,20 @@ FAULTS = {
 }
 G = ak.Gate("page", FAULTS)
 PAGE = "Accounts & models"
-SECTIONS = ["General", PAGE, "Appearance", "Terminal", "Sessions", "Editor", "Agents", "AI help", "History", "Keys"]
+# The pages in docs/settings.md, in its order.
+SECTIONS = [
+    "General",
+    PAGE,
+    "Appearance",
+    "Terminal",
+    "Sessions",
+    "Servers",
+    "Editor",
+    "Agents",
+    "AI help",
+    "History",
+    "Keys",
+]
 SUBS = ["Claude models", "GPT models", "Grok models", "Gemini models", "LM Studio, Ollama, others"]
 NAMES = ["Anthropic", "OpenAI", "xAI", "Google", "Local endpoints"]
 NOTE = "Opening this page sends nothing. A key is tried only when you press Test."
@@ -703,6 +716,17 @@ def ap13(g, app, fault, keep):
 # ---------------------------------------------------------------- AP14 to AP16
 
 
+def keyring_notice(win):
+    """The notice that there is no keyring. The cards and the notice change together with the server's first answer, which
+    a busy machine delays past the page's first drawing."""
+
+    def text():
+        return (ak.lines(win, "keyring-notice") or [{}])[0].get("text") or ""
+
+    kit.wait_for(text, 5)
+    return text()
+
+
 @G.check("AP14", "no-keyring")
 def ap14(g, app, fault, keep):
     work = ak.scratch("boltty-ap14-")
@@ -710,7 +734,7 @@ def ap14(g, app, fault, keep):
     try:
         with kit.PrivateKeyring(secrets=False) as keyring, ak.provider(work / "p") as fake, ak.window(app, {"anthropic": fake.base}, keyring, fault, keep) as win:
             ak.open_accounts(win)
-            banner = (ak.lines(win, "keyring-notice") or [{}])[0].get("text")
+            banner = keyring_notice(win)
             if banner != NO_KEYRING:
                 wrong.append(f"banner {banner!r}")
             for pid in ak.ORDER[:4]:
@@ -941,7 +965,7 @@ def ap19(g, app, fault, keep):
             ak.window(app, {"anthropic": fake.base}, keyring, fault, keep) as win,
         ):
             ak.open_accounts(win)
-            banner = (ak.lines(win, "keyring-notice") or [{}])[0].get("text") or ""
+            banner = keyring_notice(win)
             if banner != NO_KEYRING:
                 wrong.append(f"banner {banner!r} (want {NO_KEYRING!r})")
         g.say("AP19", not wrong, "; ".join(wrong))

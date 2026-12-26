@@ -29,9 +29,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "window-chrome"))
 import chrome_harness
+from boltty_config_xml import mark_logo_shown, with_ai_choice
 from chrome_harness import Conn, Fail, RealWindow, start_xvfb, until
-from boltty_config_xml import with_ai_choice
-from boltty_config_xml import mark_logo_shown
 
 
 def add_ai_choice(path):
@@ -105,6 +104,45 @@ def make_fixtures(home):
     if not pi.exists():
         pi.symlink_to(shutil.which("cat") or "/usr/bin/cat")
     return weird
+
+
+# A list held at its edge during a drag scrolls one step every EDGE_STEP_S seconds and draws a frame for each step
+# (side_drag.rs, EDGE_EVERY). A frame that takes longer than that delays the next step, so on a slow or busy machine
+# the scroll takes longer but not more frames.
+EDGE_STEP_S = 0.030
+EDGE_STALL_S = 5.0
+
+
+def edge_scroll(win, reached, position, seconds):
+    """Waits until a list held at its edge has scrolled as far as `reached` wants; returns "" or why it did not.
+
+    `seconds` is the time the scroll may take at its own pace. It is judged in frames, `seconds` / EDGE_STEP_S of them,
+    so it means the same however long a frame takes. `position` returns what changes with every step (a row's place):
+    when that stays the same for EDGE_STALL_S, the list does not scroll."""
+    frames, allowed = win.frame_count(), int(seconds / EDGE_STEP_S)
+    last, moved_at = position(), time.monotonic()
+    while not reached():
+        now, drawn = position(), win.frame_count() - frames
+        if now != last:
+            last, moved_at = now, time.monotonic()
+        elif time.monotonic() - moved_at > EDGE_STALL_S:
+            return f"the list stood still for {EDGE_STALL_S:g} s after {drawn} frames"
+        if drawn > allowed:
+            return f"not reached in {drawn} frames (at most {allowed}, {seconds:g} s of scroll steps)"
+        time.sleep(0.05)
+    return ""
+
+
+def steady(read, quiet=0.5, seconds=10.0):
+    """Waits until `read` has returned the same value for `quiet` seconds (at most `seconds`); returns that value."""
+    end = time.monotonic() + seconds
+    last, since = read(), time.monotonic()
+    while time.monotonic() < end and time.monotonic() - since < quiet:
+        time.sleep(0.05)
+        now = read()
+        if now != last:
+            last, since = now, time.monotonic()
+    return last
 
 
 class SideWindow(RealWindow):

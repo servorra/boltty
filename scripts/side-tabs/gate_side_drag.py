@@ -126,9 +126,11 @@ rows, headers and the server are as at the start of the check, read 1 s after th
                    the drag holds exactly 3 U+FFFD and no character below U+0020.
   L3 edge-scroll   38 more tabs in B (opened, moved and named through the owner API, B4 to B41), the list scrolled to
                    its end: B41 dragged and held within 12 px of the list's top edge (landmark side-tabs-list, the
-                   list's visible box below the Filter field): within 8 s B1's row is
-                   drawn at or below that edge; then moved 120 px below the edge (the scroll stops), and released
-                   on B1's upper half: B41 is the first row of B.
+                   list's visible box below the Filter field): within 8 s of scroll steps (a step is 30 ms and one
+                   frame, so within 266 frames, however long each takes) B1's row is drawn clear of the 24 px
+                   edge zone (over a row inside it the pointer would scroll on);
+                   then moved 120 px below the edge (the scroll stops), and, once the drop line stands at B1's top,
+                   released on B1's upper half: B41 is the first row of B.
 
 ## Planted faults (BOLTTY_CONTROL_FAULT in the window), each with the checks it must fail
 
@@ -172,7 +174,7 @@ sys.path.insert(0, str(REPO / "scripts/window-chrome"))
 sys.path.insert(0, str(REPO / "scripts"))
 import cursor_shape
 from chrome_harness import Fail, RealWindow, private_folder
-from side_window import SideWindow, make_repo
+from side_window import SideWindow, edge_scroll, make_repo, steady
 
 ARGS = sys.argv[1:]
 
@@ -222,6 +224,8 @@ STEP_PX, STEP_PAUSE = 4, 0.01
 SETTLE = 1.0
 NEAR_CARD = 48
 EDGE = 12
+# The window scrolls the list while the pointer is this close to its top or bottom edge.
+SCROLL_ZONE = 24
 # A folder inside B whose name holds ESC, BEL and U+202E: tab_rename saves names without such characters
 # (docs/agent-api.md), so the untrusted text comes in as a tab's automatic title, its folder's name.
 UNTRUSTED = "b\x1b\x07\u202e-two"
@@ -1279,15 +1283,28 @@ def l3(win: DragWindow) -> list[str]:
     list_top = shown[0]["box"][1]
     at = win.drag(win.row("B41")["box"], (side[0] + side[2] / 2, list_top + EDGE / 2))
     wrong = []
-    if not wait(lambda: "B1" in win.rows() and win.row("B1")["box"][1] >= list_top, 8):
-        wrong.append("B1's row was not scrolled into view within 8 s at the top edge")
+
+    def places() -> list[tuple[str, int]]:
+        return [(line.get("text", ""), line["box"][1]) for line in win.drawn("side-tab-row")]
+
+    # Clear of the edge zone, not only of the edge: a pointer over a row inside the zone would scroll it away again.
+    clear = list_top + SCROLL_ZONE
+    late = edge_scroll(win, lambda: any(name == "B1" and y >= clear for name, y in places()), places, 8)
+    if late:
+        wrong.append(f"B1's row was not scrolled into view at the top edge: {late}")
         win.key("Escape")
         win.release()
         return wrong
-    # Out of the edge zone, so the scroll stops and B1's row stays where it is read.
+    # Out of the edge zone, so the scroll stops; B1's row is read once the rows stand still.
     at = win.glide(at, (side[0] + side[2] / 2, list_top + 120))
-    time.sleep(0.5)
-    win.glide(at, upper_half(win.row("B1")["box"]))
+    steady(places)
+    aim = win.glide(at, upper_half(win.row("B1")["box"]))
+    # The window has taken in the last move once its drop line stands at B1's top.
+    if not wait(lambda: abs((win.line() or [0, -99])[1] - win.row("B1")["box"][1]) <= 2, 10, 0.05):
+        wrong.append(
+            f"the drop line is not at B1's top: {win.line()}, B1 {win.row('B1')['box']}, list top {list_top}, "
+            f"pointer {aim}, drag {win.drag_info()}, rows {places()[:6]}"
+        )
     win.release()
     b_rows = [t for t in win.rows() if t.startswith("B")]
     if not wait(lambda: [t for t in win.rows() if t.startswith("B")][:1] == ["B41"], 2):
