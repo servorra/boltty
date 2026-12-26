@@ -22,12 +22,17 @@ use std::{
 const DEADLINE: Duration = Duration::from_secs(10);
 /// A pane door request: the 60 s the window has to answer its question, and room for the reply.
 const PANE_QUESTION_DEADLINE: Duration = Duration::from_secs(65);
+/// How much later than its deadline a wait must end to show that the process was frozen meanwhile (the computer slept).
+const FROZEN_LATE: Duration = Duration::from_millis(100);
+/// What a server that was frozen along with its client gets to answer once both run again.
+const THAW_GRACE: Duration = Duration::from_secs(3);
 const PIXEL_BUDGET: usize = 64 * 1024 * 1024;
 /// Whether the gates planted the fault `name` (BOLTTY_CONTROL_FAULT, read once, in builds with the `faults`
 /// feature). The client's faults are `always-runs` (ask for compact rows even from a server that does not offer
 /// them), `skip-row-checks` (take a compact row that does not cover the whole row) and `client-no-close-watch` (no
-/// watch for a closed connection: it shows only when a request fails); every program that reads panes through this
-/// client (the window, attach, connect) has them.
+/// watch for a closed connection: it shows only when a request fails), and `client-read-gives-up` (a read the
+/// computer's sleep interrupted ends the connection; the window's `pane-link-stays-lost` includes it); every program
+/// that reads panes through this client (the window, attach, connect) has them.
 #[cfg(feature = "faults")]
 fn planted(name: &str) -> bool {
     static FAULT: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
@@ -364,6 +369,7 @@ impl Client {
                 let mut reader = BufReader::new(reader);
                 let mut writer = writer;
                 let mut sequence = 0u64;
+                let gives_up = planted("client-read-gives-up") || planted("pane-link-stays-lost");
                 while let Ok(call) = rx.recv() {
                     if worker_control.closed.load(Ordering::Acquire) {
                         break;
@@ -403,9 +409,23 @@ impl Client {
                         let most = if far && small { super::MAX_FAR_REPLY } else { super::MAX_REPLY };
                         let mut line = Vec::new();
                         loop {
-                            let available = reader
-                                .fill_buf()
-                                .map_err(|_| fail("transport_error", "Reply read failed"))?;
+                            let available = match reader.fill_buf() {
+                                Ok(available) => available,
+                                // A process that was frozen and runs again (the computer slept, or it was stopped)
+                                // finds its read interrupted, or its time up although the server never got to
+                                // answer. The connection is still good, so read on: `exchange` keeps the deadline
+                                // and closes the connection when it passes, which ends this read.
+                                Err(error)
+                                    if matches!(
+                                        error.kind(),
+                                        io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                                    ) && !gives_up
+                                        && !worker_control.closed.load(Ordering::Acquire) =>
+                                {
+                                    continue;
+                                }
+                                Err(_) => return Err(fail("transport_error", "Reply read failed")),
+                            };
                             if available.is_empty() {
                                 return Err(fail("transport_error", "Connection closed"));
                             }
@@ -548,7 +568,13 @@ impl Client {
                 reply: tx,
             })
             .map_err(|_| fail("transport_error", "Request queue unavailable"))?;
-        match rx.recv_timeout(deadline) {
+        let asked = Instant::now();
+        let mut answer = rx.recv_timeout(deadline);
+        // The deadline passed while the process was frozen: the server had no time to answer either, so it gets some.
+        if matches!(answer, Err(RecvTimeoutError::Timeout)) && asked.elapsed() > deadline + FROZEN_LATE {
+            answer = rx.recv_timeout(THAW_GRACE);
+        }
+        match answer {
             Ok(result) => result,
             // The connection closed while the call waited its turn: its worker ended without taking it.
             Err(RecvTimeoutError::Disconnected) => Err(fail("transport_error", "Connection closed")),

@@ -17,10 +17,14 @@
 //! without writing anything, so no change notice would tell. It asks every [`LINE_POLL`] for [`LINE_BUSY`] after the
 //! pane last changed (a program that starts reading usually prints first) and every [`LINE_IDLE`] after that.
 //!
+//! A connection of the thread's that is lost while the window's own still works is opened again ([`Lane`]), and the
+//! pane is drawn on from the server's current screen; while that fails the pane says why it stands still.
+//!
 //! The server's change wait also says when the pane's shell has finished, so the thread learns it without asking;
 //! a server that does not say it (and the planted fault `exit-poll`) is asked every [`EXIT_CHECK`] instead.
 
 use std::{
+    cell::Cell,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -30,11 +34,15 @@ use std::{
 };
 
 use boltty_api::Client;
-use boltty_core::TerminalSnapshot;
+use boltty_core::{CoreError, TerminalSnapshot};
 use serde_json::{Value, json};
 
-use crate::request_log;
+use crate::{request_log, server_lane::Lane};
 
+/// How long the thread waits before it tries again to open a lost connection.
+const RELINK_EVERY: Duration = Duration::from_secs(1);
+/// How long a window whose own connection closed with the pane's has to notice it before the pane says anything.
+const RELINK_QUIET: Duration = Duration::from_millis(250);
 const GATHER: Duration = Duration::from_millis(4);
 /// The most change notices the planted fault `gather-asks` takes in one gathering, as before the thread slept instead.
 const GATHER_NOTICES: usize = 100;
@@ -56,8 +64,11 @@ const HIDDEN_RUNNING_WAIT: Duration = Duration::from_secs(3);
 pub enum Update {
     /// The screen, and the server's command blocks placed on it (from the same generation).
     Snapshot(Arc<TerminalSnapshot>, Arc<Value>),
-    /// The server went away or refused us; the window shows the reason and stops updating.
+    /// The pane's connection was lost and could not be opened again yet, or the server refused us; the window shows
+    /// the reason.
     Lost(String),
+    /// The connection lost last ([`Update::Lost`]) is open again.
+    Back,
     /// The shell the window started in the pane has exited.
     Finished,
     /// Who waits for the pane's input while a command runs (`input_state.line_read`, null for nobody, also once the
@@ -88,7 +99,8 @@ pub struct Link {
     stop: Arc<AtomicBool>,
     /// Whether the pane is on the tab shown now; the window sets it every frame.
     shown: Arc<AtomicBool>,
-    lane: Client,
+    lane: Lane,
+    fetch: Lane,
     worker: Option<thread::JoinHandle<()>>,
 }
 
@@ -100,23 +112,21 @@ impl Link {
         tab: String,
         watch_exit: bool,
     ) -> Result<(Self, async_channel::Receiver<Update>), String> {
-        let lane = client
-            .fork_owner()
+        let lane = Lane::open(client)
             .map_err(|error| format!("opening a second server connection: {error}"))?;
-        let fetch = client
-            .fork_owner()
+        let fetch = Lane::open(client)
             .map_err(|error| format!("opening a third server connection: {error}"))?;
         let (sender, receiver) = async_channel::unbounded();
         let stop = Arc::new(AtomicBool::new(false));
         let stopping = stop.clone();
         let shown = Arc::new(AtomicBool::new(true));
         let showing = shown.clone();
-        let waiter = lane.clone();
+        let (waiter, fetcher) = (lane.clone(), fetch.clone());
         let worker = thread::Builder::new()
             .name("pane-updates".into())
             .spawn(move || {
-                watch(
-                    &waiter, &fetch, &tab, watch_exit, &sender, &stopping, &showing,
+                follow(
+                    &waiter, &fetcher, &tab, watch_exit, &sender, &stopping, &showing,
                 );
             })
             .map_err(|error| format!("starting the update thread: {error}"))?;
@@ -125,6 +135,7 @@ impl Link {
                 stop,
                 shown,
                 lane,
+                fetch,
                 worker: Some(worker),
             },
             receiver,
@@ -169,13 +180,72 @@ pub(crate) fn end(worker: thread::JoinHandle<()>) {
 impl Drop for Link {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
-        self.lane.disconnect();
+        self.lane.end();
+        self.fetch.end();
         if let Some(worker) = self.worker.take() {
             end(worker);
         }
     }
 }
 
+/// Watches the pane, on new connections each time one is lost, until the link ends, the shell exits, the server refuses
+/// the pane or the window's own connection closes (its reconnect starts a new link). The planted fault
+/// `pane-link-stays-lost` ends at the first loss.
+fn follow(
+    lane: &Lane,
+    fetch: &Lane,
+    tab: &str,
+    watch_exit: bool,
+    sender: &async_channel::Sender<Update>,
+    stop: &AtomicBool,
+    shown: &AtomicBool,
+) {
+    let stays_lost = crate::control_record::Faults::from_environment().is("pane-link-stays-lost");
+    let mut drawn = None;
+    // The pane shows a notice of a lost connection.
+    let said = Cell::new(false);
+    loop {
+        let (Some(waiter), Some(fetcher)) = (lane.client(), fetch.client()) else { return };
+        let begun = Instant::now();
+        let back = || !said.replace(false) || sender.send_blocking(Update::Back).is_ok();
+        let Err(message) = watch(&waiter, &fetcher, tab, watch_exit, sender, stop, shown, &mut drawn, back) else {
+            return;
+        };
+        if stop.load(Ordering::Acquire) {
+            return;
+        }
+        if stays_lost {
+            let _ = sender.send_blocking(Update::Lost(message));
+            return;
+        }
+        // Opened again at once, but one that was lost right after it opened waits first, so this never spins.
+        let mut wait = (begun.elapsed() < RELINK_EVERY).then_some(RELINK_EVERY);
+        loop {
+            if let Some(wait) = wait {
+                thread::park_timeout(wait);
+            }
+            if stop.load(Ordering::Acquire) {
+                return;
+            }
+            if lane.window_lost() {
+                let _ = sender.send_blocking(Update::Lost(message));
+                return;
+            }
+            if wait.is_some() && !said.replace(true) && sender.send_blocking(Update::Lost(message.clone())).is_err() {
+                return;
+            }
+            if lane.renew() && fetch.renew() {
+                break;
+            }
+            wait = Some(if wait.is_none() { RELINK_QUIET } else { RELINK_EVERY });
+        }
+    }
+}
+
+/// Sends the pane's updates over the two connections. Ok when there is nothing left to watch, Err with the reason when a
+/// connection was lost. `drawn` is the generation of the screen sent last, over every connection; `back` is called
+/// once the first screen has come.
+#[allow(clippy::too_many_arguments)]
 fn watch(
     lane: &Client,
     fetch: &Client,
@@ -184,7 +254,9 @@ fn watch(
     sender: &async_channel::Sender<Update>,
     stop: &AtomicBool,
     shown: &AtomicBool,
-) {
+    drawn: &mut Option<u64>,
+    back: impl FnOnce() -> bool,
+) -> Result<(), String> {
     // A server that offers per-pane notices wakes this thread only for this pane's own changes; an older server
     // (or the planted fault `session-wide-notice`) wakes every pane for any pane's change.
     let faults = crate::control_record::Faults::from_environment();
@@ -218,14 +290,19 @@ fn watch(
             if own_tab.is_some() {
                 revision = fetch.cached_generation(tab).unwrap_or(0);
             }
-            if !send(Update::Snapshot(Arc::new(snapshot), Arc::new(blocks))) {
-                return;
+            if !back() {
+                return Ok(());
             }
+            // After a lost connection the pane may already show this screen: it is not new output then.
+            let generation = fetch.cached_generation(tab);
+            if (generation.is_none() || generation != *drawn)
+                && !send(Update::Snapshot(Arc::new(snapshot), Arc::new(blocks)))
+            {
+                return Ok(());
+            }
+            *drawn = generation;
         }
-        Err(error) => {
-            send(Update::Lost(format!("reading the pane: {}", error.message)));
-            return;
-        }
+        Err(error) => return failed(sender, "reading the pane", &error),
     }
     // The server holds a newer screen than the one sent last (a hidden pane waits for its next refresh).
     let mut pending = false;
@@ -247,19 +324,19 @@ fn watch(
                 .unwrap_or(Value::Null);
             line_said = true;
             if !send(Update::Line(line, line_asked)) {
-                return;
+                return Ok(());
             }
         } else if !running && line_said {
             line_said = false;
             if !send(Update::Line(Value::Null, Instant::now())) {
-                return;
+                return Ok(());
             }
         }
         if watch_exit && !told_finished && exit_checked.elapsed() >= EXIT_CHECK {
             exit_checked = Instant::now();
             if shell_finished(fetch, tab) {
                 send(Update::Finished);
-                return;
+                return Ok(());
             }
         }
         // A hidden pane with an older screen than the server's: while its program prints, each change wait is answered
@@ -267,7 +344,7 @@ fn watch(
         if pending && !visible && !hidden_asks {
             thread::park_timeout(HIDDEN_NAP.min(HIDDEN_REFRESH.saturating_sub(fetched.elapsed())));
             if stop.load(Ordering::Acquire) {
-                return;
+                return Ok(());
             }
         }
         let visible = shown.load(Ordering::Acquire);
@@ -292,16 +369,12 @@ fn watch(
             .clamp(1, longest_wait);
         let (next, finished) = match wait_change(lane, own_tab, revision, wait_ms) {
             Ok(next) => next,
-            Err(message) => {
-                if !stop.load(Ordering::Acquire) {
-                    send(Update::Lost(message));
-                }
-                return;
-            }
+            Err(_) if stop.load(Ordering::Acquire) => return Ok(()),
+            Err(error) => return failed(sender, "waiting for pane changes", &error),
         };
         if watch_exit && told_finished && finished {
             send(Update::Finished);
-            return;
+            return Ok(());
         }
         if next != revision {
             revision = next;
@@ -327,16 +400,26 @@ fn watch(
             Ok(_) if held.is_some() && fetch.cached_generation(tab) == held => {}
             Ok((snapshot, blocks)) => {
                 running = runs(&blocks);
+                *drawn = fetch.cached_generation(tab);
                 if !send(Update::Snapshot(Arc::new(snapshot), Arc::new(blocks))) {
-                    return;
+                    return Ok(());
                 }
             }
-            Err(error) => {
-                send(Update::Lost(format!("reading the pane: {}", error.message)));
-                return;
-            }
+            Err(error) => return failed(sender, "reading the pane", &error),
         }
     }
+    Ok(())
+}
+
+/// A request of the watch failed while `doing` something. A lost connection is Err, to be opened again; a refusal is
+/// the server's last word on the pane, so it is said and the watch ends.
+fn failed(sender: &async_channel::Sender<Update>, doing: &str, error: &CoreError) -> Result<(), String> {
+    let message = format!("{doing}: {}", error.message);
+    if error.code == "transport_error" {
+        return Err(message);
+    }
+    let _ = sender.send_blocking(Update::Lost(message));
+    Ok(())
 }
 
 /// The pane's snapshot and blocks, the request noted in the request log, and one `image_pixels` line for each image
@@ -345,7 +428,7 @@ fn watch(
 fn fetch_snapshot(
     fetch: &Client,
     tab: &str,
-) -> Result<(TerminalSnapshot, Value), boltty_core::CoreError> {
+) -> Result<(TerminalSnapshot, Value), CoreError> {
     request_log::note("snapshot", Some(tab));
     let before = fetch.pixels_received();
     let mut result = fetch.snapshot_with_blocks(tab);
@@ -384,16 +467,16 @@ fn wait_change(
     tab: Option<&str>,
     after: u64,
     timeout_ms: u64,
-) -> Result<(u64, bool), String> {
+) -> Result<(u64, bool), CoreError> {
     let mut args = json!({"after": after, "timeout_ms": timeout_ms});
     if let Some(tab) = tab {
         args["tab_id"] = json!(tab);
     }
-    let result = request_log::exchange(lane, 3, "window_changes", &args)
-        .map_err(|error| format!("waiting for pane changes: {}", error.message))?;
-    let revision = result["revision"]
-        .as_u64()
-        .ok_or_else(|| "the server sent an invalid change notice".to_owned())?;
+    let result = request_log::exchange(lane, 3, "window_changes", &args)?;
+    let revision = result["revision"].as_u64().ok_or_else(|| CoreError {
+        code: "invalid_reply".into(),
+        message: "the server sent an invalid change notice".into(),
+    })?;
     Ok((revision, result["finished"] == true))
 }
 

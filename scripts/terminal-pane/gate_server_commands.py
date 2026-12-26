@@ -60,6 +60,13 @@ Expected results, fixed before the run:
                   IDs are the ones from before.
   C10 app-menu    the window's app menu (the "Boltty menu" button) lists menu-items "Restart session server",
                   "Reset session server…" and "Stop session server".
+  C11 names-every-shell  two windows on one server: the first with 2 tabs, one running `sleep 600`, the second with 1 tab
+                  running `sleep 600`. In the first window "Reset session server…" and "Stop session server" from the
+                  palette end all 3 shells, so each asks with the close-question "text" exactly "This ends 3 shells and
+                  agents." and one entry of "rows" per shell, in the words of "Stop server on HOST" (W18 in
+                  scripts/remote/gate_remote_window.py): "bash · at its prompt" and twice "sleep · running for "
+                  and a time. Escape keeps the server, its 3 tabs and both windows. (2.6.5 fails it: it counts the
+                  first window's 2 shells and lists none.)
 
 Since 2.5 `server restart` hands the server over and keeps its shells (scripts/instances/gate_restart_handover.py);
 `server reset` is what restart was before, so C6 and C8 run it, with their expected results unchanged otherwise.
@@ -73,6 +80,7 @@ must fail:
   window-no-reconnect        a window whose server was reset does not reconnect                          C8
   palette-no-ask             the reset and stop entries act at once, without the question               C9 (C9b)
   palette-restart-resets     the palette's Restart session server resets (asks, then ends the shells)  C9b
+  question-counts-window     the questions count and list this window's shells only                     C11 (and W18)
 
 (C9b) fails as well under palette-no-ask: C9's Stop then stops the server at once.
 
@@ -132,6 +140,7 @@ NAMES = {
     "C9": "ask-first",
     "C9b": "restart-keeps",
     "C10": "app-menu",
+    "C11": "names-every-shell",
 }
 FAULTS = (
     "stop-skips-wait",
@@ -141,6 +150,7 @@ FAULTS = (
     "window-no-reconnect",
     "palette-no-ask",
     "palette-restart-resets",
+    "question-counts-window",
 )
 STOPPED = "Session server stopped."
 NONE = "No session server is running."
@@ -765,6 +775,67 @@ def check_ask_first(work: Path) -> None:
             win.close()
 
 
+def names_every_shell(work: Path) -> None:
+    """C11: the questions that end the server name the shells of every window on it."""
+    win, other, wrong = None, None, []
+    try:
+        win = SideWindow(work, APP, SETTINGS, fault=FAULT)
+        until(lambda: win.screen("main-window"), "the window draws", 20)
+        win.new_tab()
+        sock = window_socket(win)
+        mine = set(tab_ids(sock))
+        env = {**win.env, "BOLTTY_CONTROL_RECORD": str(work / "second.jsonl")}
+        env.pop("BOLTTY_FRAME_TRACE", None)
+        other = subprocess.Popen(
+            [str(APP), "--socket", str(sock), "--config", str(win.config_path)],
+            env=env,
+            cwd=str(win.work / "home"),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        theirs = until(lambda: set(tab_ids(sock)) - mine, "the second window's own tab", 20)
+        time.sleep(3)
+        busy = [max(mine), *theirs]
+        owner = owner_of(sock)
+        for tab in busy:
+            owner.call(3, "input", tab_id=tab, data=base64.b64encode(b"sleep 600\n").decode())
+        time.sleep(2)
+        pid, tabs = hello_pid(sock), sorted(tab_ids(sock))
+        if len(tabs) != 3:
+            raise Fail(f"the server holds {tabs}, want 3 tabs")
+        for words, label in (
+            ("reset session server", "Reset session server\u2026"),
+            ("stop session server", "Stop session server"),
+        ):
+            win.x("windowraise", win.wid)
+            win.focus_window()
+            palette_pick(win, words, label)
+            until(lambda: landmark(win, "close-question"), f"{label}: the question", 3)
+            said = landmark(win, "close-question")
+            rows = sorted(said.get("rows") or [])
+            if said.get("text") != "This ends 3 shells and agents.":
+                wrong.append(f"{label}: {said.get('text')!r}, want 'This ends 3 shells and agents.'")
+            running = [row for row in rows if row.startswith("sleep \u00b7 running for ")]
+            if len(rows) != 3 or len(running) != 2 or "bash \u00b7 at its prompt" not in rows:
+                wrong.append(f"{label}: rows {rows}, want one bash at its prompt and two running sleep")
+            win.key("Escape")
+            until(lambda: not landmark(win, "close-question"), f"{label}: the question gone", 2)
+        time.sleep(2)
+        if hello_pid(sock) != pid or sorted(tab_ids(sock)) != tabs:
+            wrong.append(f"after Escape the server is {hello_pid(sock)} (was {pid}), tabs {tab_ids(sock)}")
+        if win.process.poll() is not None or other.poll() is not None:
+            wrong.append("a window ended")
+        report("C11", wrong, "every shell counted and listed")
+    except (Fail, OSError, KeyError, ValueError) as error:
+        report("C11", [*wrong, stopped(error)])
+    finally:
+        if other is not None and other.poll() is None:
+            other.terminate()
+            other.wait(timeout=10)
+        if win is not None:
+            win.close()
+
+
 def menu_check(win: SideWindow) -> None:
     button = next(
         (c for c in all_controls(win) if c.get("label") == "Boltty menu"), None
@@ -828,6 +899,14 @@ def main() -> int:
         try:
             private_folder(work)
             check_ask_first(work)
+        finally:
+            if not KEEP:
+                shutil.rmtree(work, ignore_errors=True)
+    if wanted("C11"):
+        work = Path(tempfile.mkdtemp(prefix="boltty-srvcmd-"))
+        try:
+            private_folder(work)
+            names_every_shell(work)
         finally:
             if not KEEP:
                 shutil.rmtree(work, ignore_errors=True)

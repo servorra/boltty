@@ -103,8 +103,8 @@ impl Engine {
 
     /// Untrusted display labels only; never an authentication or permission input.
     pub fn agent_connection_identity(&self, connection_id: u64, name: Option<&str>, model: Option<&str>) {
-        let name=name.map(|value| self.mask_message(value));
-        let model=model.map(|value| self.mask_message(value));
+        let name=name.and_then(|value| self.0.1.policy.text(value, true).ok());
+        let model=model.and_then(|value| self.0.1.policy.text(value, true).ok());
         if let Some(peer)=self.0.1.status.connections.lock().unwrap().get_mut(&connection_id) {
             peer.client_name=name;
             peer.model=model;
@@ -238,6 +238,8 @@ impl Engine {
         };
         json!({"uptime_ms":self.0.1.status.started.elapsed().as_millis().min(u64::MAX as u128) as u64,
             "masking_ready":self.0.1.policy.stream().is_ok(),
+            // Why masked text is held back (a keyring that is locked or does not answer), for the window's notice.
+            "masking_held":self.secrets_notice(),
             "agents":agents,"drivers":drivers,"events":self.0.1.look_events(),"recent":self.0.1.look_recent(),"activity":activity,
             "agent_panes":agent_panes,"questions":questions,"pane_grants":pane_grants,"pane_commands":pane_commands,
             "started_from":started_from,

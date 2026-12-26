@@ -503,10 +503,12 @@ is the handover of `update-server`: it prints `Session server restarted (version
 a unit's process, and when it is refused changes nothing and names `server reset`. `status` prints `Session
 server version ..., pid ..., N panes.`, or `No session server is running.` and exits 3.
 
-Stop session server and Restart session server in the palette and the app menu (the Boltty icon in the title bar) ask
-first while a server is connected: `Stop the session server?` or `Restart the session server?`, then `This ends 1 shell
-or agent.` or `This ends N shells and agents.` **Keep it** holds the keyboard, so Enter and Escape keep. **Stop
-server** or **Restart server** goes ahead. Stop leaves the window without a server (its editor tabs stay); restart
+Stop session server (in the palette and the app menu, the Boltty icon in the title bar) and Reset session server… (in
+the palette) ask first while a server is connected: `Stop the session server?` or `Reset the session server?`, then a line for each shell
+that ends (`bash · at its prompt`, `cargo · running for 2 min 5 s`), and `This ends 1 shell
+or agent.` or `This ends N shells and agents.` They are all the shells the server holds, also those of other windows and
+closed ones. **Keep it** holds the keyboard, so Enter and Escape keep. **Stop
+server** or **Reset server** goes ahead. Stop leaves the window without a server (its editor tabs stay); reset
 moves it onto the new server with one new tab. If the server stops while a window is open, the window says `The session
 server stopped, and its shells and agents have ended. Restart session server in the command palette starts a new one.`
 and looks for the next server at the same socket every half a second, without starting one until you ask. When a new

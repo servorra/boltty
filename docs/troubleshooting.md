@@ -144,6 +144,24 @@ If you save a key and the keyring refuses it, Settings says: `The key could not 
 
 Enter the key again in Settings > Accounts & models after the keyring is running. A model with no key stored says: `No key is stored for this endpoint: enter it again in Accounts & models`.
 
+### Locked, or not answering
+
+Boltty starts without waiting for the keyring. If it holds a sign-in or key of Boltty's, or may hold one, masked text waits until the keyring has answered: Boltty cannot hide a token it does not know. The terminal itself works as usual. The window says once which of the two it is:
+
+`The system keyring is locked. Unlock it, or turn AI features off.`
+
+`The system keyring does not answer. Restart it or log in again, or turn AI features off.`
+
+Until then:
+
+- agents, `boltty-cli run`, Ask and the help panel are refused with that sentence (error code `secrets_pending`);
+- search and block copy are refused;
+- saved history, the logs and a pane's saved output are not written. They catch up afterwards, masked. Each pane keeps at most 8 MiB waiting; a notice says when finished commands were dropped.
+
+The hold does not end by itself with time, or when you close the password prompt. Boltty asks for the password once, then looks again every few seconds. If you turn AI features off, Boltty no longer reads the keyring, nothing waits, and a token a pane printed is not masked in saved history or the logs.
+
+Boltty remembers in `~/.local/state/boltty/keyring.json` which of its entries the keyring held, never a secret. Once the keyring has said that nothing is stored, a keyring that does not answer holds nothing back.
+
 ## Shell integration
 
 Command blocks and the editor input need prompt marks. Boltty adds them for bash and zsh. fish 4 writes its own marks. Boltty only adds, for fish, the mark that says whether `Ctrl+R` is still fish's own history search.

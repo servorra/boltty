@@ -270,6 +270,8 @@ impl Terminal {
             title,
             key_scan,
             history_lines,
+            // A count for one notice; the next build starts at none.
+            sealed_dropped: _,
         } = self;
         let Size(rows, cols) = size;
         w.usize(*rows);

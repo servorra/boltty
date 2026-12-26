@@ -930,6 +930,7 @@ pub enum Faults {
     HistoryPressesKeys,
     HistoryDeleteLeavesText,
     HistoryDeleteOneRun,
+    QuestionCountsWindow,
     RemoteHistoryLocalList,
     RemoteHistoryLocalDelete,
     RemoteHistoryOldSilent,
@@ -1051,6 +1052,8 @@ pub enum Faults {
     OmarchyRowResetDropsCards,
     OmarchyRowResetShownFollowing,
     WindowNoReconnect,
+    /// A pane whose connection was lost never opens it again (the client then gives an interrupted read up, too).
+    PaneLinkStaysLost,
     PaletteNoAsk,
     DragCrossesProjects,
     DragEscIgnored,
@@ -1956,6 +1959,7 @@ impl Faults {
             "history-presses-keys" => Self::HistoryPressesKeys,
             "history-delete-leaves-text" => Self::HistoryDeleteLeavesText,
             "history-delete-one-run" => Self::HistoryDeleteOneRun,
+            "question-counts-window" => Self::QuestionCountsWindow,
             "remote-history-local-list" => Self::RemoteHistoryLocalList,
             "remote-history-local-delete" => Self::RemoteHistoryLocalDelete,
             "remote-history-old-silent" => Self::RemoteHistoryOldSilent,
@@ -2036,6 +2040,7 @@ impl Faults {
             "omarchy-row-reset-drops-cards" => Self::OmarchyRowResetDropsCards,
             "omarchy-row-reset-shown-following" => Self::OmarchyRowResetShownFollowing,
             "window-no-reconnect" => Self::WindowNoReconnect,
+            "pane-link-stays-lost" => Self::PaneLinkStaysLost,
             "palette-no-ask" => Self::PaletteNoAsk,
             // Moving tabs and projects in the side tabs (side_drag.rs).
             "drag-crosses-projects" => Self::DragCrossesProjects,

@@ -569,6 +569,8 @@ impl LocalStream {
         }
     }
 }
+/// How much later than its time limit a write must end to show that the process was frozen meanwhile.
+const FROZEN_LATE: Duration = Duration::from_millis(100);
 /// Wakes a thread blocked in [`LocalStream::wait_hangup`]: an eventfd, so a wake before the wait is not lost.
 pub struct HangupWake(OwnedFd);
 impl HangupWake {
@@ -594,8 +596,18 @@ impl Read for LocalStream {
     }
 }
 impl Write for LocalStream {
+    /// A write whose time ran out while the process was frozen (the computer slept) is tried again: the other end had
+    /// no time to read either.
     fn write(&mut self, b: &[u8]) -> io::Result<usize> {
-        self.0.write(b)
+        loop {
+            let begun = Instant::now();
+            match self.0.write(b) {
+                Err(error)
+                    if error.kind() == io::ErrorKind::WouldBlock
+                        && matches!(self.0.write_timeout(), Ok(Some(limit)) if begun.elapsed() > limit + FROZEN_LATE) => {}
+                done => return done,
+            }
+        }
     }
     fn flush(&mut self) -> io::Result<()> {
         self.0.flush()
@@ -2554,9 +2566,12 @@ impl PaneSeat {
         while !answer.ends_with(b"\n") {
             let mut piece = [0; 512];
             stream.set_read_timeout(Some(left()?))?;
-            match stream.read(&mut piece)? {
-                0 => return Err(io::ErrorKind::UnexpectedEof.into()),
-                got => answer.extend_from_slice(&piece[..got]),
+            match stream.read(&mut piece) {
+                Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+                Ok(got) => answer.extend_from_slice(&piece[..got]),
+                // Frozen and running again: `left` still ends the wait.
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(error) => return Err(error),
             }
             if answer.len() > 4096 {
                 return Err(io::ErrorKind::InvalidData.into());
@@ -2602,11 +2617,20 @@ fn connect_within(path: &Path, limit: Duration) -> io::Result<UnixStream> {
     for (to, from) in address.sun_path.iter_mut().zip(name) {
         *to = *from as libc::c_char;
     }
-    // SAFETY: `address` outlives the call and its length is its size.
-    let done = unsafe {
-        libc::connect(fd, std::ptr::from_ref(&address).cast(), std::mem::size_of_val(&address) as libc::socklen_t)
-    };
-    if done < 0 { Err(io::Error::last_os_error()) } else { Ok(stream) }
+    loop {
+        // SAFETY: `address` outlives the call and its length is its size.
+        let done = unsafe {
+            libc::connect(fd, std::ptr::from_ref(&address).cast(), std::mem::size_of_val(&address) as libc::socklen_t)
+        };
+        if done >= 0 {
+            return Ok(stream);
+        }
+        // A connect the process was frozen in made no connection: a Unix socket's can simply be asked for again.
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
 }
 
 /// The pid of the process at the other end of `stream`; for a connection made here, the one that listens.

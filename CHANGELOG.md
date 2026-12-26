@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.6.7 - 2026-12-26
+
+### Fixed
+
+- The question before "Reset session server", "Stop session server" or "Stop server on" a host counts every shell that
+  ends, also those of other windows and closed ones, and lists each with what it runs. It counted only the window's own.
+- After the computer slept, a pane could stay as it was before: what was typed reached the program, but the pane never
+  showed it until the window was closed and opened again. Panes and agent views now go on after a sleep. A pane whose
+  connection to the session server is lost opens a new one by itself, and says so while it cannot.
+- An attached terminal (`boltty-cli attach`) and a waiting `boltty-cli run` no longer end when the computer sleeps.
+- Boltty starts when the system keyring is locked or does not answer. The session server waited for it before it opened
+  its socket, so the window gave up after 10 seconds, also when nothing was stored. The terminal works at once now.
+  Where a sign-in or key may be stored, agents, search, block copy, saved history and the logs wait until the keyring
+  has answered, so a token is never shown or saved unmasked; the window says why, once.
+- Output that arrives while a pane's text is being saved is in the next save, and in the last one as the server stops.
+- The keyring's password is no longer asked for at the start when the keyring lists its locked items and none is
+  Boltty's.
+
 ## 2.6.6 - 2026-12-25
 
 ### Security

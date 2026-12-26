@@ -16,7 +16,9 @@ to run, open, enter or only look (stat).
 Expected values, fixed before the build. In every check: no mark, no call that names bad-dir, and
   HH1 tab             `ls open` and Tab in the input of a pane whose shell the host names as ~/bad-dir/bash, in
                       ~/bad-dir/w
-  HH2 project-lookup  the window opened, its side tab shown for 3 s, and the project switcher (Ctrl+Alt+P) opened
+  HH2 project-lookup  the window opened, its side tab shown for 3 s, and the project switcher (Ctrl+Alt+P) opened, alone
+                      and with a second window on the host whose tab is in ~/bad-dir/w too: the switcher then lists one
+                      project more, so that window's folder was looked up (the switcher looks up no folder without one)
   HH3 path-link       Ctrl+click on `~/bad-dir/w/open-me.txt:1:1` in the pane: the notice "Not for a remote host yet:
                       opening files from a remote host", and no editor
   HH4 open-file       Ctrl+Shift+O: no editor; the palette's row "Open file" is disabled
@@ -30,7 +32,7 @@ nothing here would prove anything. HH1 to HH6 fail too when strace wrote nothing
 Planted faults (BOLTTY_CONTROL_FAULT), each with the checks that must FAIL:
   remote-tab-asks-local-shell   Tab runs the named program here                 HH1
   remote-projects-on-this-disk  the projects of the host's folders looked up    HH2
-  local-reads                   the window reads this computer's disk           HH3 HH5
+  local-reads                   the window reads this computer's disk           HH3 HH4 HH5
   remote-history-local-repository  the history panel looks up repositories here HH6
 
 Prints "PASS HHn name" or "FAIL HHn name: why" per check, then "gate-hostile-host: PASS" (exit 0) or
@@ -81,6 +83,7 @@ class Scene:
     """The host with its two folders, and one remote window under strace, told of the planted folder."""
 
     def __init__(self, suite: Suite) -> None:
+        self.suite = suite
         host = self.host = suite.host
         self.marks = suite.work / "marks.txt"
         self.marks.touch()
@@ -132,6 +135,15 @@ class Scene:
         stand_in.chmod(0o700)
         cli, window = cli_window(suite, folder, "connect", "gate")
         return need_value(window, f"the remote window ({getattr(cli, 'said', '')})")
+
+    def second_window(self) -> None:
+        """Another window on the host, not watched, with a tab of its own in the same folder."""
+        cli, window = cli_window(self.suite, self.suite.work / "second", "connect", "gate")
+        need_value(window, f"a second remote window ({getattr(cli, 'said', '')})")
+        need_value(wait(window.connected, 30), "the second window connected")
+        need_value(wait(lambda: at_prompt(window), 30), "a prompt in the second window")
+        # The window's list of others and the tab's folder are read when the switcher opens.
+        time.sleep(1)
 
     def _told(self) -> None:
         """What the window is told of its pane, asked over the same relay."""
@@ -187,15 +199,28 @@ def no_editor(win: RemoteWindow, expect: Expect) -> None:
     expect.that(shown(win, "editor-pane") is None, "an editor opened")
 
 
+def switcher_rows(scene: Scene, expect: Expect, what: str) -> int:
+    """Opens the project switcher, looks at the calls it made and closes it; returns how many projects it listed."""
+    win = scene.window
+    win.key("ctrl+alt+p")
+    expect.that(wait(lambda: win.screen("project-switcher"), 5), f"{what} did not open")
+    time.sleep(1)
+    rows = [item for item in controls(win, "project-switcher") if item.get("kind") != "field"]
+    scene.uses(expect, what)
+    close_popover(win)
+    into_pane(win)
+    return len(rows)
+
+
 def hh2(scene: Scene, expect: Expect) -> None:
     time.sleep(3)
     scene.uses(expect, "opening the window")
-    scene.window.key("ctrl+alt+p")
-    opened = wait(lambda: scene.window.screen("project-switcher"), 5)
-    expect.that(opened, "the project switcher did not open")
-    scene.uses(expect, "the project switcher")
-    close_popover(scene.window)
-    into_pane(scene.window)
+    alone = switcher_rows(scene, expect, "the project switcher")
+    # Only folders of other windows' tabs are looked up for the switcher.
+    scene.second_window()
+    scene.forget()
+    beside = switcher_rows(scene, expect, "the project switcher beside a second window")
+    expect.equal("switcher rows more with the second window", beside - alone, 1)
 
 
 def hh1(scene: Scene, expect: Expect) -> None:

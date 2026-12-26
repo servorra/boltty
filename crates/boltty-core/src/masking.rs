@@ -8,6 +8,86 @@ pub(super) struct Policy {
     environment: Vec<(String, String)>,
     invalid_environment: bool,
     extra: Mutex<Vec<(String, String)>>,
+    /// Set while stored secrets are still unknown (stored_secrets.rs): every strict call fails then.
+    held: Mutex<Option<Held>>,
+}
+/// The policy waits for stored secrets.
+#[derive(Clone, Copy)]
+struct Held {
+    since: Instant,
+    locked: bool,
+}
+/// Nothing is wrong yet: a keyring that answers takes milliseconds.
+pub(super) const PENDING: &str = "The system keyring has not answered yet. Try again in a moment.";
+/// A command printed more than is kept while the policy was held.
+pub(super) const OUTGREW: &str =
+    "this command printed more than 8 MiB while Boltty waited for the system keyring, so its masked output is not available";
+const LOCKED: &str = "The system keyring is locked. Unlock it, or turn AI features off.";
+const SILENT: &str = "The system keyring does not answer. Restart it or log in again, or turn AI features off.";
+/// How long the keyring may take before the reason says that something is wrong.
+const PENDING_FOR: Duration = Duration::from_secs(3);
+/// The marker a held server's saved literals carry, so the next build starts held too (handover/masking.rs).
+const HELD_MARKER: &str = "BOLTTY_KEYRING_PENDING";
+std::thread_local! {
+    /// This thread serves a request of the owner's, whose window shows what it reads.
+    static OWNER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// This thread writes a file: only the planted faults tell the two apart.
+    static SAVING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// Says whether the request this thread serves is the owner's.
+pub fn set_request_owner(owner: bool) {
+    OWNER.with(|o| o.set(owner));
+}
+/// Runs `work`, which masks text for a file.
+pub(super) fn saving<T>(work: impl FnOnce() -> T) -> T {
+    let before = SAVING.with(|s| s.replace(true));
+    let done = work();
+    SAVING.with(|s| s.set(before));
+    done
+}
+impl Policy {
+    /// Holds every strict call until [`Policy::release`].
+    pub(super) fn hold(&self) {
+        self.held.lock().unwrap().get_or_insert_with(|| Held { since: Instant::now(), locked: false });
+    }
+    /// Ends the hold; whether there was one.
+    pub(super) fn release(&self) -> bool {
+        self.held.lock().unwrap().take().is_some()
+    }
+    pub(super) fn set_locked(&self, locked: bool) {
+        if let Some(held) = &mut *self.held.lock().unwrap() {
+            held.locked = locked;
+        }
+    }
+    /// Why the policy is held, or None.
+    pub(super) fn held(&self) -> Option<&'static str> {
+        let held = self.held.lock().unwrap();
+        // The planted `keyring-time-lifts` ends the hold after 30 s, whatever is known.
+        let lifted = |held: &Held| crate::faults::planted("keyring-time-lifts") && held.since.elapsed() > Duration::from_secs(30);
+        held.filter(|held| !lifted(held)).map(|held| match held {
+            Held { since, .. } if since.elapsed() < PENDING_FOR => PENDING,
+            Held { locked: true, .. } => LOCKED,
+            Held { .. } => SILENT,
+        })
+    }
+    /// Err while the policy is held. The planted `reads-before-secrets` lets every read through, `saves-before-secrets`
+    /// what goes to a file.
+    pub(super) fn ready(&self) -> Result<(), CoreError> {
+        let passes = if SAVING.with(std::cell::Cell::get) { "saves-before-secrets" } else { "reads-before-secrets" };
+        match self.held() {
+            Some(reason) if !crate::faults::planted(passes) && !crate::faults::planted("keyring-no-hold") => Err(error("secrets_pending", reason)),
+            _ => Ok(()),
+        }
+    }
+    /// Text the owner's own window shows as part of its view (a title, a program's name): masked by every secret known
+    /// so far while the policy is held, as the live view is. For anyone else the strict mask, and no text without it.
+    pub(super) fn label(&self, text: &str) -> String {
+        if OWNER.with(std::cell::Cell::get) { self.owner_label(text) } else { self.text(text, true).unwrap_or_default() }
+    }
+    /// As [`Policy::label`], for what only the owner's window can ask for.
+    pub(super) fn owner_label(&self, text: &str) -> String {
+        self.known_bytes(text.as_bytes(), true).map(|safe| String::from_utf8_lossy(&safe).into_owned()).unwrap_or_default()
+    }
 }
 impl Policy {
     pub fn capture() -> Self {
@@ -30,9 +110,15 @@ impl Policy {
             environment,
             invalid_environment,
             extra: Mutex::new(Vec::new()),
+            held: Mutex::new(None),
         }
     }
     pub fn stream(&self) -> Result<Masker, CoreError> {
+        self.ready()?;
+        self.known_stream()
+    }
+    /// A stream that hides the secrets known now, held or not.
+    pub(super) fn known_stream(&self) -> Result<Masker, CoreError> {
         if self.invalid_environment {
             return Err(error("masking_unavailable", "invalid masking policy"));
         }
@@ -59,6 +145,9 @@ impl Policy {
             .map(|(k, v)| (k.as_str(), v.as_str()))
             .collect();
         let mut extra = self.extra.lock().unwrap();
+        if extra.iter().any(|(_, known)| known == value) {
+            return Ok(());
+        }
         let mut candidate: Vec<_> = extra
             .iter()
             .map(|(k, v)| (k.as_str(), v.as_str()))
@@ -72,7 +161,11 @@ impl Policy {
     /// Mask complete logical context before callers paginate or select a range.
     /// Undecided active suffixes are unavailable, never treated as end-of-stream.
     pub fn bytes(&self, bytes: &[u8], complete: bool) -> Result<Vec<u8>, CoreError> {
-        let mut stream = self.stream()?;
+        self.ready()?;
+        self.known_bytes(bytes, complete)
+    }
+    fn known_bytes(&self, bytes: &[u8], complete: bool) -> Result<Vec<u8>, CoreError> {
+        let mut stream = self.known_stream()?;
         crate::mask_count::note("-", bytes.len(), "read");
         let mut safe = stream
             .push(bytes)
@@ -213,7 +306,7 @@ mod tests {
     fn typed_claude_stays_readable() {
         // Synthetic owner capability, never a machine credential. Its prefix
         // overlaps ordinary typed text; neither Claud nor Claude is a secret.
-        let policy = Policy { environment: Vec::new(), invalid_environment: false, extra: Mutex::new(Vec::new()) };
+        let policy = Policy { environment: Vec::new(), invalid_environment: false, extra: Mutex::new(Vec::new()), held: Mutex::new(None) };
         policy.add_literal("BOLTTY_OWNER_TOKEN", &format!("de{}", "0".repeat(62))).unwrap();
         let mut terminal = crate::terminal::Terminal::new(2, 80);
         for expected in ["C", "Cl", "Cla", "Clau", "Claud", "Claude"] {
@@ -243,7 +336,7 @@ mod tests {
         // (copy under the lock, mask after it). No read may show the whole secret.
         use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
         let secret = format!("de{}", "7".repeat(62));
-        let policy = Policy { environment: Vec::new(), invalid_environment: false, extra: Mutex::new(Vec::new()) };
+        let policy = Policy { environment: Vec::new(), invalid_environment: false, extra: Mutex::new(Vec::new()), held: Mutex::new(None) };
         policy.add_literal("BOLTTY_OWNER_TOKEN", &secret).unwrap();
         let terminal = Arc::new(Mutex::new(crate::terminal::Terminal::new(24, 80)));
         let done = Arc::new(AtomicBool::new(false));

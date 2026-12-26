@@ -173,10 +173,17 @@ impl Engine {
             })
         };
         // Masked like everything else that reaches the state file: a command line may hold a secret.
-        let command = command.map(|command| plain_text(self.mask_message(command.trim()).trim())).filter(|command| !command.is_empty());
+        let command = command
+            .and_then(|command| super::masking::saving(|| self.0.1.policy.text(command.trim(), true)).ok())
+            .map(|command| plain_text(command.trim())).filter(|command| !command.is_empty());
         let agent = tab.agent_tool.lock().unwrap().clone();
         let acp = tab.agent.lock().unwrap().is_some();
         Ok(PaneFacts { cwd, rows, cols, command, agent, acp })
+    }
+
+    /// Whether masked text is held back until the stored secrets are known: nothing of the panes can be saved now.
+    pub fn secrets_held(&self) -> bool {
+        self.0.1.policy.held().is_some()
     }
 
     /// How many rows pane `tab_id`'s history holds now: fewer than before means it was cleared.
@@ -235,7 +242,7 @@ impl Engine {
                 *row = one.pop().unwrap_or_default();
             }
         } else if !crate::faults::planted("unmasked-save") {
-            tab.safety.policy.mask_lines(&mut rows, &wraps, cursor)?;
+            super::masking::saving(|| tab.safety.policy.mask_lines(&mut rows, &wraps, cursor))?;
         }
         let mut lines = logical_lines(&rows, &wraps);
         // The history lost its oldest rows: the first line may be the end of a longer one, which masking could not
@@ -274,7 +281,7 @@ impl Engine {
                 _ => {}
             }
         }
-        let masked = tab.safety.policy.text(&lines.join("\n"), true)?;
+        let masked = super::masking::saving(|| tab.safety.policy.text(&lines.join("\n"), true))?;
         let lines = masked.lines().map(plain_text).collect();
         Ok(Some(keep_last(lines, max_lines, max_bytes).join("\n")))
     }

@@ -623,6 +623,11 @@ impl Restore {
                         }
                     }
                     engine.show_restored(&id, &text, &line, &after).map_err(|e| e.message)?;
+                    // Nothing of the pane can be saved until the stored secrets are known, and its old file goes: what
+                    // was saved, masked then, stays saved under the pane's new name.
+                    if engine.secrets_held() && !text.is_empty() && settings.lines > 0 {
+                        write_whole(&self.file(&id), text.as_bytes())?;
+                    }
                     // A pane's own mode comes back before its shell starts, so the first prompt already follows it.
                     if let Some(classic) = pane.classic {
                         engine.call("v3.pane_classic", json!({"tab_id": id, "classic": classic}))?;
@@ -802,14 +807,20 @@ impl Restore {
     }
 
     /// Saves pane `id`'s output now; an empty pane, or one showing a full-screen program, keeps its file as it is.
+    /// The time noted for the save is from before the text is read, so output that arrives meanwhile counts as new.
     fn save_output(&self, id: &str, kept: &mut Kept) {
         let lines = kept.settings.lines;
+        let read = Instant::now();
         let text = match self.engine.agent_conversation(id, lines, OUTPUT_BYTES) {
             Ok(Some(text)) => Some(text),
-            _ => self.engine.saved_output(id, lines, OUTPUT_BYTES).ok().flatten(),
+            _ => match self.engine.saved_output(id, lines, OUTPUT_BYTES) {
+                Ok(text) => text,
+                // The text is held back until the stored secrets are known: the file stays, and the pane is still due.
+                Err(_) => return,
+            },
         };
         let history = self.engine.history_size(id).unwrap_or(0);
-        kept.saved.insert(id.to_owned(), (Instant::now(), history));
+        kept.saved.insert(id.to_owned(), (read, history));
         let Some(text) = text else { return };
         if self.ensure_folder().is_ok() && write_whole(&self.file(id), text.as_bytes()).is_ok() {
             kept.files.insert(id.to_owned());

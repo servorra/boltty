@@ -133,7 +133,7 @@ fn restore_result(r: &mut Reader<'_>, tab: &Tab) -> Result<ResultState> {
             let mut fresh = tab
                 .safety
                 .policy
-                .stream()
+                .known_stream()
                 .map_err(|_| crate::handover::error("the masking policy cannot make a stream"))?;
             fresh.resume(state).map_err(|err| crate::handover::error(err.to_string()))?;
             Ok(fresh)

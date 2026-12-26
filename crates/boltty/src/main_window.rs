@@ -157,6 +157,8 @@ struct Status {
     /// The server's uptime as the status line words it, which changes once a minute.
     uptime: String,
     masking_ready: bool,
+    /// Why the server holds masked text back: the system keyring is locked or does not answer.
+    masking_held: Option<String>,
     agents: usize,
     /// What the tools panel shows.
     tools: ToolsData,
@@ -187,6 +189,7 @@ impl Status {
             trees: _,
             uptime,
             masking_ready,
+            masking_held,
             agents,
             tools,
             chips,
@@ -201,6 +204,7 @@ impl Status {
             || *pane_titles != other.pane_titles
             || *uptime != other.uptime
             || *masking_ready != other.masking_ready
+            || *masking_held != other.masking_held
             || *agents != other.agents
             || *tools != other.tools
             || *chips != other.chips
@@ -388,6 +392,8 @@ pub struct MainWindow {
     settings_rev: u64,
     /// The last action's failure, shown in the status line until the next action succeeds.
     notice: Option<String>,
+    /// The notice that said why masked text is held back: shown once in a window.
+    masking_told: Option<String>,
     /// The session server takes the appearance with `run` (see [`WindowSetup::run_extras`]).
     run_extras: bool,
     /// The window's appearance now: dark or light, told to each new pane as BOLTTY_APPEARANCE.
@@ -633,6 +639,7 @@ impl MainWindow {
                             || this.status.shows_other_than(&status, &this.agent_programs)
                             || this.trees_change_counts(&status.trees)
                             || this.kit.record().faults().redraw_unseen_change();
+                        this.tell_masking_held(status.masking_held.as_deref());
                         this.status = status;
                         this.status_rev = this.status_rev.wrapping_add(1);
                         this.follow_profile();
@@ -813,6 +820,7 @@ impl MainWindow {
             colors_rev: 0,
             settings_rev: 0,
             notice: setup.start_notice.clone(),
+            masking_told: None,
             run_extras: setup.run_extras,
             appearance: setup.appearance,
             agents_stopped: false,
@@ -2688,6 +2696,7 @@ fn read_status(
         trees,
         uptime: crate::recent::uptime_label(look["uptime_ms"].as_u64().unwrap_or(0) / 1000),
         masking_ready: look["masking_ready"].as_bool().unwrap_or(false),
+        masking_held: look["masking_held"].as_str().map(str::to_owned),
         agents: look["agents"].as_array().map_or(0, Vec::len),
         tools: read_tools(client, &look, query, &access, files),
         chips: read_chips(inputs, &infos, &access, home, query.local_disk),
@@ -2695,6 +2704,22 @@ fn read_status(
         agent: agent_fallback::read_agent_look(&look),
         agent_look: status.as_ref().map(|status| status["agent_look"].clone()),
         light: look["profile"].as_str().map(|profile| profile == "light"),
+    }
+}
+
+impl MainWindow {
+    /// Says once why the server holds masked text back (the system keyring is locked or does not answer) and what
+    /// helps; the words go when the hold ends.
+    fn tell_masking_held(&mut self, held: Option<&str>) {
+        match held {
+            Some(why) if self.masking_told.is_none() => {
+                let words = format!("{why} Until then agents, search and history wait.");
+                self.notice = Some(words.clone());
+                self.masking_told = Some(words);
+            }
+            None if self.masking_told.is_some() && self.notice == self.masking_told => self.notice = None,
+            _ => {}
+        }
     }
 }
 

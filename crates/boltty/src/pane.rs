@@ -196,6 +196,8 @@ pub struct TerminalPane {
     _focus_out: Subscription,
     _link: Link,
     _updates: Task<()>,
+    /// The notice that said the link was lost, until it is back.
+    lost_said: Option<String>,
     /// The agent the session server runs for this pane over the Agent Client Protocol, while it has one.
     agent: Option<agent::AgentState>,
     _agent_link: Option<crate::agent_link::AgentLink>,
@@ -363,6 +365,7 @@ impl TerminalPane {
             _focus_in: focus_in,
             _focus_out: focus_out,
             _link: setup.link,
+            lost_said: None,
             _updates: task,
             agent: None,
             _agent_link: agent_link,
@@ -432,7 +435,17 @@ impl TerminalPane {
                         // A link lost with the window's own connection is replaced by the reconnect under way: no
                         // notice and no frame for it, in every pane at once.
                         Update::Lost(_) if pane.client.is_closed() => return,
-                        Update::Lost(message) => pane.notice = Some(message),
+                        Update::Lost(message) => {
+                            pane.lost_said = Some(message.clone());
+                            pane.notice = Some(message);
+                        }
+                        Update::Back => {
+                            // A notice that came since says something else and stays.
+                            let said = pane.lost_said.take();
+                            if said.is_some() && pane.notice == said {
+                                pane.notice = None;
+                            }
+                        }
                         Update::Finished => cx.emit(PaneEvent::Finished),
                     }
                     cx.notify();

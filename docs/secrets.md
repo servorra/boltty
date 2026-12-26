@@ -27,7 +27,7 @@ When the session server starts, it copies environment values whose names contain
 
 A value set or changed after the server starts is not in that list, unless it also matches a shape above. A name that does not contain one of those words is not copied, however secret the value is. A non-UTF-8 name or value among the eligible entries makes masking unavailable: agent reads fail closed rather than return the text in the clear.
 
-The server also registers its owner capability as a literal before any terminal is created, so that value is masked too. A cloud model's key is registered the same way when the server is about to use it, and stored AI sign-in tokens (ChatGPT, Anthropic, xAI) are registered at start and when refreshed, so from then on they are masked like any other literal. See [What a model is sent](ai-features.md#what-is-sent).
+The server also registers its owner capability as a literal before any terminal is created, so that value is masked too. A cloud model's key is registered the same way when the server is about to use it, and stored AI sign-in tokens (ChatGPT, Anthropic, xAI) are registered at start and when refreshed, so from then on they are masked like any other literal. Until a locked or silent keyring has given the stored ones, everything masked waits or is refused; only your own live view goes on, with the secrets known so far hidden. See [Locked, or not answering](troubleshooting.md#locked-or-not-answering). See [What a model is sent](ai-features.md#what-is-sent).
 
 ## Limits of the policy
 

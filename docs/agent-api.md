@@ -181,7 +181,7 @@ window that held it, until it claims another group, gets an empty view from `wor
 and its `workspace_set` is refused with the same `not_found`. Its connections stay open. The window groups'
 operations are below.
 
-Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner","handover"],"state_format":7,"image":"1234:1","build":{"version":"2.6.6","executable":"64768:1234567"},"row_delta":true,"rows_formats":["runs"],"pane_changes":true,"pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true,"logo_first":true,"server_stop":true,"client_view":true,"oldest_window":"2.1.0","instance":"main","profile":"full","post_ai":false,"window_groups":true}}`
+Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner","handover"],"state_format":7,"image":"1234:1","build":{"version":"2.6.7","executable":"64768:1234567"},"row_delta":true,"rows_formats":["runs"],"pane_changes":true,"pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true,"logo_first":true,"server_stop":true,"client_view":true,"oldest_window":"2.1.0","instance":"main","profile":"full","post_ai":false,"window_groups":true}}`
 Request: `{"v":3,"id":"1","op":"auth","token":"invalid"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication denied"}}`
 Request: `{"v":3,"id":"1","op":"look_state"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 
@@ -221,7 +221,11 @@ separate authenticated connection so waiting cannot block input RPCs. Old server
 without this operation fall back to one-second refresh; update/restart the server
 for immediate unsolicited-output updates.
 
-For an authenticated owner, look_state returns uptime_ms, masking_ready, connected
+While the server does not know the secrets the system keyring holds (it is locked or does not answer), a request that
+would return masked text waits up to 2 seconds and is then refused with `secrets_pending` and the reason. Events still
+come, without their text. The owner's snapshot and raw get_output are not refused.
+
+For an authenticated owner, look_state returns uptime_ms, masking_ready, masking_held (that reason, or null), connected
 agents, command drivers, the last 20 metadata-only events, human `recent` activity, and activity,
 `agent_panes` (each pane opened for an agent tool: `tab_id`, the tool's `name`, and `running`, true while a
 program other than the pane's shell has the terminal) and `questions` (the open questions of v4 `ask`, oldest

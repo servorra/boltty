@@ -90,6 +90,8 @@ Programs' own notifications (Marc's Y32, "a notification"):
         its value) and an OSC 9 body of "$N12_TEST_TOKEN": one notice whose body is 40 "*"; (f2) an OSC 9 body
         "ghp_" and 36 A's (a known secret pattern, the anchor tests' fixture): one notice whose body is 40 "*".
         Neither notice holds the plain value.
+     h  markup: `printf '\\e]777;notify;n12-title;<img src="/x">\\a'`: one notice, summary "n12-title", body
+        `&lt;img src="/x"&gt;`: a desktop that reads markup in a body shows the text and opens no file.
      g  a second window with <notify_after_seconds>0</notify_after_seconds>: `printf '\\e]9;n12-quiet\\a'` gives
         "waiting" within 2 s and no notice for 3 s (the setting turns desktop notices off, not the tab's state).
   N13 missing-font. A window whose config has font_family "No Such Mono Gate" (installed nowhere) and one with
@@ -121,7 +123,8 @@ Prints one "PASS Nn name" or "FAIL Nn name: why" line per check, then PASS (exit
 (a boltty built with the control-faults feature, see control_record.rs), each failing its check:
   chips-overflow N1, sticky-wrong-block N2, meta-overflow N3, settings-moves N4, middle-click-dead N5,
   startup-error-hidden N6, two-panes-at-start N7, idle-needs-you N8, config-error-no-fix N9, palette-drops-find N10,
-  shell-cleanup-ignores-use N11, program-notice-ignored N12, missing-font-kept N13 (no sentence, and the system's
+  shell-cleanup-ignores-use N11, program-notice-ignored N12, program-notice-markup N12 (h: the body goes out as it came),
+  missing-font-kept N13 (no sentence, and the system's
   fallback face instead of JetBrains Mono), shell-dir-any-program N14 (the scripts folder installed for any one-word
   argv), chips-stub N15 (the fact chips shrink together into stubs).
 """
@@ -139,6 +142,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
+sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "side-tabs"))
 sys.path.insert(0, str(HERE.parent / "window-chrome"))
@@ -904,8 +908,28 @@ class NoticeBus:
         self.folder = Path(tempfile.mkdtemp(prefix="boltty-minor-bus-"))
         self.log = self.folder / "notices.jsonl"
         self.log.touch()
+        # The stock session config starts services on request, in the bus's own environment: with the user's HOME that
+        # is the user's keyring, which the session server asks before it opens its socket. So this bus starts none, and
+        # its HOME and XDG folders are its own.
+        config = self.folder / "bus.conf"
+        config.write_text(
+            f"<busconfig><type>session</type><listen>unix:path={self.folder / 'bus.sock'}</listen>"
+            '<auth>EXTERNAL</auth><policy context="default"><allow send_destination="*" eavesdrop="true"/>'
+            '<allow eavesdrop="true"/><allow own="*"/></policy></busconfig>',
+            encoding="utf-8",
+        )
+        env = {"PATH": FIXED_PATH}
+        for name, folder in (
+            ("HOME", "home"),
+            ("XDG_CONFIG_HOME", "config"),
+            ("XDG_DATA_HOME", "data"),
+            ("XDG_RUNTIME_DIR", "run"),
+        ):
+            private_folder(self.folder / folder)
+            env[name] = str(self.folder / folder)
         self.daemon = subprocess.Popen(
-            ["dbus-daemon", "--session", "--nofork", "--print-address=1"],
+            ["dbus-daemon", f"--config-file={config}", "--nofork", "--print-address=1"],
+            env=env,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             text=True,
@@ -1042,6 +1066,11 @@ def program_notice(bus):
                 n["body"] == "*" * len(PATTERN_SECRET)
                 and PATTERN_SECRET not in json.dumps(n)
             ),
+        )
+        notified(
+            "h markup",
+            r"""printf '\e]777;notify;n12-title;<img src="/x">\a'""",
+            lambda n: n["summary"] == "n12-title" and n["body"] == '&lt;img src="/x"&gt;',
         )
         check_n12(problems)
 

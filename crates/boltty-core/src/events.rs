@@ -79,6 +79,8 @@ const READ_ONLY_OPS: &[&str] = &["hello", "input_state", "wait_input", "screen",
     "audit", "look_state", "shell_defaults", "history", "window_changes", "window_search", "clipboard_events"];
 pub(super) struct Safety {
     pub policy: masking::Policy,
+    /// The stored secrets the masker does not know yet.
+    pub learning: stored_secrets::Learning,
     pub status: status::Status,
     pub authority: Mutex<()>,
     pub epoch: AtomicU64,
@@ -128,6 +130,7 @@ impl Safety {
     pub fn new() -> Self {
         Self {
             policy: masking::Policy::capture(),
+            learning: stored_secrets::Learning::default(),
             status: status::Status::new(),
             authority: Mutex::new(()),
             epoch: AtomicU64::new(0),

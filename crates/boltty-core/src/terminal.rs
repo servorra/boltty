@@ -445,6 +445,8 @@ pub(crate) struct Terminal {
     bells_answered: u64,
     /// Notifications the program sent since it started.
     notices_sent: u64,
+    /// Finished blocks `keep_sealed` dropped, until they are asked for.
+    sealed_dropped: usize,
     /// The window title the program set last, unmasked: the caller masks it.
     title: Arc<Mutex<Option<String>>>,
     /// Where an unclosed private key starts in the history, for masking the live view without the whole history.
@@ -495,6 +497,7 @@ impl Terminal {
             bells,
             bells_answered: 0,
             notices_sent: 0,
+            sealed_dropped: 0,
             title,
             key_scan: KeyScan::default(),
             history_lines,
@@ -1198,6 +1201,26 @@ impl Terminal {
             if block.origin.is_none() { block.origin = Some(origin(block)); }
         }
         std::mem::take(&mut self.observer.sealed)
+    }
+    /// While finished blocks cannot be taken: notes where each came from, as [`Terminal::take_sealed`] does, and keeps at
+    /// most `most` bytes of them, dropping the oldest.
+    pub(crate) fn keep_sealed(&mut self, mut origin: impl FnMut(&Block) -> (Option<String>, String), most: usize) {
+        for block in self.observer.sealed.iter_mut().chain(self.observer.active.iter_mut()) {
+            if block.origin.is_none() { block.origin = Some(origin(block)); }
+        }
+        let size = |block: &Block| block.output.len() + block.command.as_ref().map_or(0, String::len) + 256;
+        let mut total: usize = self.observer.sealed.iter().map(size).sum();
+        let mut drop = 0;
+        while total > most {
+            total -= size(&self.observer.sealed[drop]);
+            drop += 1;
+        }
+        self.observer.sealed.drain(..drop);
+        self.sealed_dropped += drop;
+    }
+    /// How many blocks `keep_sealed` dropped since this was last asked.
+    pub(crate) fn take_sealed_dropped(&mut self) -> usize {
+        std::mem::take(&mut self.sealed_dropped)
     }
     pub(crate) fn needs_origin(&self) -> bool {
         self.observer.sealed.iter().chain(self.observer.active.iter()).any(|b| b.origin.is_none())

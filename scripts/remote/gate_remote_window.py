@@ -57,9 +57,9 @@ Expected values, fixed before the build from mockups/remote-attach.html, its Rul
       that order; B's palette lists `Connect to host…`; Disconnect: as W16
   W18 `Stop server on gate…`: drawn as the window's close question (landmark close-question, main-window buttons in
       group close-question): title `Stop the server on gate? N shells end (1 with a running command)` with a row per
-      shell (N the remote tab count, one running a command), buttons `Disconnect`, `Keep running` (holds the
-      keyboard) and `Stop server on gate`; Esc and Enter keep the server; `Stop server on gate`: the server gone
-      within 5 s
+      shell (N every shell on the host's server, two of them in another window, one running a command), buttons
+      `Disconnect`, `Keep running` (holds the keyboard) and `Stop server on gate`; Esc and Enter keep the server;
+      `Stop server on gate`: the server gone within 5 s
   W19 gate-empty: remote-dialog `There is no boltty-server on gate-empty` whose text starts with remote.rs's sentence;
       buttons `Copy commands`, `Close`, `Try again`
   W20 `boltty-cli connect gate` with a display: the `boltty` on PATH is started and its record reaches
@@ -1114,11 +1114,16 @@ def w18(suite: Suite, expect: Expect) -> None:
     and main-window buttons in group close-question."""
     remote, _ = two_shells(suite.host, running=True)
     pid = remote.pid()
-    count = len(remote.tabs())
-    remote.close()
+    before = len(remote.tabs())
+    # The window that shows the two shells, then B, which gets a shell of its own: stopping ends all of them.
+    first = suite.remote(suite.local(), "gate")
+    need_value(wait(first.connected, 20), "the first window connected to gate")
     b = suite.remote(suite.local(), "gate")
     need_value(wait(b.connected, 20), "B connected to gate")
+    need_value(wait(lambda: len(remote.tabs()) > before, 10), "a shell of B's own")
     time.sleep(1)
+    count = len(remote.tabs())
+    remote.close()
 
     def question() -> dict | None:
         line = shown(b, "close-question")

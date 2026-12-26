@@ -174,8 +174,9 @@ fn run_server_with(
             }
         }));
     }
-    // The secrets the keyring holds for AI help (the ChatGPT sign-in's tokens) go to the masker before any pane runs.
-    engine.0.learn_stored_secrets();
+    // The secrets the keyring holds for AI help (the sign-ins' tokens) go to the masker. The keyring may wait for its
+    // password or never answer, so the socket opens without it: masked text is held back until they are known.
+    engine.0.learn_stored_secrets(took_over);
     let keep_shells = |config: &config::Config| boltty_core::handover::update::set_keep_shells(config.keep_shells_on_upgrade);
     keep_shells(&settings.as_ref().map_or_else(|| config.clone(), |s| own(s.config())));
     let editor = move |config: &config::Config| flags.editor_mode(config);

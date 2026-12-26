@@ -329,6 +329,7 @@ impl MainWindow {
         let fallback = faults.is("key-fallback-file");
         // The planted `key-per-model` keeps the key under a model's name, as before the page.
         let owner = if faults.is("key-per-model") { "model" } else { provider.id };
+        about_to_store(&accounts::key_item(owner, &url));
         let write = cx.write_credentials(&accounts::key_item(owner, &url), owner, key.as_bytes());
         {
             let page = self.settings.accounts();
@@ -553,6 +554,7 @@ impl MainWindow {
         match token {
             Some(token) => {
                 let owner = accounts::endpoint_owner(&url);
+                about_to_store(&accounts::key_item(&owner, &url));
                 let write = cx.write_credentials(&accounts::key_item(&owner, &url), &owner, token.as_bytes());
                 let slot_key = slot(LOCAL, &url);
                 self.settings.accounts().changed_at.insert(slot_key.clone(), std::time::Instant::now());
@@ -613,6 +615,7 @@ impl MainWindow {
             return;
         }
         let owner = accounts::endpoint_owner(&endpoint.url);
+        about_to_store(&accounts::key_item(&owner, &endpoint.url));
         let write = cx.write_credentials(&accounts::key_item(&owner, &endpoint.url), &owner, token.as_bytes());
         let slot_key = slot(LOCAL, &endpoint.url);
         self.settings.accounts().changed_at.insert(slot_key.clone(), std::time::Instant::now());
@@ -1026,5 +1029,13 @@ impl AccountsSnapshot {
         Self {
             page: AccountsPage { listed: page.listed.clone(), ..AccountsPage::default() },
         }
+    }
+}
+
+/// Tells the session server's record that `item` is about to be stored, so its masker waits for it at the next start
+/// also when the keyring does not answer.
+fn about_to_store(item: &str) {
+    if let Err(error) = boltty_core::stored_secrets::about_to_store(item) {
+        eprintln!("boltty: the record of stored keys was not written: {error}");
     }
 }

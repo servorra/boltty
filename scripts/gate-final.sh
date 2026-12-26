@@ -176,6 +176,8 @@ STEPS=(
     "handover|prove|scripts/sessions/gate_handover.py --app $BOLTTY_BIN --server $SERVER --cli $CLI --manual-ok --limits$extra_handover|~55"
     "restore|prove|scripts/sessions/gate_restore.py --server $SERVER --cli $CLI --app $BOLTTY_BIN --handover|~60"
     "quiet-server|prove|scripts/sessions/gate_quiet_server.py --server $SERVER|~2"
+    "keyring-start|prove|scripts/sessions/gate_keyring_start.py --server $SERVER --app $BOLTTY_BIN|~5"
+    "wake|prove|scripts/terminal-pane/gate_wake.py --app $BOLTTY_BIN|~5"
     "history-rows|prove|scripts/terminal-pane/gate_history_rows.py --bin $RUN_DIR/bin --old $OLD_265|~15"
     "driver-pane|prove|scripts/instances/gate_driver_pane.py --app $BOLTTY_BIN --bin $RUN_DIR/bin --old-bin $OLD_265 --manual-ok|~10"
     "driver-asks|prove|scripts/instances/gate_driver_asks.py --app $BOLTTY_BIN --bin $RUN_DIR/bin --old-bin $OLD_265 --manual-ok|~10"

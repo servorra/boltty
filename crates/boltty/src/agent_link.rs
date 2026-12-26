@@ -23,7 +23,7 @@ use std::{
 use boltty_api::{Client, agent::Entry};
 use serde_json::{Value, json};
 
-use crate::request_log;
+use crate::{request_log, server_lane::Lane};
 
 /// How often the thread asks whether the pane has an agent while it has none, from a server that does not say when
 /// one starts.
@@ -55,7 +55,7 @@ pub enum AgentUpdate {
 
 pub struct AgentLink {
     stop: Arc<AtomicBool>,
-    lane: Client,
+    lane: Lane,
     worker: Option<thread::JoinHandle<()>>,
 }
 
@@ -65,8 +65,7 @@ impl AgentLink {
         client: &Client,
         tab: String,
     ) -> Result<(Self, async_channel::Receiver<AgentUpdate>), String> {
-        let lane = client
-            .fork_owner()
+        let lane = Lane::open(client)
             .map_err(|error| format!("opening a server connection for the agent: {error}"))?;
         let (sender, receiver) = async_channel::unbounded();
         let stop = Arc::new(AtomicBool::new(false));
@@ -90,7 +89,7 @@ impl AgentLink {
 impl Drop for AgentLink {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
-        self.lane.disconnect();
+        self.lane.end();
         if let Some(worker) = self.worker.take() {
             crate::link::end(worker);
         }
@@ -192,19 +191,28 @@ fn newest(lane: &Client, tab: &str) -> Result<u64, String> {
     events(lane, tab, u64::MAX, 0).map(|(_, next, _)| next)
 }
 
+/// Follows the pane's agent until the link ends. A lost connection is opened again, unless the window's own closed too (its
+/// reconnect starts a new link) or `pane-link-stays-lost` is planted; the pane's screen link says when that fails.
 fn follow(
-    lane: &Client,
+    lane: &Lane,
     tab: &str,
     sender: &async_channel::Sender<AgentUpdate>,
     stop: &AtomicBool,
 ) {
     let send = |update: AgentUpdate| sender.send_blocking(update).is_ok();
     let stopped = || stop.load(Ordering::Acquire);
+    let faults = crate::control_record::Faults::from_environment();
+    let Some(mut client) = lane.client() else { return };
     // A server that publishes `agent_started` lets the thread sleep until an agent starts.
-    let waits = !crate::control_record::Faults::from_environment().agent_poll()
-        && request_log::exchange(lane, 3, "hello", &json!({}))
+    let waits = !faults.agent_poll()
+        && request_log::exchange(&client, 3, "hello", &json!({}))
             .is_ok_and(|hello| hello["agent_started"] == true);
     'pane: while !stopped() {
+        if client.is_closed() && !lane.window_lost() && !faults.is("pane-link-stays-lost") && lane.renew() {
+            let Some(fresh) = lane.client() else { return };
+            client = fresh;
+        }
+        let lane = &client;
         // No agent yet: look again soon.
         let Ok(cursor) = newest(lane, tab) else {
             thread::park_timeout(LOOK_FOR_AGENT);

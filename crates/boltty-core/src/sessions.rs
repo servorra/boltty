@@ -796,7 +796,7 @@ impl Engine {
                         let title = tab
                             .and_then(|tab| self.automatic_title(&tab))
                             .and_then(|title| tab_name::clean(&title))
-                            .map(|title| self.mask_message(&title));
+                            .map(|title| self.0.1.policy.label(&title));
                         entry["title"] = json!(title);
                     }
                     sessions.push(entry);

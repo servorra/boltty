@@ -34,7 +34,7 @@ use serde_json::{Value, json};
 
 use super::{
     MainWindow, SCREEN, chord_of,
-    close_question::{ASK_IDS, CARD_WIDTH, GROUP},
+    close_question::{ASK_IDS, CARD_WIDTH, GROUP, ROWS_DRAWN},
 };
 use crate::control_record::RoundedSurface;
 use crate::{
@@ -311,9 +311,10 @@ const BACK_OFF: &str = "Nothing comes back: \u{201c}Restore layout\u{201d} is of
 
 /// What the question asks about.
 enum AskKind {
-    /// Reset session server: ends every shell and starts the server afresh.
-    Reset,
-    Stop,
+    /// Reset session server: ends every shell, one row each, and starts the server afresh.
+    Reset { rows: Vec<String> },
+    /// Stop session server: ends every shell. One row per shell, as for the reset.
+    Stop { rows: Vec<String> },
     /// An update that would end the shells: the server's count, as the card's title, and one row per shell.
     Update { title: String, rows: Vec<String> },
     /// Stop server on HOST in a remote window: its title (with the count of shells that end) and one row per shell.
@@ -371,11 +372,21 @@ fn wait_back(socket: &std::path::Path, pid: Option<u32>, image: &Value) -> Resul
     }
 }
 
+/// The ids of every terminal the server holds, whichever window shows it, if any does.
+fn server_tabs(client: &Client) -> Result<Vec<String>, boltty_core::CoreError> {
+    let reply = client.exchange(1, "list_tabs", &json!({}))?;
+    let tabs = reply["tabs"].as_array().into_iter().flatten();
+    Ok(tabs.filter_map(|tab| tab["tab_id"].as_str().map(str::to_owned)).collect())
+}
+
 /// One row per shell the server holds, as the warning lists them, and whether it runs a command: the program in
 /// front of the shell and how long it has run, or the shell at its prompt. `close_info` lists the programs a pane
 /// runs besides its shell; a pane with none waits at its prompt, and the shell is named from `terminal_info`.
-fn shell_rows(client: &Client) -> Vec<(String, bool)> {
-    let tabs = client.tab_ids().unwrap_or_default();
+///
+/// The server's own list, not this window's workspace: the shells of other windows, closed windows and named sessions
+/// end too. The planted fault `question-counts-window` (`window_only`) takes this window's.
+fn shell_rows(client: &Client, window_only: bool) -> Vec<(String, bool)> {
+    let tabs = if window_only { client.tab_ids() } else { server_tabs(client) }.unwrap_or_default();
     tabs.iter()
         .map(|tab| {
             let info = client.exchange(3, "close_info", &json!({"tab_id": tab})).unwrap_or_default();
@@ -768,14 +779,19 @@ impl MainWindow {
             self.server_action(reset, window, cx);
             return;
         }
-        let panes = self.client.tab_ids().map_or(0, |tabs| tabs.len());
+        let rows: Vec<String> = self.ending_shells().into_iter().map(|(row, _)| row).collect();
         self.server_ask = Some(ServerAsk {
-            kind: if reset { AskKind::Reset } else { AskKind::Stop },
-            panes,
+            panes: rows.len(),
+            kind: if reset { AskKind::Reset { rows } } else { AskKind::Stop { rows } },
             focus_wanted: true,
         });
         self.block_panes(true, cx);
         cx.notify();
+    }
+
+    /// A row for every shell that ends with the server, and whether it runs a command.
+    fn ending_shells(&self) -> Vec<(String, bool)> {
+        shell_rows(&self.client, self.kit.record().faults().is("question-counts-window"))
     }
 
     /// Keep it, Enter or Escape: the question goes and nothing changes.
@@ -795,8 +811,8 @@ impl MainWindow {
         };
         self.block_panes(false, cx);
         match ask.kind {
-            AskKind::Reset => self.server_action(true, window, cx),
-            AskKind::Stop => self.server_action(false, window, cx),
+            AskKind::Reset { .. } => self.server_action(true, window, cx),
+            AskKind::Stop { .. } => self.server_action(false, window, cx),
             AskKind::Update { .. } => self.end_shells_and_update(window, cx),
             AskKind::StopRemote { .. } => self.stop_remote_server(cx),
         }
@@ -811,7 +827,7 @@ impl MainWindow {
         if self.asking() || self.link_down() {
             return;
         }
-        let judged = shell_rows(&self.client);
+        let judged = self.ending_shells();
         let shells = judged.len();
         let running = judged.iter().filter(|(_, running)| *running).count();
         let rows: Vec<String> = judged.into_iter().map(|(row, _)| row).collect();
@@ -909,6 +925,7 @@ impl MainWindow {
         self.notice = Some("Checking that the installed Boltty can take over your shells\u{2026}".to_owned());
         cx.notify();
         let (client, socket, pid) = (self.client.clone(), self.server.socket.clone(), self.server.pid);
+        let window_only = self.kit.record().faults().is("question-counts-window");
         cx.spawn_in(window, async move |this, cx| {
             let outcome = cx
                 .background_executor()
@@ -919,7 +936,7 @@ impl MainWindow {
                         Err(error) if error.code == "update_refused" && error.message.starts_with("This update ends ") => {
                             Updated::Ask(
                                 error.message.trim_end_matches('.').to_owned(),
-                                shell_rows(&client).into_iter().map(|(row, _)| row).collect(),
+                                shell_rows(&client, window_only).into_iter().map(|(row, _)| row).collect(),
                             )
                         }
                         Err(error) => Updated::Failed(error.message),
@@ -1150,8 +1167,8 @@ impl MainWindow {
         let record = self.kit.record();
         let colors = &self.colors;
         let (title, text, rows): (String, String, Vec<String>) = match &ask.kind {
-            AskKind::Reset => ("Reset the session server?".to_owned(), ends_text(ask.panes), Vec::new()),
-            AskKind::Stop => ("Stop the session server?".to_owned(), ends_text(ask.panes), Vec::new()),
+            AskKind::Reset { rows } => ("Reset the session server?".to_owned(), ends_text(ask.panes), rows.clone()),
+            AskKind::Stop { rows } => ("Stop the session server?".to_owned(), ends_text(ask.panes), rows.clone()),
             AskKind::Update { title, rows } => {
                 let back = if self.restore_layout_on() { BACK_ON } else { BACK_OFF };
                 (title.clone(), back.to_owned(), rows.clone())
@@ -1175,8 +1192,8 @@ impl MainWindow {
         let confirm = {
             let entity = cx.entity();
             let label = match &ask.kind {
-                AskKind::Reset => "Reset server".to_owned(),
-                AskKind::Stop => "Stop server".to_owned(),
+                AskKind::Reset { .. } => "Reset server".to_owned(),
+                AskKind::Stop { .. } => "Stop server".to_owned(),
                 AskKind::Update { .. } => "End shells and update".to_owned(),
                 AskKind::StopRemote { host, .. } => format!("Stop server on {host}"),
             };
@@ -1215,7 +1232,12 @@ impl MainWindow {
                     .text_size(px(t::TEXT_TITLE))
                     .child(title.clone()),
             )
-            .children(rows.iter().map(|row| div().child(row.clone())))
+            .children(rows.iter().take(ROWS_DRAWN).map(|row| div().child(row.clone())))
+            .children((rows.len() > ROWS_DRAWN).then(|| {
+                div()
+                    .text_color(paint(colors.muted_foreground, 1.0))
+                    .child(format!("and {} more", rows.len() - ROWS_DRAWN))
+            }))
             .child(
                 div()
                     .text_color(paint(colors.muted_foreground, 1.0))

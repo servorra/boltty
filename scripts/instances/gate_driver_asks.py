@@ -32,7 +32,9 @@ Checks, expected results fixed before the build:
   P3  no-answer          main's server is stopped with SIGSTOP: a program in its pane has its first answer from agents
                          within 1.5 s: refused with SILENCE; the owner's request to agents meanwhile takes at most
                          0.5 s. After SIGCONT the same connection works.
-  P4  another-listener   another process listens on main's socket: a program in main's pane is refused.
+  P4  another-listener   another process listens on main's socket and answers the question, once with a yes and once as a
+                         server that does not know it: a program in main's pane is refused both times, with "the
+                         program that opened this connection is no longer in a pane of main".
   P5  each-other         agents and nested list each other: 5 rounds of 4 connections each way at the same time all
                          work, within 10 s together.
   P6  older-server       (--old-bin DIR, an earlier release; MANUAL without it) main runs that release: a program in its
@@ -76,6 +78,7 @@ or "gate-driver-asks: FAIL ..." (exit 1).
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import signal
 import socket
@@ -84,7 +87,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 HERE = Path(__file__).resolve().parent
 for _folder in (HERE, HERE.parent, HERE.parent / "sessions"):
@@ -199,20 +202,65 @@ def check_p3(rig: Rig) -> None:
         raise Fail(f"the driver's answer took {took:.2f} s (at most 1.5), the owner's {owners:.2f} s (at most 0.5)")
 
 
+class Listener:
+    """While entered, this process listens on the socket at `path` and gives each request the answer `says`."""
+
+    def __init__(self, path: Path, says: dict[str, Any]) -> None:
+        self.path, self.says = path, says
+
+    def serve(self) -> None:
+        while True:
+            try:
+                link, _ = self.socket.accept()
+            except OSError:
+                return
+            with link, link.makefile("rb") as lines:
+                link.settimeout(2)
+                try:
+                    request = json.loads(lines.readline())
+                    link.sendall(json.dumps({"id": request["id"], **self.says}).encode() + b"\n")
+                except (OSError, ValueError, KeyError):
+                    continue
+
+    def __enter__(self) -> Self:
+        self.socket = socket.socket(socket.AF_UNIX)
+        self.socket.bind(str(self.path))
+        self.socket.listen()
+        threading.Thread(target=self.serve, daemon=True).start()
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        # Closing alone does not wake a thread that waits in accept.
+        self.socket.shutdown(socket.SHUT_RDWR)
+        self.socket.close()
+        self.path.unlink()
+
+
 def check_p4(rig: Rig) -> None:
     actor = rig.chain("plain", ("", ""))
     rig.allowed("main's own socket", actor)
     path = rig.sb.socket_path("main")
     aside = path.with_name("aside.sock")
     path.rename(aside)
+    wrong = []
     try:
-        with socket.socket(socket.AF_UNIX) as other:
-            other.bind(str(path))
-            other.listen()
-            rig.refused("another process on main's socket", actor)
-        path.unlink()
+        for label, says in (
+            ("a yes", {"ok": True, "result": {"in_pane": True}}),
+            ("the question unknown", {"ok": False, "error": {"code": "permission_denied", "message": "Owner authentication required"}}),
+        ):
+            with Listener(path, says):
+                link = f"other-{label}"
+                same("connect", actor.do("open", **{"as": link, "to": rig.agents}), None)
+                error = actor.ask(link, "session_new", name="planted-raw").get("error") or {}
+                want = "the program that opened this connection is no longer in a pane of main"
+                if (error.get("code"), error.get("message")) != ("permission_denied", want):
+                    wrong.append(f"another process answers {label}: got {error or 'a session'}, want {want!r}")
+                else:
+                    rig.refused(f"another process answers {label}", actor)
     finally:
         aside.rename(path)
+    if wrong:
+        raise Fail("; ".join(wrong))
 
 
 def check_p5(rig: Rig) -> None:

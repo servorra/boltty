@@ -385,7 +385,7 @@ Commands, in list order. A key in the last column is the same command's shortcut
 | Move project down | none. The same, one place down |
 | Restart session server | none. Local windows only; also in the app menu. While the server has panes it asks first: Restart the session server? Keep it holds the keyboard, so Enter and Escape keep. The other button is Restart server. One pane says This ends 1 shell or agent. More say This ends N shells and agents. With no server it starts one at once |
 | Update the session server | none. Local windows only; also in the app menu. Moves the running server to the installed build and keeps its shells, or says why not. With `keep_shells_on_upgrade` off, it says how many would end and the window asks |
-| Stop session server | none. Local windows only; the same question, titled Stop the session server? The other button is Stop server. Afterwards the window has no server. Editor tabs stay |
+| Stop session server | none. Local windows only. Asks first: Stop the session server?, with a line for each shell the server holds, those of other windows too. Keep it holds the keyboard; the other button is Stop server. Afterwards the window has no server. Editor tabs stay |
 | Disconnect from HOST | none. Remote windows only; also in the app menu. Closes the window and leaves everything on HOST running |
 | Stop server on HOST… | none. Remote windows only; also in the app menu. Asks first, then stops the session server on HOST and ends its shells |
 | Go to a tab | none. One row for each tab except the one you are on |

@@ -31,7 +31,7 @@ impl Engine {
                     .iter()
                     .filter_map(|entry| match entry {
                         Entry::Edit { title, added, removed, .. } => Some(json!({
-                            "title": self.mask_message(title), "added": added, "removed": removed})),
+                            "title": self.0.1.policy.label(title), "added": added, "removed": removed})),
                         _ => None,
                     })
                     .collect();

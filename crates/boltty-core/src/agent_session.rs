@@ -249,7 +249,7 @@ impl Engine {
             .map_err(|e| error("spawn_failed", e.to_string()))?;
         *slot = Some(session);
         let program = Path::new(&argv[0]).file_name().and_then(|n| n.to_str()).unwrap_or("agent");
-        self.0.1.record_recent("agent_started", &tab.id, json!({"program": self.mask_message(program)}));
+        self.0.1.record_recent("agent_started", &tab.id, json!({"program": self.0.1.policy.owner_label(program)}));
         // The window's pane waits on its events for this, so it reads the transcript at once instead of polling.
         if !crate::faults::no_agent_started_event() {
             self.0.1.publish(&tab.id, &tab.allowed, json!({"kind": "agent_started", "pid": pid}));
@@ -273,12 +273,9 @@ impl Engine {
         for block in blocks {
             let tab = self.tab(string(block, "tab_id")?, true)?;
             let command = tab.command(string(block, "command_id")?)?;
-            let state = command.state.lock().unwrap();
+            let state = if unmasked { command.state.lock().unwrap() } else { command.masked()? };
             if !state.done() {
                 return Err(error("busy", "an attached command is still running"));
-            }
-            if state.masking_failed && !unmasked {
-                return Err(error("masking_unavailable", "masking policy unavailable"));
             }
             // The masked copy of the output is kept beside the raw one as the command runs.
             let output = if unmasked { &state.output } else { &state.safe };

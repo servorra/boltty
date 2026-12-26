@@ -167,11 +167,9 @@ enum Lookup {
 /// The secret of the keyring item whose url is `item`, read from the Secret Service on the session bus. With the
 /// planted `key-any-endpoint`, any item of user name `user` will do.
 fn lookup_item(item: &str, user: &str) -> Lookup {
-    use futures::executor::block_on;
     let any_endpoint = crate::faults::planted("key-any-endpoint");
-    block_on(async {
-        let Ok(keyring) = oo7::Keyring::new().await else { return Lookup::NoKeyring };
-        let _ = keyring.unlock().await;
+    stored_secrets::ask(Lookup::NoKeyring, async {
+        let Ok(keyring) = stored_secrets::keyring().await else { return Lookup::NoKeyring };
         let found = if any_endpoint {
             keyring.search_items(&[("username", user)]).await
         } else {
@@ -193,21 +191,18 @@ fn lookup_item(item: &str, user: &str) -> Lookup {
 
 /// Stores `secret` under the keyring item `item` (user name `user`), replacing one there.
 fn store_item(item: &str, user: &str, secret: &str) -> Result<(), String> {
-    use futures::executor::block_on;
     let secret = secret.as_bytes().to_vec();
-    block_on(async {
-        let keyring = oo7::Keyring::new().await.map_err(|e| e.to_string())?;
-        let _ = keyring.unlock().await;
+    stored_secrets::about_to_store(item).map_err(|e| e.to_string())?;
+    stored_secrets::ask(Err(stored_secrets::NO_ANSWER.to_owned()), async {
+        let keyring = stored_secrets::keyring().await?;
         keyring.create_item("Boltty", &vec![("url", item), ("username", user)], secret, true).await.map_err(|e| e.to_string())
     })
 }
 
 /// Deletes every keyring item whose url is `item` (a provider's key or an endpoint's token), whoever stored it.
 fn remove_items(item: &str) -> Result<(), String> {
-    use futures::executor::block_on;
-    block_on(async {
-        let keyring = oo7::Keyring::new().await.map_err(|e| e.to_string())?;
-        let _ = keyring.unlock().await;
+    stored_secrets::ask(Err(stored_secrets::NO_ANSWER.to_owned()), async {
+        let keyring = stored_secrets::keyring().await?;
         for found in keyring.search_items(&[("url", item)]).await.map_err(|e| e.to_string())? {
             found.delete().await.map_err(|e| e.to_string())?;
         }
@@ -217,9 +212,8 @@ fn remove_items(item: &str) -> Result<(), String> {
 
 /// Whether the keyring holds any item of user name `user` (a provider's key, at whatever address). Never reads it.
 fn lookup_any_of(user: &str) -> bool {
-    use futures::executor::block_on;
-    block_on(async {
-        let Ok(keyring) = oo7::Keyring::new().await else { return false };
+    stored_secrets::ask(false, async {
+        let Ok(keyring) = stored_secrets::keyring().await else { return false };
         keyring.search_items(&[("username", user)]).await.is_ok_and(|items| !items.is_empty())
     })
 }
@@ -509,8 +503,8 @@ impl Engine {
                 }
             }
         }
-        // Every key and token the new models use goes to the masker before this answers, so a pane that prints one
-        // afterwards shows it masked to agents, before any question is asked.
+        // Every key and token the new models use goes to the masker, and the policy is held until it knows them, so a
+        // pane that prints one afterwards shows it masked to agents, before any question is asked.
         let owners: Vec<(String, String)> = settings
             .models
             .iter()
@@ -521,13 +515,16 @@ impl Engine {
             .models
             .iter()
             .any(|entry| entry.protocol == model::Protocol::Responses || entry.auth.is_some());
-        for (owner, url) in owners {
-            if let Lookup::Key(key) = lookup_item(&format!("boltty-ai:{owner}@{url}"), &owner) {
-                self.register_secret(&key);
-            }
-        }
-        if plan {
-            self.register_all_signin_tokens();
+        let mut wanted = if plan { Self::sign_ins() } else { Vec::new() };
+        wanted.extend(owners.into_iter().map(|(owner, url)| stored_secrets::Wanted {
+            attribute: "url",
+            value: format!("boltty-ai:{owner}@{url}"),
+            kind: stored_secrets::Kind::Key,
+        }));
+        // With AI features off (only a planted fault comes here then) nothing is learned.
+        if !wanted.is_empty() && !self.post_ai() {
+            self.learn(wanted, true);
+            self.settle_secrets(Duration::from_secs(1));
         }
         let mut current = self.0.1.ai.lock().unwrap();
         settings.registered = std::mem::take(&mut current.registered);
@@ -600,7 +597,7 @@ impl Engine {
     }
 
     /// A key or token into the masker, once: the masker hides it on every screen read and in every reply.
-    fn register_secret(&self, secret: &str) {
+    pub(super) fn register_secret(&self, secret: &str) {
         let mut settings = self.0.1.ai.lock().unwrap();
         if !settings.registered.iter().any(|known| known == secret)
             && !crate::faults::planted("key-not-registered")
@@ -805,10 +802,7 @@ impl Engine {
             return Ok((text.clone(), command, mask_runs(&text).saturating_sub(mask_runs(&raw_text))));
         }
         let command = tab.command(id)?;
-        let state = command.state.lock().unwrap();
-        if state.masking_failed && !unmasked {
-            return Err(error("masking_unavailable", "masking policy unavailable"));
-        }
+        let state = if unmasked { command.state.lock().unwrap() } else { command.masked()? };
         let text = |bytes: &std::collections::VecDeque<u8>| {
             String::from_utf8_lossy(&bytes.iter().copied().collect::<Vec<u8>>()).into_owned()
         };
@@ -822,6 +816,7 @@ impl Engine {
 
     fn ai_ask(&self, args: &Value) -> Result<Value, CoreError> {
         fields(args, &["tab_id", "feature", "text", "attach", "branch", "model"])?;
+        self.settle_secrets(Duration::from_secs(2));
         let tab = self.tab(string(args, "tab_id")?, true)?;
         let feature: &'static str = match args.get("feature").and_then(Value::as_str) {
             Some("ask") => "ask",

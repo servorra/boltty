@@ -19,7 +19,7 @@ pub mod shell_quote;
 pub mod tab_name;
 mod terminal;
 pub(crate) use engine::{Command, Tab};
-pub use engine::{CoreError, Engine, PANE_OPS, set_request_client, set_request_connection};
+pub use engine::{CoreError, Engine, PANE_OPS, set_request_client, set_request_connection, set_request_owner, stored_secrets};
 pub use engine::handover::Handover;
 pub use engine::history_memory::HistoryMemory;
 pub use engine::restore_support::{self, PaneFacts};

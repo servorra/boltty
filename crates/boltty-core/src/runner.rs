@@ -187,7 +187,7 @@ impl Engine {
         let Some(command) = command else {
             return Ok(json!({"data": "", "start": 0, "total": 0, "log_file": log_file}));
         };
-        let s = command.state.lock().unwrap();
+        let s = command.masked()?;
         let start = s.safe_total - s.safe.len() as u64;
         let from = offset.max(start);
         let skip = (from - start) as usize;
@@ -428,11 +428,17 @@ fn run_one(engine: &Engine, runner: &Arc<Runner>, job: Queued) {
     });
     if let Some(logs) = engine.0.1.logs.get() {
         let text = shown(&job.argv);
+        // The record is masked, so it waits for the stored secrets; the next run waits with it.
+        while engine.0.1.policy.ready().is_err_and(|e| e.code == "secrets_pending") {
+            if engine.0.1.stopping() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
         let command_text = engine.0.1.policy.text(&text, true).unwrap_or_default();
-        let output = {
-            let s = command.state.lock().unwrap();
-            let bytes: Vec<u8> = s.safe.iter().copied().collect();
-            String::from_utf8_lossy(&bytes).into_owned()
+        let output = match command.masked() {
+            Ok(s) => String::from_utf8_lossy(&s.safe.iter().copied().collect::<Vec<u8>>()).into_owned(),
+            Err(why) => format!("[{}]", why.message),
         };
         logs.record(crate::logs::Record {
             pane: runner.pane.clone(),

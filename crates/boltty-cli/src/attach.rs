@@ -359,10 +359,13 @@ impl App {
 
     /// The wait lane: waits for the shown pane's changes and tells the loop; reports a lost server.
     fn start_waiting(&mut self, tx: mpsc::SyncSender<Wake>) {
-        let Some(lane) = self.lane.take() else { return };
+        let Some(mut lane) = self.lane.take() else { return };
+        let client = self.client.clone();
         let pane = self.pane.clone();
         thread::spawn(move || {
             let mut seen: Option<(String, u64)> = None;
+            // When the lane opened: one lost again at once is not replaced for ever.
+            let mut lane_since = Instant::now();
             loop {
                 let Some(current) = pane.lock().unwrap().clone() else {
                     thread::sleep(Duration::from_millis(50));
@@ -376,10 +379,17 @@ impl App {
                             // A wake is already waiting: the loop fetches the newest state anyway.
                         }
                     }
-                    Err(error) if error.code == "transport_error" => {
-                        let _ = tx.send(Wake::Lost);
-                        return;
-                    }
+                    // Only this connection is gone while the client's own still works: a new one takes its place.
+                    Err(error) if error.code == "transport_error" => match client.fork_owner() {
+                        Ok(fresh) if lane_since.elapsed() >= Duration::from_secs(1) && !client.is_closed() => {
+                            lane = fresh;
+                            lane_since = Instant::now();
+                        }
+                        _ => {
+                            let _ = tx.send(Wake::Lost);
+                            return;
+                        }
+                    },
                     Err(_) => thread::sleep(Duration::from_millis(100)),
                 }
             }

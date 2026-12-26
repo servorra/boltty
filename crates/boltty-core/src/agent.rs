@@ -169,6 +169,9 @@ impl Engine {
                 let tabs = self.0.0.lock().unwrap().tabs.clone();
                 self.end_agent_sessions(&tabs);
                 self.cancel_ai_streams(&tabs, true);
+                self.stop_learning();
+            } else {
+                self.learn(Self::sign_ins(), true);
             }
             // Open questions are withdrawn: their requests wake and answer nothing.
             self.0.1.questions.wake();
@@ -237,13 +240,20 @@ impl Engine {
         });
         *self.0.2.lock().unwrap() = Some(handle);
     }
-    /// Sanitize a final transport error without exposing policy diagnostics.
+    /// Sanitize a final transport error without exposing policy diagnostics. The reason masked text is held back is
+    /// Boltty's own sentence and passes.
     pub fn mask_message(&self, text: &str) -> String {
+        if self.0.1.policy.held() == Some(text) {
+            return text.to_owned();
+        }
         self.0
             .1
             .policy
             .text(text, true)
-            .unwrap_or_else(|_| "agent request failed".into())
+            .unwrap_or_else(|failure| match failure.code.as_str() {
+                "secrets_pending" => format!("The request was refused. Why is held back too: {}", failure.message),
+                _ => "agent request failed".into(),
+            })
     }
     /// Register server-owned credentials before any terminal can be created.
     /// This is deliberately not a wire operation.
@@ -338,7 +348,7 @@ impl Engine {
                 let foreground = tab.process.lock().unwrap().as_ref().and_then(Process::foreground);
                 state["foreground"] = foreground.map_or(Value::Null, |foreground| json!({
                     "pid": foreground.pid, "start": foreground.start,
-                    "names": foreground.names.iter().map(|name| self.mask_message(name)).collect::<Vec<_>>()}));
+                    "names": foreground.names.iter().map(|name| self.0.1.policy.label(name)).collect::<Vec<_>>()}));
                 state
             }
             "wait_input" => {

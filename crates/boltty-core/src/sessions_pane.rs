@@ -250,7 +250,7 @@ impl Engine {
     /// The program connection `connection` belongs to, as a question names it: its name (masked) and process id.
     fn asker_parts(&self, connection: u64) -> (String, Option<u32>) {
         let pid = self.connection_pid(connection);
-        let name = pid.and_then(platform::process_name).map_or_else(|| "a program".into(), |n| self.mask_message(&n));
+        let name = pid.and_then(platform::process_name).map_or_else(|| "a program".into(), |n| self.0.1.policy.owner_label(&n));
         (name, pid)
     }
 
@@ -351,7 +351,7 @@ impl Engine {
         );
         if verb && mode == PaneCommands::AskEveryTime {
             self.verb_allowed_here(connection, &pane, op, args)?;
-            let name = || self.mask_message(args["name"].as_str().unwrap_or(""));
+            let name = || self.0.1.policy.owner_label(args["name"].as_str().unwrap_or(""));
             let what = match op {
                 "session_list" => "list the sessions".to_owned(),
                 "session_rename_own" => format!("rename this session to {}", name()),
@@ -365,7 +365,7 @@ impl Engine {
             if op == "session_new" {
                 // The card shows the command, masked like any text the window draws.
                 let argv: Option<Vec<String>> = args.get("argv").and_then(Value::as_array).map(|argv| {
-                    argv.iter().map(|word| self.mask_message(word.as_str().unwrap_or(""))).collect()
+                    argv.iter().map(|word| self.0.1.policy.owner_label(word.as_str().unwrap_or(""))).collect()
                 });
                 extra["argv"] = json!(argv);
                 extra["cwd"] = args.get("cwd").cloned().unwrap_or(Value::Null);

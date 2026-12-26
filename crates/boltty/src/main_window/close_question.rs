@@ -45,7 +45,7 @@ const LOOK_EVERY: Duration = Duration::from_millis(900);
 /// The card's width.
 pub(super) const CARD_WIDTH: f32 = 440.0;
 /// Rows drawn before "and N more" (the record always lists all of them).
-const ROWS_DRAWN: usize = 14;
+pub(super) const ROWS_DRAWN: usize = 14;
 /// The longest a row's name may be drawn.
 const NAME_CHARS: usize = 60;
 const LAST_TEXT: &str =

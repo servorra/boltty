@@ -58,6 +58,7 @@ mod pane;
 mod popover;
 mod recent;
 mod request_log;
+mod server_lane;
 mod settings;
 mod smooth_scroll;
 mod spelling;

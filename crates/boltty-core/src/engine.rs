@@ -20,6 +20,9 @@ mod agent_events;
 mod events;
 #[path = "masking.rs"]
 mod masking;
+pub use masking::set_request_owner;
+#[path = "stored_secrets.rs"]
+pub mod stored_secrets;
 #[path = "status.rs"]
 mod status;
 pub use status::set_request_connection;
@@ -223,8 +226,8 @@ impl Command {
             state: Mutex::new(ResultState {
                 safe: VecDeque::new(),
                 safe_total: 0,
-                masker: tab.safety.policy.stream().ok(),
-                second: crate::faults::mask_twice().then(|| tab.safety.policy.stream().ok()).flatten(),
+                masker: None,
+                second: None,
                 masking_failed: false,
                 finished_event: false,
                 output: VecDeque::new(),
@@ -271,16 +274,52 @@ impl Command {
             self.safety.publish(&self.tab_id, &self.allowed, json!({"kind":"command_finished", "command_id":self.id,"exit_code":s.code,"signal":s.signal}));
         }
     }
-    pub fn append(&self, bytes: &[u8]) {
-        let mut s = self.state.lock().unwrap();
-        // Each chunk of output goes through the command's masker once; the safe screen and the events take its
-        // result, so nothing masks the same bytes again.
-        crate::mask_count::note(&self.tab_id, bytes.len(), "output-command");
-        if crate::faults::log_unmasked()
-            && let Some(logs) = self.safety.logs.get()
-        {
-            logs.raw(&self.tab_id, bytes);
+    /// Makes the command's masker once the policy gives one, and sends it the output printed until then, from its
+    /// first byte. While the policy waits for stored secrets the output stays in `output` alone; when that has lost its
+    /// beginning, a secret may be cut and no longer be recognised, so the command has no masked copy.
+    fn catch_up(&self, s: &mut ResultState) {
+        let early = crate::faults::planted("keyring-stream-early");
+        if s.masker.is_some() || s.masking_failed || (self.safety.policy.ready().is_err() && !early) {
+            return;
         }
+        s.masker = self.safety.policy.known_stream().ok();
+        s.second = crate::faults::mask_twice().then(|| self.safety.policy.known_stream().ok()).flatten();
+        if s.total > s.output.len() as u64 {
+            s.masking_failed = true;
+            if let Some(logs) = self.safety.logs.get() {
+                logs.raw(&self.tab_id, format!("[{}]\n", masking::OUTGREW).as_bytes());
+            }
+            self.log_end(s);
+            return;
+        }
+        let waiting: Vec<u8> = s.output.iter().copied().collect();
+        self.mask(s, &waiting);
+        if s.drained {
+            self.finish_masking(s);
+        }
+        if s.exited {
+            self.log_end(s);
+        }
+    }
+    /// The command's end in the logs, after its output.
+    fn log_end(&self, s: &ResultState) {
+        if let Some(logs) = self.safety.logs.get() {
+            logs.ended(&self.tab_id, s.code.or_else(|| s.signal.map(|n| 128 + n)));
+        }
+    }
+    /// The command's state for a reader of its masked output: Err while that is held back, or when there is none.
+    fn masked(&self) -> Result<std::sync::MutexGuard<'_, ResultState>, CoreError> {
+        self.safety.policy.ready()?;
+        let mut s = self.state.lock().unwrap();
+        self.catch_up(&mut s);
+        if s.masking_failed {
+            let outgrew = s.total > s.output.len() as u64 && s.safe_total == 0;
+            return Err(error("masking_unavailable", if outgrew { masking::OUTGREW } else { "masking policy unavailable" }));
+        }
+        Ok(s)
+    }
+    /// Sends `bytes` of the command's output through its masker.
+    fn mask(&self, s: &mut ResultState, bytes: &[u8]) {
         let pushed = s.masker.as_mut().map(|m| m.push(bytes));
         let pushed = match (pushed, s.second.as_mut()) {
             (Some(Ok(safe)), Some(second)) => {
@@ -290,8 +329,37 @@ impl Command {
             (pushed, _) => pushed,
         };
         match pushed {
-            Some(Ok(safe)) => self.append_safe(&mut s, &safe),
+            Some(Ok(safe)) => self.append_safe(s, &safe),
             _ => s.masking_failed = true,
+        }
+    }
+    /// The end of the output: what the masker still held back comes out.
+    fn finish_masking(&self, s: &mut ResultState) {
+        let mut finished = s.masker.as_mut().map(boltty_mask::Masker::finish);
+        if let (Some(Ok(safe)), Some(mut second)) = (&finished, s.second.take()) {
+            finished = Some(second.push(safe).and_then(|mut safe| {
+                safe.extend(second.finish()?);
+                Ok(safe)
+            }));
+        }
+        match finished {
+            Some(Ok(safe)) => self.append_safe(s, &safe),
+            _ => s.masking_failed = true,
+        }
+    }
+    pub fn append(&self, bytes: &[u8]) {
+        let mut s = self.state.lock().unwrap();
+        self.catch_up(&mut s);
+        // Each chunk of output goes through the command's masker once; the safe screen and the events take its
+        // result, so nothing masks the same bytes again.
+        crate::mask_count::note(&self.tab_id, bytes.len(), "output-command");
+        if crate::faults::log_unmasked()
+            && let Some(logs) = self.safety.logs.get()
+        {
+            logs.raw(&self.tab_id, bytes);
+        }
+        if s.masker.is_some() {
+            self.mask(&mut s, bytes);
         }
         s.total += bytes.len() as u64;
         s.output.extend(bytes);
@@ -305,10 +373,11 @@ impl Command {
         s.signal = signal;
         self.completion(&mut s);
         self.changed.notify_all();
-        drop(s);
-        if let Some(logs) = self.safety.logs.get() {
-            logs.ended(&self.tab_id, code.or_else(|| signal.map(|n| 128 + n)));
+        // Output still held back is logged later, and the end after it (`catch_up`).
+        if s.masker.is_some() || s.masking_failed || self.safety.policy.ready().is_ok() {
+            self.log_end(&s);
         }
+        drop(s);
         if let Some(agent) = &self.watched {
             agent_events::tool_command_ended(&self.safety, &self.tab_id, agent, code, signal);
         }
@@ -319,16 +388,9 @@ impl Command {
     pub fn drained(&self) {
         let mut s = self.state.lock().unwrap();
         if !s.drained {
-            let mut finished = s.masker.as_mut().map(boltty_mask::Masker::finish);
-            if let (Some(Ok(safe)), Some(mut second)) = (&finished, s.second.take()) {
-                finished = Some(second.push(safe).and_then(|mut safe| {
-                    safe.extend(second.finish()?);
-                    Ok(safe)
-                }));
-            }
-            match finished {
-                Some(Ok(safe)) => self.append_safe(&mut s, &safe),
-                _ => s.masking_failed = true,
+            self.catch_up(&mut s);
+            if s.masker.is_some() {
+                self.finish_masking(&mut s);
             }
             s.drained = true;
             self.completion(&mut s);
@@ -449,13 +511,21 @@ impl Tab {
         // Never hold the terminal lock while taking the process lock.
         let cwd = if needs_origin { self.process.lock().unwrap().as_ref().and_then(Process::cwd) } else { None };
         let actor = self.last_actor.lock().unwrap().clone();
+        // Until the stored secrets are known the blocks wait in the terminal.
+        if masking::saving(|| self.safety.policy.ready()).is_err_and(|e| e.code == "secrets_pending") {
+            self.terminal.lock().unwrap().keep_sealed(
+                |block| (block.reported_cwd.clone().or_else(|| cwd.clone()), actor.clone()),
+                stored_secrets::SEALED_MAX,
+            );
+            return;
+        }
         let sealed = self.terminal.lock().unwrap()
             .take_sealed(|block| (block.reported_cwd.clone().or_else(|| cwd.clone()), actor.clone()));
         for mut block in sealed {
             let typed = block.command.clone();
             // The planted `log-unmasked` logs the block as the screen read it, before the masker.
             let unmasked = crate::faults::log_unmasked().then(|| block.clone());
-            if self.safety.policy.block(&mut block, true).is_err() { continue; }
+            if masking::saving(|| self.safety.policy.block(&mut block, true)).is_err() { continue; }
             // The masker changed the command, as it was read off the screen or now: it held a secret, so lists of
             // commands leave it out.
             let masked = block.command_masked || block.command != typed;
@@ -495,6 +565,20 @@ impl Tab {
             });
         }
     }
+    /// The stored secrets are known: what the pane held back goes on, masked. Gives how many finished blocks were dropped
+    /// meanwhile.
+    fn release_held(&self) -> usize {
+        let commands: Vec<Arc<Command>> = self.commands.lock().unwrap().all.values().cloned().collect();
+        for command in commands {
+            command.catch_up(&mut command.state.lock().unwrap());
+            command.changed.notify_all();
+        }
+        if !self.side.load(Ordering::Acquire) {
+            self.save_history();
+        }
+        self.notify_window();
+        self.terminal.lock().unwrap().take_sealed_dropped()
+    }
     /// Server shutdown: a running block is saved as interrupted.
     pub(crate) fn interrupt_for_history(&self) {
         self.terminal.lock().unwrap().interrupt();
@@ -504,7 +588,10 @@ impl Tab {
         *self.last_output.lock().unwrap() = Instant::now();
         let (responses,starts,notices)={
             let mut terminal=self.terminal.lock().unwrap();
-            let responses=terminal.feed_masked(command,bytes,&|lines,wraps,cursor|self.safety.policy.mask_lines(lines,wraps,cursor).is_ok());
+            let responses=terminal.feed_masked(command,bytes,&|lines,wraps,cursor| {
+                // While the policy is held a command is kept as typed: every later reader masks it.
+                self.safety.policy.held().is_some() || self.safety.policy.mask_lines(lines,wraps,cursor).is_ok()
+            });
             // Once the terminal shows shell marks, its output is logged in records, never as output without a command.
             if let Some(logs) = self.safety.logs.get()
                 && logs.enabled()
@@ -523,14 +610,17 @@ impl Tab {
         };
         // A command is held as typed: masked whole before it is cut to 128 characters and recorded.
         for command in starts {
-            let Ok(command) = self.safety.policy.text(&command, true) else { continue };
+            let command = self.safety.policy.owner_label(&command);
+            if command.is_empty() { continue; }
             let command: String = command.chars().take(128).collect();
             self.safety.record_recent("command_run", &self.id, json!({"program": command}));
         }
         // A program's notification is terminal text: masked as the screen is before the window sees it.
         for (title, body) in notices {
             let mask = |text: &str| if text.is_empty() { String::new() } else { self.safety.policy.text(text, true).unwrap_or_default() };
-            let body = mask(&body);
+            // The notification leaves for the desktop: held back, it still says that the program wants something.
+            let held = self.safety.policy.ready().is_err_and(|e| e.code == "secrets_pending");
+            let body = if held { "Sent a notification. Its text is held back until the system keyring answers.".into() } else { mask(&body) };
             if !body.is_empty() {
                 self.safety.record_notice(&self.id, mask(&title), body);
             }
@@ -726,7 +816,7 @@ impl Engine {
     /// A one-line notice the person should see (Recent activity and the server log).
     pub fn notice(&self, message: &str) {
         eprintln!("boltty: {message}");
-        self.0.1.record_recent("notice", "", json!({"message": self.mask_message(message)}));
+        self.0.1.record_recent("notice", "", json!({"message": self.0.1.policy.owner_label(message)}));
     }
     /// Publish focus only from an authenticated owner connection.
     pub fn set_window_focus(&self, connection: u64, tab: Option<&str>) -> Result<(), CoreError> {
@@ -1417,7 +1507,8 @@ impl Engine {
                 let client = sessions::request_client();
                 tab.terminal.lock().unwrap().clipboard_events(current, write, read, &client,
                     &|text| self.0.1.policy.text(text, true).map_err(|_| "Clipboard masking unavailable".into()))
-                    .map_err(|_| error("masking_unavailable", "Clipboard masking unavailable"))
+                    .map_err(|_| self.0.1.policy.ready().err()
+                        .unwrap_or_else(|| error("masking_unavailable", "Clipboard masking unavailable")))
             }
             "clipboard_reply" => {
                 // `id` belongs to the RPC envelope, not the clipboard request.
@@ -1676,11 +1767,11 @@ impl Engine {
                 let exe = exe.to_str().ok_or_else(|| invalid("terminal executable is not UTF-8"))?;
                 let agent_tool = tab.agent_tool.lock().unwrap().clone();
                 let terminal = tab.terminal.lock().unwrap();
-                let title = terminal.title().map(|title| self.mask_message(&title));
+                let title = terminal.title().map(|title| self.0.1.policy.label(&title));
                 // A typed command still running (its block open), even while the shell itself is the foreground
                 // program between the command's own children (a `while` loop between its `sleep`s).
                 let command_running = terminal.command_running();
-                Ok(json!({"cwd":cwd,"exe":exe,"program":program.map(|name|self.mask_message(&name)),"title":title,"rows":terminal.size.0,"cols":terminal.size.1,"agent_tool":agent_tool,"command_running":command_running}))
+                Ok(json!({"cwd":cwd,"exe":exe,"program":program.map(|name|self.0.1.policy.label(&name)),"title":title,"rows":terminal.size.0,"cols":terminal.size.1,"agent_tool":agent_tool,"command_running":command_running}))
             }
             "close_info" => {
                 // What a close of this terminal would end, for the window's question: every process in its
@@ -1693,8 +1784,8 @@ impl Engine {
                 let members: Vec<Value> = members
                     .iter()
                     .map(|m| {
-                        let argv: Vec<String> = m.argv.iter().map(|arg| self.mask_message(arg)).collect();
-                        json!({"pid":m.pid,"name":self.mask_message(&m.name),"argv":argv,"state":m.state.to_string(),
+                        let argv: Vec<String> = m.argv.iter().map(|arg| self.0.1.policy.label(arg)).collect();
+                        json!({"pid":m.pid,"name":self.0.1.policy.label(&m.name),"argv":argv,"state":m.state.to_string(),
                             "foreground":m.foreground,"seconds":m.seconds})
                     })
                     .collect();
@@ -1703,12 +1794,12 @@ impl Engine {
                 if let Some(side) = self.side_of(tab_id) {
                     let side_members = side.process.lock().unwrap().as_ref().map(|p| p.session_members());
                     for m in side_members.and_then(Result::ok).unwrap_or_default() {
-                        let argv: Vec<String> = m.argv.iter().map(|arg| self.mask_message(arg)).collect();
-                        members.push(json!({"pid":m.pid,"name":self.mask_message(&m.name),"argv":argv,
+                        let argv: Vec<String> = m.argv.iter().map(|arg| self.0.1.policy.label(arg)).collect();
+                        members.push(json!({"pid":m.pid,"name":self.0.1.policy.label(&m.name),"argv":argv,
                             "state":m.state.to_string(),"foreground":m.foreground,"seconds":m.seconds,"side":true}));
                     }
                 }
-                let title = tab.terminal.lock().unwrap().title().map(|title| self.mask_message(&title));
+                let title = tab.terminal.lock().unwrap().title().map(|title| self.0.1.policy.label(&title));
                 Ok(json!({"members":members,"title":title}))
             }
             "permission_get" => Ok(json!({"allow_agent":tab.allowed.load(Ordering::Acquire)})),
@@ -1862,7 +1953,7 @@ impl Engine {
         // "by" lets the window credit an agent's command to the agent, not the pane.
         let by = if trusted { "owner" } else { "agent" };
         if !tab.side.load(Ordering::Acquire) {
-            self.0.1.record_recent("command_run",tab_id,json!({"program":self.mask_message(program),"by":by}));
+            self.0.1.record_recent("command_run",tab_id,json!({"program":self.0.1.policy.owner_label(program),"by":by}));
         }
         Ok(id)
     }
@@ -2007,13 +2098,10 @@ impl Engine {
                     return Err(invalid("invalid output encoding"));
                 }
                 let command = tab.command(string(args, "command_id")?)?;
-                let s = command.state.lock().unwrap();
-                if let Some(failure) = &s.failure {
+                if let Some(failure) = &command.state.lock().unwrap().failure {
                     return Err(error("internal", failure.clone()));
                 }
-                if !trusted && s.masking_failed {
-                    return Err(error("masking_unavailable", "masking policy unavailable"));
-                }
+                let s = if trusted { command.state.lock().unwrap() } else { command.masked()? };
                 let (output, output_start) = if trusted {
                     (&s.output, s.total - s.output.len() as u64)
                 } else {

@@ -351,6 +351,11 @@ fn error(id: Value, code: &str, message: &str) -> Value {
     json!({"id":id,"ok":false,"error":{"code":code,"message":message}})
 }
 
+/// How long a connection may take to send a whole request, and how long one that is not the owner's may be idle.
+const REQUEST_TIME: Duration = Duration::from_secs(30);
+/// The most of [`REQUEST_TIME`] that passes between two looks at it.
+const LOOK_AT_MOST: Duration = Duration::from_secs(1);
+
 fn send(stream: &mut LocalStream, value: &Value) -> io::Result<()> {
     let bytes = serde_json::to_vec(value)?;
     if bytes.len() > MAX_REPLY {
@@ -390,13 +395,19 @@ fn client(
     // The client hung up while a long wait of its was served (see the watch around `dispatch`).
     let hung = AtomicBool::new(false);
     while !stop.load(Ordering::Acquire) && (owner || ids.len() < MAX_IDS) {
-        let mut deadline = Instant::now() + Duration::from_secs(30);
+        // The time this request has left, counted between two looks (a read ends at the latest every 250 ms): a look that
+        // comes much later means the process was frozen, and its client with it, so that time is not held against it.
+        let mut left = REQUEST_TIME;
+        let mut looked = Instant::now();
         let mut line = Vec::new();
         loop {
+            let now = Instant::now();
+            left = left.saturating_sub((now - looked).min(LOOK_AT_MOST));
+            looked = now;
             if owner && line.is_empty() {
-                deadline = Instant::now() + Duration::from_secs(30);
+                left = REQUEST_TIME;
             }
-            if stop.load(Ordering::Acquire) || Instant::now() >= deadline
+            if stop.load(Ordering::Acquire) || left.is_zero()
                 || (!owner && engine.post_ai_epoch() != admission_epoch) {
                 return;
             }
@@ -458,6 +469,10 @@ fn client(
                 let as_driver = seated == Seated::Yes && (boltty_core::faults::driver_gets_owner() || driver_request(&request));
                 // The engine serves this request as the client this connection is (none unless it is the owner).
                 boltty_core::set_request_client((owner || as_driver).then(|| named.as_deref().unwrap_or("")));
+                boltty_core::set_request_owner(owner);
+                if !owner && !matches!(request["op"].as_str(), Some("hello" | "auth")) {
+                    engine.settle_secrets(Duration::from_secs(2));
+                }
                 engine.agent_connection_busy(connection, true);
                 let mut acting = true;
                 let mut response = if driving && !as_driver {

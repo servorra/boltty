@@ -62,10 +62,8 @@ fn record_url(endpoints: &Endpoints) -> String {
 /// The record as the keyring holds it; None when there is none. Err when there is no keyring. Found by its user
 /// name, `chatgpt`, whatever address it was kept under.
 fn read_record(_endpoints: &Endpoints) -> Result<Option<Value>, ()> {
-    use futures::executor::block_on;
-    block_on(async {
-        let keyring = oo7::Keyring::new().await.map_err(drop)?;
-        let _ = keyring.unlock().await;
+    stored_secrets::ask(Err(()), async {
+        let keyring = stored_secrets::keyring().await.map_err(drop)?;
         let items = keyring.search_items(&[("username", RECORD_USER)]).await.map_err(drop)?;
         for item in items {
             let _ = item.unlock().await;
@@ -82,12 +80,11 @@ fn read_record(_endpoints: &Endpoints) -> Result<Option<Value>, ()> {
 /// Writes the record (replacing the one there, under whatever address the older one was kept).
 fn write_record(endpoints: &Endpoints, record: &Value) -> Result<(), String> {
     let _ = delete_other_records(endpoints);
-    use futures::executor::block_on;
+    stored_secrets::about_to_store(RECORD_USER).map_err(|e| e.to_string())?;
     let url = record_url(endpoints);
     let secret = record.to_string().into_bytes();
-    block_on(async {
-        let keyring = oo7::Keyring::new().await.map_err(|e| e.to_string())?;
-        let _ = keyring.unlock().await;
+    stored_secrets::ask(Err(stored_secrets::NO_ANSWER.to_owned()), async {
+        let keyring = stored_secrets::keyring().await?;
         keyring
             .create_item(RECORD_LABEL, &vec![("url", url.as_str()), ("username", RECORD_USER)], secret, true)
             .await
@@ -102,11 +99,9 @@ fn write_record(endpoints: &Endpoints, record: &Value) -> Result<(), String> {
 
 /// Deletes records kept under another address than this one, so only one record exists.
 fn delete_other_records(endpoints: &Endpoints) -> Result<(), String> {
-    use futures::executor::block_on;
     let url = record_url(endpoints);
-    block_on(async {
-        let keyring = oo7::Keyring::new().await.map_err(|e| e.to_string())?;
-        let _ = keyring.unlock().await;
+    stored_secrets::ask(Err(stored_secrets::NO_ANSWER.to_owned()), async {
+        let keyring = stored_secrets::keyring().await?;
         for item in keyring.search_items(&[("username", RECORD_USER)]).await.map_err(|e| e.to_string())? {
             let here = item.attributes().await.ok().and_then(|a| a.get("url").cloned()).is_some_and(|u| u == url);
             if !here {
@@ -119,10 +114,8 @@ fn delete_other_records(endpoints: &Endpoints) -> Result<(), String> {
 
 /// Deletes the record (every item of user name `chatgpt`).
 fn delete_record(_endpoints: &Endpoints) -> Result<(), String> {
-    use futures::executor::block_on;
-    block_on(async {
-        let keyring = oo7::Keyring::new().await.map_err(|e| e.to_string())?;
-        let _ = keyring.unlock().await;
+    stored_secrets::ask(Err(stored_secrets::NO_ANSWER.to_owned()), async {
+        let keyring = stored_secrets::keyring().await?;
         let items = keyring.search_items(&[("username", RECORD_USER)]).await.map_err(|e| e.to_string())?;
         for item in items {
             item.delete().await.map_err(|e| e.to_string())?;
@@ -132,7 +125,7 @@ fn delete_record(_endpoints: &Endpoints) -> Result<(), String> {
 }
 
 /// Boltty's state folder (`$XDG_STATE_HOME/boltty`, else `~/.local/state/boltty`), where the install's host id lives.
-fn state_folder() -> PathBuf {
+pub(super) fn state_folder() -> PathBuf {
     let base = std::env::var_os("XDG_STATE_HOME")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
@@ -424,7 +417,7 @@ impl Engine {
     }
 
     /// A token into the masker, as a key is.
-    fn register_signin_secret(&self, secret: &str) {
+    pub(super) fn register_signin_secret(&self, secret: &str) {
         if secret.is_empty() || planted("token-not-masked") {
             return;
         }
@@ -498,14 +491,14 @@ impl Engine {
 }
 
 impl Engine {
-    /// At start: the stored sign-in's tokens go to the masker before any pane runs, so a pane that prints one shows it
-    /// masked to agents whether or not a window ever sends its settings. Nothing with AI features off: the keyring is
-    /// not read then.
-    pub fn learn_stored_secrets(&self) {
-        if self.post_ai() && !planted("postai-reads-keyring") {
-            return;
-        }
-        self.register_all_signin_tokens();
+    /// Every sign-in's stored tokens, as the keyring finds them.
+    pub(super) fn sign_ins() -> Vec<stored_secrets::Wanted> {
+        let wanted = |value: &str, kind| stored_secrets::Wanted { attribute: "username", value: value.to_owned(), kind };
+        vec![
+            wanted(RECORD_USER, stored_secrets::Kind::ChatGpt),
+            wanted(Provider::Anthropic.record_user(), stored_secrets::Kind::Provider(Provider::Anthropic)),
+            wanted(Provider::Xai.record_user(), stored_secrets::Kind::Provider(Provider::Xai)),
+        ]
     }
 
     /// The stored sign-in's tokens into the masker, so a pane that prints one shows it masked to agents even before
@@ -542,7 +535,7 @@ fn signin_status(endpoints: &Endpoints) -> Value {
 }
 
 /// The sign-ins besides ChatGPT's.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Provider {
     Anthropic,
     Xai,
@@ -677,10 +670,8 @@ fn anthropic_port() -> u16 {
 
 /// A provider's record as the keyring holds it; None when there is none, Err when there is no keyring.
 fn read_provider_record(provider: Provider) -> Result<Option<Value>, ()> {
-    use futures::executor::block_on;
-    block_on(async {
-        let keyring = oo7::Keyring::new().await.map_err(drop)?;
-        let _ = keyring.unlock().await;
+    stored_secrets::ask(Err(()), async {
+        let keyring = stored_secrets::keyring().await.map_err(drop)?;
         let items = keyring.search_items(&[("username", provider.record_user())]).await.map_err(drop)?;
         for item in items {
             let _ = item.unlock().await;
@@ -697,11 +688,10 @@ fn read_provider_record(provider: Provider) -> Result<Option<Value>, ()> {
 /// Writes a provider's record, replacing every earlier one of that provider.
 fn write_provider_record(provider: Provider, record: &Value) -> Result<(), String> {
     delete_provider_record(provider)?;
-    use futures::executor::block_on;
+    stored_secrets::about_to_store(provider.record_user()).map_err(|e| e.to_string())?;
     let secret = record.to_string().into_bytes();
-    block_on(async {
-        let keyring = oo7::Keyring::new().await.map_err(|e| e.to_string())?;
-        let _ = keyring.unlock().await;
+    stored_secrets::ask(Err(stored_secrets::NO_ANSWER.to_owned()), async {
+        let keyring = stored_secrets::keyring().await?;
         keyring
             .create_item(
                 provider.record_label(),
@@ -720,10 +710,8 @@ fn write_provider_record(provider: Provider, record: &Value) -> Result<(), Strin
 
 /// Deletes a provider's record.
 fn delete_provider_record(provider: Provider) -> Result<(), String> {
-    use futures::executor::block_on;
-    block_on(async {
-        let keyring = oo7::Keyring::new().await.map_err(|e| e.to_string())?;
-        let _ = keyring.unlock().await;
+    stored_secrets::ask(Err(stored_secrets::NO_ANSWER.to_owned()), async {
+        let keyring = stored_secrets::keyring().await?;
         for item in keyring.search_items(&[("username", provider.record_user())]).await.map_err(|e| e.to_string())? {
             item.delete().await.map_err(|e| e.to_string())?;
         }
@@ -1101,7 +1089,7 @@ impl Engine {
         }
     }
 
-    fn register_provider_secret(&self, provider: Provider, secret: &str) {
+    pub(super) fn register_provider_secret(&self, provider: Provider, secret: &str) {
         if secret.is_empty() || planted("token-not-masked") {
             return;
         }
@@ -1248,13 +1236,6 @@ impl Engine {
         let models: Vec<&str> = listed.iter().map(|item| item.id.as_str()).collect();
         let answer = json!({"ms": started.elapsed().as_millis() as u64, "models": models});
         Ok(Some((answer, listed)))
-    }
-
-    /// Every sign-in's stored tokens into the masker.
-    pub(super) fn register_all_signin_tokens(&self) {
-        self.register_signin_tokens();
-        self.register_provider_tokens(Provider::Anthropic);
-        self.register_provider_tokens(Provider::Xai);
     }
 }
 
