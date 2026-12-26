@@ -856,6 +856,10 @@ impl Terminal {
     pub(crate) fn history_size(&self) -> usize {
         self.term.grid().history_size()
     }
+    /// Trims the history lines that scrolled out since the last call; how many rows gave memory back.
+    pub(crate) fn trim_history(&mut self) -> usize {
+        self.term.trim_history()
+    }
     /// How many rows the view is scrolled back into the history.
     pub(crate) fn display_offset(&self) -> usize {
         self.term.grid().display_offset()
@@ -1208,6 +1212,19 @@ impl Terminal {
             block_id: b.block_id.clone(), complete: b.complete, exit_code: b.exit_code, duration_ms: b.duration_ms,
             focused_tab_at_completion: b.focused_tab_at_completion.clone(),
         }).collect()
+    }
+    /// The command line of the block running now, the innermost one when a shell runs inside another's command. None
+    /// when no block is open or its command is not known. Copies no block's output, which `blocks` does.
+    pub(crate) fn running_command(&self) -> Option<&str> {
+        let open = |block: &&Block| !block.complete;
+        let mut blocks = self.observer.blocks.iter().chain(self.observer.active.iter());
+        // The planted `running-command-outermost` names the outer command of a nested shell.
+        let block = if crate::faults::planted("running-command-outermost") {
+            blocks.find(open)
+        } else {
+            blocks.rev().find(open)
+        };
+        block?.command.as_deref()
     }
     pub fn blocks(&self) -> (Vec<Block>, u64) {
         let mut b: Vec<_> = self.observer.blocks.iter().cloned().collect();

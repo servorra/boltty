@@ -8,6 +8,8 @@ mod agent;
 mod agent_session;
 #[path = "restore_support.rs"]
 pub mod restore_support;
+#[path = "history_memory.rs"]
+pub mod history_memory;
 #[path = "ai_help.rs"]
 mod ai_help;
 #[path = "ai_signin.rs"]
@@ -111,6 +113,15 @@ impl std::error::Error for CoreError {}
 fn stopping_error() -> CoreError {
     error("server_stopping", "The session server is stopping")
 }
+/// How long a read of the history file waits for another process's lock before it gives up.
+const HISTORY_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// A saved run as the history operations send it.
+fn saved_row(run: &crate::history::SavedRun) -> Value {
+    json!({"command": run.command, "cwd": run.cwd, "actor": run.actor, "started_at": run.started_at,
+        "exit_code": run.exit_code, "masked": run.masked, "instance": run.instance})
+}
+
 fn error(code: &str, message: impl Into<String>) -> CoreError {
     CoreError {
         code: code.into(),
@@ -953,11 +964,76 @@ impl Engine {
             .session_runs(&tabs)
             .into_iter()
             .map(|run| {
-                json!({"tab_id": run.tab_id, "command": run.run.command, "cwd": run.run.cwd, "actor": run.run.actor,
-                    "started_at": run.run.started_at, "exit_code": run.run.exit_code, "masked": run.run.masked, "instance": run.run.instance})
+                let mut row = saved_row(&run.run);
+                row["tab_id"] = run.tab_id.into();
+                row
             })
             .collect();
         Ok(json!({"runs": runs, "saving": history.enabled()}))
+    }
+
+    /// One page of this machine's saved history, for the history panel of a window on another machine, which must never
+    /// read its own machine's file instead: `runs`, newest first, older than `before` (`[started_at, id]`, the last
+    /// page's `next`; null for the newest), and `next`, null after the last page.
+    fn history_saved(&self, args: &Value) -> Result<Value, CoreError> {
+        let before = match args.get("before") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(
+                serde_json::from_value::<crate::history::Cursor>(value.clone())
+                    .map_err(|_| invalid("before must be [started_at, id] or null"))?,
+            ),
+        };
+        let Some(path) = crate::platform::history_path() else {
+            return Ok(json!({"runs": [], "next": null}));
+        };
+        let page = crate::history::saved_page(&path, HISTORY_WAIT, before).map_err(|why| error("history_failed", why))?;
+        Ok(json!({"runs": page.runs.iter().map(saved_row).collect::<Vec<_>>(), "next": page.next}))
+    }
+
+    /// The repository each of `folders` belongs to on this machine (its main folder, null outside any), and this
+    /// machine's home folder.
+    fn history_folders(&self, args: &Value) -> Result<Value, CoreError> {
+        let folders: Vec<String> = args
+            .get("folders")
+            .and_then(|folders| serde_json::from_value(folders.clone()).ok())
+            .filter(|folders: &Vec<String>| folders.len() <= 4096)
+            .ok_or_else(|| invalid("folders must be a list of at most 4096 folders"))?;
+        let repositories: serde_json::Map<String, Value> = folders
+            .into_iter()
+            .map(|folder| {
+                let main = crate::project::project_of(Path::new(&folder)).map(|main| main.display().to_string());
+                (folder, json!(main))
+            })
+            .collect();
+        let home = crate::platform::home_dir().map(|home| home.display().to_string());
+        Ok(json!({"repositories": repositories, "home": home}))
+    }
+
+    /// How many saved runs of exactly `command` this machine's file holds, or (`delete`) deletes them, their text
+    /// overwritten, and forgets the runs kept in memory. Replies with `runs`, how many there were.
+    fn history_change(&self, command: &str, delete: bool) -> Result<Value, CoreError> {
+        use crate::history::{DeleteHow, Store};
+        let store = crate::platform::history_path().map(|path| Store::open(&path)).transpose();
+        // The planted faults `history-delete-one-run` and `history-delete-leaves-text`, as the window plants them for
+        // this machine's own panel.
+        let how = if crate::faults::planted("history-delete-one-run") {
+            DeleteHow::Latest
+        } else if crate::faults::planted("history-delete-leaves-text") {
+            DeleteHow::LeavingText
+        } else {
+            DeleteHow::All
+        };
+        let runs = store
+            .and_then(|store| match store {
+                None => Ok(0),
+                Some(store) if delete => store.delete_command(command, how),
+                Some(store) => store.count_command(command),
+            })
+            .map_err(|why| error("history_failed", why))?;
+        if delete && let Some(history) = self.0.1.history.get() {
+            history.forget(command);
+        }
+        Ok(json!({"runs": runs}))
     }
 
     /// The title a tab goes by while it has no name: its shell's or program's title (OSC 0 or 2), else the name of its
@@ -1067,7 +1143,9 @@ impl Engine {
             "question_answer" => &["question_id", "option"],
             "agent_look" => &[],
             "history_runs" => &["tab_ids"],
-            "history_forget" => &["command"],
+            "history_forget" | "history_count" | "history_delete" => &["command"],
+            "history_saved" => &["before"],
+            "history_folders" => &["folders"],
             "run_start" => &["session", "new", "cwd", "argv", "env"],
             "run_wait" => &["session", "run", "timeout_ms"],
             "run_output" => &["session", "run", "offset", "limit"],
@@ -1109,6 +1187,15 @@ impl Engine {
         }
         if op == "history_runs" {
             return self.history_runs(args);
+        }
+        if op == "history_saved" {
+            return self.history_saved(args);
+        }
+        if op == "history_folders" {
+            return self.history_folders(args);
+        }
+        if op == "history_count" || op == "history_delete" {
+            return self.history_change(string(args, "command")?, op == "history_delete");
         }
         if op == "history_forget" {
             let command = string(args, "command")?;

@@ -93,6 +93,8 @@ pub(super) struct RemoteLink {
     lanes: Arc<Lanes>,
     state: State,
     banner: Option<Banner>,
+    /// The home folder on the host, as its server says it: what "~" stands for in this window.
+    home: Option<String>,
     /// The server's pid, from its hello, to tell the same server from a new one after a loss.
     pid: Option<u32>,
     /// Panes the window showed when the link went down: the shells that ended if the server is a new one.
@@ -108,6 +110,12 @@ pub(super) struct RemoteLink {
     _watch: Option<Task<()>>,
 }
 
+/// The home folder on the machine `client`'s server runs on; None when it does not say.
+fn home_on(client: &Client) -> Option<String> {
+    let defaults = client.exchange(3, "shell_defaults", &json!({})).ok()?;
+    defaults["home"].as_str().map(str::to_owned)
+}
+
 impl RemoteLink {
     pub(super) fn new(remote: Remote, client: &Client) -> Self {
         let pid = client
@@ -120,6 +128,7 @@ impl RemoteLink {
             lanes: remote.lanes,
             state: State::Up,
             banner: remote.older.map(Banner::Older),
+            home: home_on(client),
             pid,
             shells_before: 0,
             stale: false,
@@ -150,6 +159,15 @@ impl MainWindow {
     pub(super) fn reads_local_disk(&self) -> bool {
         let faults = self.kit.record().faults();
         self.remote.is_none() || faults.is("local-reads") || faults.is("files-on-remote")
+    }
+
+    /// The home folder of the machine the panes run on, which "~" stands for: the host's in a remote window (None
+    /// when its server does not say), never this computer's. The planted fault `remote-home-local` takes this one's.
+    pub(super) fn home_folder(&self) -> Option<String> {
+        match &self.remote {
+            Some(link) if !self.kit.record().faults().is("remote-home-local") => link.home.clone(),
+            _ => boltty_core::platform::home_dir().and_then(|home| home.to_str().map(str::to_owned)),
+        }
     }
 
     /// Whether the link is down now.
@@ -368,6 +386,7 @@ impl MainWindow {
             .ok()
             .and_then(|hello| hello["server_pid"].as_u64())
             .and_then(|pid| u32::try_from(pid).ok());
+        let home = home_on(&client);
         let restarted_said_same = self.kit.record().faults().is("restart-said-same");
         let Some(link) = self.remote.as_mut() else {
             return;
@@ -377,6 +396,7 @@ impl MainWindow {
         link.state = State::Up;
         let same = pid.is_some() && pid == link.pid;
         link.pid = pid;
+        link.home = home;
         let before = link.shells_before;
         self.use_client(client, cx);
         if same || restarted_said_same {

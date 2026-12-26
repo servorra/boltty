@@ -1108,6 +1108,8 @@ impl MainWindow {
             palette: self.palette.clone(),
             colors: self.colors.clone(),
             record: self.kit.record().clone(),
+            home: self.home_folder(),
+            host: self.remote_host().map(str::to_owned),
             input: self.pane_input(&tab).cloned(),
             text: self.text.clone(),
             size_sent: (0, 0),
@@ -2609,7 +2611,7 @@ fn read_status(
             Some((id.clone(), folder?))
         })
         .collect();
-    let home = boltty_core::platform::home_dir().and_then(|home| home.to_str().map(str::to_owned));
+    let home = query.home.as_deref();
     let mut disk = DiskLooks::new();
     let side = looked
         .iter()
@@ -2618,7 +2620,7 @@ fn read_status(
             let look = read_pane_look(
                 infos.get(id),
                 input_of(id),
-                home.as_deref(),
+                home,
                 query.local_disk,
                 &mut disk,
             );
@@ -2688,7 +2690,7 @@ fn read_status(
         masking_ready: look["masking_ready"].as_bool().unwrap_or(false),
         agents: look["agents"].as_array().map_or(0, Vec::len),
         tools: read_tools(client, &look, query, &access, files),
-        chips: read_chips(inputs, &infos, &access, query.local_disk),
+        chips: read_chips(inputs, &infos, &access, home, query.local_disk),
         side,
         agent: agent_fallback::read_agent_look(&look),
         agent_look: status.as_ref().map(|status| status["agent_look"].clone()),

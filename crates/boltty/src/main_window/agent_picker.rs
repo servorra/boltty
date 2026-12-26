@@ -172,11 +172,9 @@ impl MainWindow {
             .client
             .exchange(3, "terminal_cwd", &json!({"tab_id": pane}))
             .ok()?;
-        let home =
-            boltty_core::platform::home_dir().and_then(|home| home.to_str().map(str::to_owned));
         Some(boltty_state::blocks::home_short(
             reply["cwd"].as_str()?,
-            home.as_deref(),
+            self.home_folder().as_deref(),
         ))
     }
 
@@ -417,6 +415,7 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) {
         let client = self.client.clone();
+        let home = self.home_folder();
         cx.spawn_in(window, async move |this, cx| {
             let started = cx
                 .background_executor()
@@ -431,10 +430,7 @@ impl MainWindow {
                         .exchange(3, "terminal_cwd", &json!({"tab_id": source}))
                         .ok()
                         .and_then(|reply| reply["cwd"].as_str().map(str::to_owned))
-                        .or_else(|| {
-                            boltty_core::platform::home_dir()
-                                .and_then(|home| home.to_str().map(str::to_owned))
-                        })
+                        .or(home)
                         .unwrap_or_else(|| "/".into());
                     client
                         .exchange(

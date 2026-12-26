@@ -276,11 +276,13 @@ impl LineLength for grid::Row<Cell> {
             return Column(self.len());
         }
 
-        for (index, cell) in self[..].iter().rev().enumerate() {
+        // The cells a trimmed row does not store equal the last stored one.
+        let stored = self.stored();
+        for (index, cell) in stored.iter().rev().enumerate() {
             if cell.c != ' '
                 || cell.extra.as_ref().map(|extra| extra.zerowidth.is_empty()) == Some(false)
             {
-                length = Column(self.len() - index);
+                length = Column(if index == 0 { self.len() } else { stored.len() - index });
                 break;
             }
         }

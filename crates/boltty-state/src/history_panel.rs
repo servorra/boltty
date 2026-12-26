@@ -135,6 +135,56 @@ pub fn merge(saved: Vec<SavedRun>, window: Vec<SavedRun>, twice: bool) -> Vec<Sa
     runs
 }
 
+/// The longest folder a host may name, as long as a path can be.
+pub const HOST_FOLDER: usize = 4096;
+/// The longest name of who ran a command, or of the server that ran it, a host may send.
+const HOST_NAME: usize = 256;
+
+/// How much of a host's saved history a window takes. The host chooses what it sends, so its list ends here and never
+/// at this computer's memory. A new one leaves room for about three years of 100 commands a day.
+pub struct HostBudget {
+    runs: usize,
+    bytes: usize,
+}
+
+impl Default for HostBudget {
+    fn default() -> Self {
+        Self { runs: 100_000, bytes: 16 * 1024 * 1024 }
+    }
+}
+
+impl HostBudget {
+    /// Moves runs from `from`, in its order, to `to` while there is room. False when one was left out: there was no
+    /// room, or a folder or a name in it is longer than any real one.
+    pub fn take(&mut self, from: Vec<SavedRun>, to: &mut Vec<SavedRun>) -> bool {
+        let mut whole = true;
+        for run in from {
+            let folder = run.cwd.as_ref().map_or(0, String::len);
+            if folder > HOST_FOLDER || run.actor.len() > HOST_NAME || run.instance.len() > HOST_NAME {
+                whole = false;
+                continue;
+            }
+            let bytes = run.command.len() + folder + run.actor.len() + run.instance.len();
+            if self.runs == 0 || bytes > self.bytes {
+                return false;
+            }
+            self.runs -= 1;
+            self.bytes -= bytes;
+            to.push(run);
+        }
+        whole
+    }
+}
+
+/// The first `most` characters of `text`, with an ellipsis when it goes on: a row or a preview has no room for more,
+/// and laying out a very long command would hold up the window.
+pub fn start_of(text: &str, most: usize) -> String {
+    match text.char_indices().nth(most) {
+        Some((end, _)) => format!("{}\u{2026}", &text[..end]),
+        None => text.to_owned(),
+    }
+}
+
 /// The command as the input takes it: control characters other than tab and newline left out, so a saved command
 /// can never press keys.
 pub fn input_text(command: &str) -> String {
@@ -243,6 +293,25 @@ mod tests {
             masked,
             instance: "main".into(),
         }
+    }
+
+    #[test]
+    fn a_hosts_history_ends_at_the_budget() {
+        // "ls", "/R", "you" and "main" are 11 bytes a run.
+        let runs = |count: usize| vec![run("ls", "/R", MIN, 0, "you", false); count];
+        let taken = |mut budget: HostBudget, from: Vec<SavedRun>| {
+            let mut to = Vec::new();
+            let whole = budget.take(from, &mut to);
+            (whole, to.len())
+        };
+        assert_eq!(taken(HostBudget { runs: 3, bytes: 1000 }, runs(3)), (true, 3));
+        assert_eq!(taken(HostBudget { runs: 3, bytes: 1000 }, runs(4)), (false, 3));
+        assert_eq!(taken(HostBudget { runs: 9, bytes: 22 }, runs(3)), (false, 2));
+        let long = run("ls", &"x".repeat(4097), MIN, 0, "you", false);
+        let mixed = vec![long, run("ls", "/R", MIN, 0, "you", false)];
+        assert_eq!(taken(HostBudget::default(), mixed), (false, 1));
+        assert_eq!(start_of("a\u{e9}b", 2), "a\u{e9}\u{2026}");
+        assert_eq!(start_of("a\u{e9}b", 3), "a\u{e9}b");
     }
 
     /// The history panel gate's fixture rows h1 to h15.

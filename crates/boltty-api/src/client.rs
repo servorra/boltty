@@ -398,6 +398,9 @@ impl Client {
                             .write_all(&bytes)
                             .and_then(|_| writer.flush())
                             .map_err(|_| fail("transport_error", "Request write failed"))?;
+                        let far = worker_control.socket.is_none();
+                        let small = call.op.starts_with("history_") || call.op == "terminal_cwd";
+                        let most = if far && small { super::MAX_FAR_REPLY } else { super::MAX_REPLY };
                         let mut line = Vec::new();
                         loop {
                             let available = reader
@@ -410,7 +413,7 @@ impl Client {
                                 .iter()
                                 .position(|b| *b == b'\n')
                                 .map_or(available.len(), |n| n + 1);
-                            if line.len() + n > super::MAX_REPLY {
+                            if line.len() + n > most {
                                 return Err(fail("transport_error", "Reply exceeds limit"));
                             }
                             let complete = available[n - 1] == b'\n';

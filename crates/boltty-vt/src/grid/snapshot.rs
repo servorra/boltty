@@ -8,10 +8,13 @@
 //! A row is written cell by cell. Each cell starts with a tag byte: [`SAME_STYLE`] when its colours, flags and
 //! extras equal the previous cell's (the common case), [`SPACE`] when its character is a space. Otherwise the
 //! character follows as UTF-8 and the style in full. A screen of plain text costs about one byte per cell.
+//! A trimmed row is written at its full width too, so builds that do not trim read the same state; every row is
+//! trimmed when it is read, and the ones on the screen store all their cells again once they are written to.
 
 use std::sync::Arc;
 
 use super::{Charsets, Cursor, Grid, Row, Storage};
+use crate::faults;
 use crate::index::{Column, Line, Point};
 use crate::term::cell::{Cell, CellExtra, Flags, Hyperlink};
 use crate::vte::ansi::{CharsetIndex, Color, NamedColor, Rgb, StandardCharset};
@@ -198,11 +201,11 @@ fn restore_styled(r: &mut Reader<'_>, c: char) -> Result<Cell> {
 }
 
 fn save_row(w: &mut Writer, row: &Row<Cell>) {
-    let Row { inner, occ } = row;
-    w.usize(inner.len());
-    w.usize(*occ);
+    w.usize(row.len());
+    w.usize(row.occ as usize);
     let mut previous: Option<&Cell> = None;
-    for cell in inner {
+    let stored = row.stored();
+    for cell in stored {
         let same = previous.is_some_and(|previous| same_style(previous, cell));
         let mut tag = 0;
         if same {
@@ -219,6 +222,17 @@ fn save_row(w: &mut Writer, row: &Row<Cell>) {
             save_style(w, cell);
         }
         previous = Some(cell);
+    }
+    // The cells a trimmed row does not store equal the last stored one.
+    if let Some(last) = stored.last() {
+        for _ in stored.len()..row.len() {
+            if last.c == ' ' {
+                w.u8(SAME_STYLE | SPACE);
+            } else {
+                w.u8(SAME_STYLE);
+                save_char(w, last.c);
+            }
+        }
     }
 }
 
@@ -245,7 +259,15 @@ fn restore_row(r: &mut Reader<'_>) -> Result<Row<Cell>> {
         };
         inner.push(cell);
     }
-    Ok(Row { inner, occ })
+    // Builds up to 2.6.5 could count too few occupied cells in a widened row; the ones after them must be equal.
+    let last = inner.len().saturating_sub(1);
+    let differs = inner[occ..].iter().rposition(|cell| *cell != inner[last]);
+    let mut row = Row::from_vec(inner, differs.map_or(occ, |index| occ + index + 1));
+    // The planted `restore-untrimmed` keeps every row as wide as it was saved.
+    if !faults::planted("restore-untrimmed") {
+        row.trim();
+    }
+    Ok(row)
 }
 
 pub(crate) fn save_point(w: &mut Writer, point: Point) {
@@ -329,6 +351,10 @@ pub(crate) fn save_grid(w: &mut Writer, grid: &Grid<Cell>) {
         max_scroll_limit,
         evicted_lines,
         anchor_revision,
+        // Rows are trimmed as they are read.
+        untrimmed: _,
+        looked_at: _,
+        trimmed: _,
     } = grid;
     w.usize(*columns);
     w.usize(*lines);
@@ -369,11 +395,16 @@ pub(crate) fn restore_grid(r: &mut Reader<'_>) -> Result<Grid<Cell>> {
     // The rows in use must be exactly as wide as the grid; rows past `len` are spare and are reset before use.
     for index in 0..len {
         let physical = (zero + index) % raw.inner.len();
-        if raw.inner[physical].inner.len() != columns {
+        if raw.inner[physical].len() != columns {
             return Err(error("a row in use is not as wide as the grid"));
         }
     }
-    let display_offset = r.usize_max(len - lines, "the display offset")?;
+    // Builds up to 2.6.5 could scroll the view past the history they had. The planted `old-limits-refused` refuses that.
+    let display_offset = if faults::planted("old-limits-refused") {
+        r.usize_max(len - lines, "the display offset")?
+    } else {
+        r.usize()?.min(len - lines)
+    };
     let max_scroll_limit = r.usize_max(MAX_ROWS, "the history limit")?;
     let evicted_lines = r.u64()?;
     let anchor_revision = r.u64()?;
@@ -387,6 +418,9 @@ pub(crate) fn restore_grid(r: &mut Reader<'_>) -> Result<Grid<Cell>> {
         max_scroll_limit,
         evicted_lines,
         anchor_revision,
+        untrimmed: 0,
+        looked_at: evicted_lines + (len - lines) as u64,
+        trimmed: 0,
     })
 }
 

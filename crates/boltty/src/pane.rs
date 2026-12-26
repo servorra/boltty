@@ -100,6 +100,8 @@ pub struct TerminalPane {
     colors: Colors,
     record: ControlRecord,
     home: Option<String>,
+    /// The host in a window for another machine.
+    host: Option<String>,
     /// Wakes the pane on the next whole second while a running time counts.
     tick: Option<Task<()>>,
     /// The command input under the grid; None with the classic input (the shell's own prompt).
@@ -216,6 +218,10 @@ pub struct PaneSetup {
     pub palette: Palette,
     pub colors: Colors,
     pub record: ControlRecord,
+    /// The home folder where the pane runs, which "~" stands for.
+    pub home: Option<String>,
+    /// The host in a window for another machine: nothing of the pane is then run or looked up on this computer.
+    pub host: Option<String>,
     /// Set when the pane shows a command input.
     pub input: Option<SharedInput>,
     pub text: TextSettings,
@@ -298,8 +304,8 @@ impl TerminalPane {
             palette: setup.palette,
             colors: setup.colors,
             record: setup.record,
-            home: boltty_core::platform::home_dir()
-                .and_then(|home| home.to_str().map(str::to_owned)),
+            home: setup.home,
+            host: setup.host,
             tick: None,
             input: setup.input.map(command::Input::new),
             breath: None,

@@ -1,5 +1,38 @@
 # Changelog
 
+## 2.6.6 - 2026-12-25
+
+### Security
+
+- In a window connected to another host, Tab in the command input could start a program on this computer that the
+  host chose. Whatever the host sends, Tab now starts nothing here, and the input says so.
+- The text of a notification a program asks for (OSC 9 and 777) is shown as it is. Tags in it went to the desktop as
+  markup, so an image tag could make the desktop open a file on this computer.
+- A program that left its pane and opened a terminal of its own could still drive an instance that lists its server under
+  Driven from. It is refused now.
+- A connection that drives another instance loses that right when the program that opened it ends or its pane closes.
+  Until now the right lasted as long as the connection.
+- A program that left its pane's session and took the pane's terminal over could drive as if it were in the pane. The
+  pane's own server is asked now, if it is 2.6.6 or later.
+
+### Changed
+
+- The session server needs much less memory for scrollback: it keeps the used part of each line instead of the whole
+  width of the window (148 MB instead of 370 MB for 47 panes of 2,000 lines). A pane that prints a thousand lines a
+  second or more is cut down once it slows down.
+
+### Fixed
+
+- An update of the session server is no longer refused when a program set a scroll region outside the screen, when a
+  selection was left in the history before a full-screen program started, or when a view was scrolled back past the
+  history. Scrolling part of the screen no longer moves a view that is scrolled back.
+- In a window connected to another host, Ctrl+R lists the commands saved on that host, and Shift+Delete deletes them
+  there. It listed this computer's commands and deleted them from this computer's history. The host needs boltty-server
+  2.6.6 or later; with an older one, or while the host cannot be reached, the panel says so.
+  It takes at most the newest 100,000 commands (16 MiB) and 20 seconds, and says when it shows only a part.
+- In a window connected to another host, `~` stands for the home folder there, and the project switcher asks the host
+  which project a folder belongs to. Both used this computer's.
+
 ## 2.6.5 - 2026-12-25
 
 ### Fixed

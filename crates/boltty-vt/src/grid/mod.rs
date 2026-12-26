@@ -2,11 +2,13 @@
 //! A specialized 2D grid implementation optimized for use in a terminal.
 
 use std::cmp::{max, min};
+use std::mem;
 use std::ops::{Bound, Deref, Index, IndexMut, Range, RangeBounds};
 
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
+use crate::faults;
 use crate::index::{Column, Line, Point};
 use crate::term::cell::{Flags, ResetDiscriminant};
 use crate::vte::ansi::{CharsetIndex, StandardCharset};
@@ -21,7 +23,12 @@ mod tests;
 pub use self::row::Row;
 use self::storage::Storage;
 
-pub trait GridCell: Sized {
+/// Lines a call from which `Grid::trim_history` takes the output for a flood.
+const FLOOD_LINES: u64 = 1_000;
+/// History lines left at full width during a flood, and the most rows one `Grid::trim_history` trims.
+const UNTRIMMED_MOST: usize = 10_000;
+
+pub trait GridCell: Sized + Clone {
     /// Check if the cell contains any content.
     fn is_empty(&self) -> bool;
 
@@ -144,6 +151,16 @@ pub struct Grid<T> {
     /// Changes when row movement cannot preserve absolute line anchors.
     #[cfg_attr(feature = "serde", serde(skip))]
     anchor_revision: u64,
+
+    /// How many of the newest history lines may still be stored at full width.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    untrimmed: usize,
+    /// How many lines had gone into the history when `trim_history` last looked.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    looked_at: u64,
+    /// Rows trimmed by a resize since then.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    trimmed: usize,
 }
 
 impl<T: GridCell + Default + PartialEq> Grid<T> {
@@ -154,6 +171,9 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
             display_offset: 0,
             evicted_lines: 0,
             anchor_revision: 0,
+            untrimmed: 0,
+            looked_at: 0,
+            trimmed: 0,
             saved_cursor: Cursor::default(),
             cursor: Cursor::default(),
             lines,
@@ -198,6 +218,31 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
             self.raw.shrink_lines(min(count, self.history_size()));
             self.display_offset = min(self.display_offset, self.history_size());
         }
+    }
+
+    /// Trims the history lines that scrolled out since the last call; how many rows gave memory back, those a resize
+    /// trimmed included. To be called about once a second.
+    ///
+    /// While lines come in at a rate of [`FLOOD_LINES`] or more a call, the newest [`UNTRIMMED_MOST`] stay at full
+    /// width: in a history no longer than that they are used again for new lines before they were ever trimmed, so a
+    /// flood of output costs nothing extra. One call trims at most as many rows, the oldest first.
+    pub fn trim_history(&mut self) -> usize {
+        let history = self.history_size();
+        let lines = self.evicted_lines + history as u64;
+        let flood = lines.saturating_sub(self.looked_at) >= FLOOD_LINES;
+        self.looked_at = lines;
+        let mut trimmed = mem::take(&mut self.trimmed);
+        if faults::planted("history-untrimmed") {
+            return trimmed;
+        }
+
+        let untrimmed = min(self.untrimmed, history);
+        let kept = if flood { min(untrimmed, UNTRIMMED_MOST) } else { 0 };
+        self.untrimmed = max(kept, untrimmed.saturating_sub(UNTRIMMED_MOST));
+        for line in self.untrimmed..untrimmed {
+            trimmed += usize::from(self.raw[Line(-1 - line as i32)].trim());
+        }
+        trimmed
     }
 
     #[inline]
@@ -280,8 +325,9 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
             return;
         }
 
-        // Update display offset when not pinned to active area.
-        if self.display_offset != 0 {
+        // Update display offset when not pinned to active area. Only lines that go into the history move the view with
+        // them; the planted `view-past-history` moves it for every region.
+        if self.display_offset != 0 && (region.start == 0 || faults::planted("view-past-history")) {
             self.display_offset = min(self.display_offset + positions, self.max_scroll_limit);
         }
 
@@ -317,6 +363,11 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
             for i in (region.start.0..region.end.0 - positions as i32).map(Line::from) {
                 self.raw.swap(i, i + positions);
             }
+        }
+
+        // They are trimmed later, when the output is not a flood (`trim_history`).
+        if region.start == 0 {
+            self.untrimmed = min(self.untrimmed + positions, self.history_size());
         }
 
         // Ensure all new lines are fully cleared.
@@ -458,7 +509,10 @@ impl<T> Grid<T> {
     }
 
     #[inline]
-    pub fn cursor_cell(&mut self) -> &mut T {
+    pub fn cursor_cell(&mut self) -> &mut T
+    where
+        T: Clone,
+    {
         let point = self.cursor.point;
         &mut self[point.line][point.column]
     }
@@ -499,7 +553,7 @@ impl<T> Index<Point> for Grid<T> {
     }
 }
 
-impl<T> IndexMut<Point> for Grid<T> {
+impl<T: Clone> IndexMut<Point> for Grid<T> {
     #[inline]
     fn index_mut(&mut self, point: Point) -> &mut T {
         &mut self[point.line][point.column]

@@ -592,10 +592,11 @@ def need_value(value, why: str):
 
 
 class Contrast:
-    """How strongly a pane's text is drawn: the 95th percentile of the pixels' distance to the background colour over
-    the pane's text rows (the last text row, the prompt and cursor, left out), looked up afresh in each look, since a
-    banner above the panes moves them. Text drawn at opacity a over the background scales every distance by a, the
-    percentile with them, so the ratio of a later look to the first is a."""
+    """How strongly a pane's text is drawn: the 95th percentile of the text pixels' distance to the background colour
+    over the pane's text rows (the last text row, the prompt and cursor, left out), looked up afresh in each look, since
+    a banner above the panes moves them. A text pixel is one more than a tenth as far from the background as the farthest
+    of the look, so how much of the rows is text does not matter. Text drawn at opacity a over the background scales
+    every distance by a, that limit and the percentile with them, so the ratio of a later look to the first is a."""
 
     def __init__(self, win: RemoteWindow) -> None:
         self.first = need_value(self.strength(win), "text in the pane")
@@ -614,7 +615,8 @@ class Contrast:
             return None
         runs = np.split(rows, np.flatnonzero(np.diff(rows) > 1) + 1)
         keep = np.concatenate(runs[:-1]) if len(runs) > 1 else runs[0]
-        return float(np.percentile(distance[keep], 95))
+        drawn = distance[keep]
+        return float(np.percentile(drawn[drawn > drawn.max() / 10], 95))
 
     def ratio(self, win: RemoteWindow) -> float:
         return (self.strength(win) or 0.0) / self.first

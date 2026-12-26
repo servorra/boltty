@@ -31,6 +31,11 @@ pub fn owners_count_as_agents() -> bool {
     planted("owners-count-as-agents")
 }
 
+/// The window gives the desktop a program's notification body as it came, so tags in it count as markup.
+pub fn program_notice_markup() -> bool {
+    planted("program-notice-markup")
+}
+
 /// A workspace group without a name is written with `"name": null`, as windows did before the name was left out, so
 /// a session server older than tab names refuses every workspace a window sends.
 pub(crate) fn workspace_name_null() -> bool {
@@ -439,6 +444,21 @@ pub fn wait_hangup_unseen() -> bool {
 /// A program that left its pane (after setsid, or whose pane closed) still drives as if it sat in it.
 pub fn driver_orphan_allowed() -> bool {
     planted("driver-orphan-allowed")
+}
+
+/// Only the owner is told whether a program is one a pane was started with.
+pub fn pane_answer_owner_only() -> bool {
+    planted("pane-answer-owner-only")
+}
+
+/// Any number of connections may be read for that question before they take a seat.
+pub fn pane_question_unbounded() -> bool {
+    planted("pane-question-unbounded")
+}
+
+/// The first line of a connection from a pane is awaited in the accept loop, which holds up every other connection.
+pub fn pane_look_in_accept() -> bool {
+    planted("pane-look-in-accept")
 }
 
 /// Any other instance's panes drive this server, listed in `driven_from` or not (also what `driver-transitive` and

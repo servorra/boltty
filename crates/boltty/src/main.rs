@@ -1018,8 +1018,10 @@ fn main() -> ExitCode {
     }
     // The session faults the window's own process reads, including `open-files-default` before raising the limit.
     #[cfg(feature = "control-faults")]
-    if let Ok(name @ ("stale-socket-refused" | "workspace-name-null" | "open-files-default")) =
-        std::env::var("BOLTTY_CONTROL_FAULT").as_deref()
+    if let Ok(
+        name @ ("stale-socket-refused" | "workspace-name-null" | "open-files-default" | "worktree-own-project"
+        | "trusts-gitdir-file" | "program-notice-markup"),
+    ) = std::env::var("BOLTTY_CONTROL_FAULT").as_deref()
     {
         boltty_core::faults::plant(name);
     }

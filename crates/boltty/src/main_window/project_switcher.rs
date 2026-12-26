@@ -7,9 +7,11 @@
 //! one moves that project's tabs from there into this window, and its row says so ("Moves 3 tabs here"). The planted
 //! fault `switcher-misses-other-windows` lists this window's projects only.
 
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 
 use boltty_state::{
+    history_panel::HOST_FOLDER,
     keys::{Action, Chord, Key, action_for},
     list_selection::ListKey,
 };
@@ -148,19 +150,21 @@ impl MainWindow {
             return Vec::new();
         }
         self.windows.refresh(&self.client);
-        let mut found: Vec<(Option<PathBuf>, String, String, Vec<String>)> = Vec::new();
+        let mut tabs: Vec<(&super::windows::WindowGroup, &String, String)> = Vec::new();
         for group in self.windows.others() {
             for tab in &group.tabs {
                 let info = crate::request_log::exchange(&self.client, 3, "terminal_info", &json!({"tab_id": tab}))
                     .unwrap_or_default();
-                let key = info["cwd"]
-                    .as_str()
-                    .filter(|cwd| !cwd.is_empty())
-                    .and_then(|cwd| boltty_state::project::project_of(std::path::Path::new(cwd)));
-                match found.iter_mut().find(|(k, id, _, _)| *k == key && *id == group.id) {
-                    Some((_, _, _, tabs)) => tabs.push(tab.clone()),
-                    None => found.push((key, group.id.clone(), group.title.clone(), vec![tab.clone()])),
-                }
+                tabs.push((group, tab, info["cwd"].as_str().unwrap_or_default().to_owned()));
+            }
+        }
+        let projects = self.projects_of(tabs.iter().map(|(_, _, cwd)| cwd.as_str()).filter(|cwd| !cwd.is_empty()));
+        let mut found: Vec<(Option<PathBuf>, String, String, Vec<String>)> = Vec::new();
+        for (group, tab, cwd) in tabs {
+            let key = projects.get(&cwd).cloned();
+            match found.iter_mut().find(|(k, id, _, _)| *k == key && *id == group.id) {
+                Some((_, _, _, tabs)) => tabs.push(tab.clone()),
+                None => found.push((key, group.id.clone(), group.title.clone(), vec![tab.clone()])),
             }
         }
         let roots: Vec<PathBuf> = found.iter().filter_map(|(key, ..)| key.clone()).collect();
@@ -176,6 +180,34 @@ impl MainWindow {
                 window_id,
                 window_title,
                 tabs,
+            })
+            .collect()
+    }
+
+    /// The project each of `folders` belongs to, by folder; a folder outside any is left out. A host's folders are
+    /// looked up by its own server, never on this computer's disk (the planted fault `remote-projects-on-this-disk` does);
+    /// a server from before that operation names none, so its tabs are listed under Other.
+    fn projects_of<'a>(&self, folders: impl Iterator<Item = &'a str>) -> HashMap<String, PathBuf> {
+        let folders: BTreeSet<&str> = folders.collect();
+        if self.reads_local_disk() || self.kit.record().faults().is("remote-projects-on-this-disk") {
+            return folders
+                .into_iter()
+                .filter_map(|folder| {
+                    Some((folder.to_owned(), boltty_state::project::project_of(std::path::Path::new(folder))?))
+                })
+                .collect();
+        }
+        if folders.is_empty() {
+            return HashMap::new();
+        }
+        let reply = crate::request_log::exchange(&self.client, 3, "history_folders", &json!({"folders": folders}))
+            .unwrap_or_default();
+        // Only what was asked for is kept, and no path longer than one can be.
+        folders
+            .into_iter()
+            .filter_map(|folder| {
+                let main = reply["repositories"][folder].as_str().filter(|path| path.len() <= HOST_FOLDER)?;
+                Some((folder.to_owned(), PathBuf::from(main)))
             })
             .collect()
     }

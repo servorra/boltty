@@ -78,6 +78,13 @@ boltty-cli --instance agents capture build
 A driver may use every session command (`new`, `ls`, `has`, `rename`, `send`, `capture`, `wait`, `detach`, `run`,
 `kill`) and may start the server when it is stopped, and nothing else: no `server stop`, no profile, no AI help,
 no windows. It must still be in a live pane: a program that left its pane, or whose pane closed, gets nothing.
+A connection belongs to the program that opened it: when that program ends or its pane closes, the connection is refused
+from the next request on.
+The instance also asks the pane's own server whether the pane was started with the program that leads the caller's
+session. When that server gives no answer within a second, the request is refused with "try again", and it is asked again
+for the next one. Only a server older than 2.6.6 does not know the question, and then what the kernel says counts alone.
+With such a server one case is not told apart: a program that left its pane's session, kept the pane's terminal open and
+took it over when the pane's first program ended still counts as in that pane. Update every instance to close it.
 Driving does not pass through: `c` driving `b` driving `a` does not let `c` drive `a`. Taking an instance off
 `driven_from` takes effect at once, also for a connection already open.
 
@@ -303,7 +310,9 @@ HOST is whatever you would give to `ssh`. A new window opens for it, and ssh's q
 new host key) appear in Boltty's own dialogs. You do not start anything on the host: the connection starts the server
 there if none is running.
 
-The window's tabs, shells, history and agents are the host's. Its fonts, themes, settings and clipboard are yours.
+The window's tabs, shells, history and agents are the host's: Ctrl+R searches the commands saved there, and deleting one
+deletes it there. That needs a boltty-server of 2.6.6 or later on the host; with an older one the panel says so. The
+window's fonts, themes, settings and clipboard are yours.
 What would read your own computer's disk is off in such a window: Files and Changes, the editor, opening `path:line`
 and worktrees. Ask and the help panel are off there too, for now. See
 [a window for another machine](terminal.md#a-window-for-another-machine).

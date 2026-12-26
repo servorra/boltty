@@ -132,7 +132,8 @@ impl<T> Storage<T> {
             self.rezero();
 
             let realloc_size = self.inner.len() + max(additional_rows, MAX_CACHE_SIZE);
-            self.inner.resize_with(realloc_size, || Row::new(columns));
+            // Rows made ahead store one cell until they are used.
+            self.inner.resize_with(realloc_size, || Row::blank(columns));
         }
 
         self.len += additional_rows;

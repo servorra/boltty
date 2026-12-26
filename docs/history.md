@@ -34,7 +34,9 @@ commands are saved as interrupted (no exit code, no duration).
   shows one notice. **A newer file** (written by a later Boltty) is left untouched for
   that run, with one notice.
 
-Agents have no access to saved history.
+Agents have no access to saved history. A window on another machine reads and deletes the history of the machine it is
+connected to, through that machine's session server, and never its own computer's.
+It takes at most the newest 100,000 commands (16 MiB) and 20 seconds, and says when it shows only a part.
 
 ## Command line
 

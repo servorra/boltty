@@ -23,6 +23,7 @@ use std::{
 };
 
 use boltty_state::config::{NotifyCorner, NotifyWay};
+use boltty_state::notifications::markup_escaped;
 use gpui::{
     AnyElement, App, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Task, Window, div, px,
@@ -146,13 +147,6 @@ fn capitalised(option: &str) -> String {
         .next()
         .map(|first| first.to_uppercase().chain(chars).collect())
         .unwrap_or_default()
-}
-
-/// Text for the notification server, which reads its body as markup: `&`, `<` and `>` escaped.
-fn markup_escaped(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
 }
 
 /// The title a permission entry with id `id` holds anywhere in an owner's agent transcript.

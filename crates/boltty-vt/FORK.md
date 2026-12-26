@@ -47,6 +47,20 @@ Licensed under Apache-2.0 (LICENSE-APACHE). Upstream's CHANGELOG.md is kept as i
   with `CSI ? 4 m`) is kept as `TermMode::MODIFY_OTHER_KEYS_1` or `_2`. `Config::report_asked_flags` exists only for a
   planted gate fault. A full keyboard mode stack drops its own oldest entry (upstream took the title stack's).
 
+- `src/grid/row.rs`, `grid/mod.rs`, `grid/storage.rs`, `grid/resize.rs`, `grid/snapshot.rs`, `term/cell.rs`: trimmed
+  rows. `Term::trim_history`, called about once a second, drops the trailing run of equal cells of each history row but
+  for one; `Row` keeps its width, and the cells past the stored ones read as the last stored one. A write stores every
+  cell again first. During a flood of output the newest 10,000 rows are left alone. Rows made ahead of use store one cell. Resize trims each row as
+  soon as it is finished. Serialized and saved rows are written at full width, so their formats are unchanged. The
+  range operators on `Row` are gone; `Row::cells_mut` borrows cells to write, used in `src/term/mod.rs`.
+- `src/grid/row.rs`: `Row::grow` marks the cells the row had as occupied, unless they end like the new blank ones.
+  Upstream could leave a coloured background in a row that was widened and reused.
+- `src/faults.rs` (new), `Cargo.toml`: the `faults` feature, off by default, for the faults our gates plant.
+- `src/term/mod.rs`, `src/grid/mod.rs`: a terminal never reaches a state its own saved form refuses. A scroll region
+  below the screen is ignored, as in xterm; scrolling part of the screen no longer moves a view scrolled back into the
+  history; the vi mode cursor stays inside the grid when the screens are swapped. `src/term/snapshot.rs`,
+  `src/grid/snapshot.rs`: such a state from an older build is put inside its limits when read, not refused.
+
 ## Upstream fixes
 
 Check Alacritty's releases every release or two and port relevant fixes here, noting each one in this file.

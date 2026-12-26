@@ -12,6 +12,9 @@
 scripts/terminal-pane/gate_cpu.py # server and window CPU ticks per load, A2/A3 limits, and 0.2 to 0.5 s request timings
 scripts/terminal-pane/gate_pane_changes.py # W3/W8 server CPU ticks over 10 s, W7 a snapshot within 300 ms
 scripts/sessions/gate_sessions_p1.py # N12 server CPU ticks per s, X5 every owner echo within 20 ms
+scripts/terminal-pane/gate_history_rows.py # M1 to M4 server memory, S1 to S4 processor time against the release before
+scripts/instances/gate_driver_pane.py # L7 the cost of a request in microseconds
+scripts/instances/gate_driver_asks.py # P3, P9 and P10 have answers within a second
 scripts/sessions/gate_quiet_server.py # S1 server CPU ticks over 20 s
 scripts/terminal-pane/speed.py # key-to-paint p50/p99, idle draws and cat time against the baseline
 scripts/terminal-pane/speed.sh # runs speed.py

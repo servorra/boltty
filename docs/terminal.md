@@ -198,7 +198,9 @@ asks, and Shift+Delete again deletes every saved run of the command, its text ov
 
 The list comes from the [saved history](history.md) and from what this window ran, read off the drawing thread.
 Commands that held a secret are left out and counted. With `"history": false` only this window's commands are
-listed. The palette's "Search history" opens the panel whatever the shell binds Ctrl+R to; with the classic input a
+listed. In [a window for another machine](#a-window-for-another-machine) the list, the repositories and Shift+Delete are
+the host's, and this computer's history is neither shown nor changed; when the host cannot be reached or its server is
+too old for this, the panel says so. The palette's "Search history" opens the panel whatever the shell binds Ctrl+R to; with the classic input a
 taken command is pasted at the prompt without Enter.
 
 Which Ctrl+R (`history_ctrl_r`): Boltty's shell scripts for bash, zsh and fish say at each prompt whether Ctrl+R
@@ -560,9 +562,11 @@ version that has it. One too new to talk to says so and asks you to update Boltt
 the host keep running.
 
 A connected window shows the host in the title bar, above the side tabs and at both ends of the status bar. Its tabs,
-shells, history and agents are the host's; the window, fonts, themes, settings and clipboard are this computer's.
+shells, history (what Ctrl+R lists and deletes too) and agents are the host's; the window, fonts, themes, settings and
+clipboard are this computer's.
 What would read this computer's disk is off, with its reason: Files and Changes in the tools panel, the editor,
-opening `path:line`, worktrees, and Ask and the help panel.
+opening `path:line`, worktrees, and Ask and the help panel. Tab in the command input completes nothing there and says
+so: completing would run a shell on this computer, chosen by the host.
 
 When the link is lost the window says so at once; the panes stay readable, dimmed, and what you type then is not sent
 or kept. It tries again by itself, without ever asking, after 1, 2, 4 and 8 s and then every 30 s; when ssh needs an

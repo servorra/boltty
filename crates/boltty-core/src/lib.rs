@@ -11,6 +11,7 @@ pub mod logs;
 mod kitty;
 pub mod layout;
 pub mod platform;
+pub mod project;
 pub mod rows;
 mod session;
 pub mod shell;
@@ -20,6 +21,7 @@ mod terminal;
 pub(crate) use engine::{Command, Tab};
 pub use engine::{CoreError, Engine, PANE_OPS, set_request_client, set_request_connection};
 pub use engine::handover::Handover;
+pub use engine::history_memory::HistoryMemory;
 pub use engine::restore_support::{self, PaneFacts};
 pub use engine::sessions::{
     MAX_TERMINALS_CAP, MAX_TERMINALS_FLOOR, PaneCommands, SCROLLBACK_CAP, SessionList, SessionNames, SessionSettings,

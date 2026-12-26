@@ -157,13 +157,7 @@ impl Engine {
         let tab = self.tab(tab_id, true)?;
         let (cwd, (rows, cols), waiting, running) = {
             let terminal = tab.terminal.lock().unwrap();
-            let running = terminal
-                .blocks()
-                .0
-                .into_iter()
-                .rev()
-                .find(|block| !block.complete)
-                .and_then(|block| block.command);
+            let running = terminal.running_command().map(str::to_owned);
             (terminal.cwd(), (terminal.size.0, terminal.size.1), terminal.prompt_waiting(), running)
         };
         let command = if waiting {

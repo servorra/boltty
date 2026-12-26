@@ -1244,7 +1244,7 @@ impl MainWindow {
         let cwd = if faults.is("side-folder-full-path") {
             cwd
         } else {
-            let home = boltty_core::platform::home_dir().and_then(|home| home.to_str().map(str::to_owned));
+            let home = self.home_folder();
             boltty_state::blocks::home_short(&cwd, home.as_deref())
         };
         // During a password the field shows nothing (the planted `side-shell-password-leaks` shows what was typed).

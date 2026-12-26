@@ -18,6 +18,13 @@ impl Notification {
     }
 }
 
+/// Text for the notification server, which reads its body as markup: `&`, `<` and `>` escaped.
+pub fn markup_escaped(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
 #[derive(Default)]
 struct TabObservation {
     initialized: bool,
@@ -98,6 +105,9 @@ impl NotificationTracker {
     /// Reads the programs' notifications (OSC 9 and 777) the server kept since the last call and, with `send`, gives
     /// each a desktop notice; returns how many were new. The server masked their text. The first call only notes the
     /// newest number, so notifications sent before the window attached are not shown again.
+    ///
+    /// A body is the program's text, not markup: an image tag in it would have the desktop open a file of this
+    /// computer (the planted fault `program-notice-markup` passes it on as it is).
     pub fn poll_program_notices(&mut self, client: &boltty_api::Client, send: bool) -> Result<usize, String> {
         let after = self.notices_seen.unwrap_or(u64::MAX);
         let reply = client
@@ -112,9 +122,15 @@ impl NotificationTracker {
         let notices = reply["notices"].as_array().map_or(&[][..], Vec::as_slice);
         if send {
             for notice in notices {
+                let body = notice["body"].as_str().unwrap_or_default();
+                let body = if boltty_core::faults::program_notice_markup() {
+                    body.to_owned()
+                } else {
+                    markup_escaped(body)
+                };
                 boltty_core::platform::send_program_notification(
                     notice["title"].as_str().unwrap_or_default(),
-                    notice["body"].as_str().unwrap_or_default(),
+                    &body,
                 );
             }
         }

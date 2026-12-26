@@ -15,6 +15,7 @@ use log::{debug, trace};
 use unicode_width::UnicodeWidthChar;
 
 use crate::event::{Event, EventListener};
+use crate::faults;
 use crate::grid::{Dimensions, Grid, GridIterator, Scroll};
 use crate::index::{self, Boundary, Column, Direction, Line, Point, Side};
 use crate::selection::{Selection, SelectionRange, SelectionType};
@@ -673,6 +674,11 @@ impl<T> Term<T> {
         &mut self.grid
     }
 
+    /// Trims the history lines of both screens (`Grid::trim_history`); how many rows gave memory back.
+    pub fn trim_history(&mut self) -> usize {
+        self.grid.trim_history() + self.inactive_grid.trim_history()
+    }
+
     /// Resize terminal to new dimensions.
     pub fn resize<S: Dimensions>(&mut self, size: S) {
         let old_cols = self.columns();
@@ -759,6 +765,12 @@ impl<T> Term<T> {
         mem::swap(&mut self.grid, &mut self.inactive_grid);
         self.mode ^= TermMode::ALT_SCREEN;
         self.selection = None;
+
+        // The other screen may have less history than the vi mode cursor stood in (the planted `vi-cursor-outside`
+        // leaves it there).
+        if !faults::planted("vi-cursor-outside") {
+            self.vi_mode_cursor.point = self.vi_mode_cursor.point.grid_clamp(self, Boundary::Grid);
+        }
         self.mark_fully_damaged();
     }
 
@@ -1122,7 +1134,7 @@ impl<T: EventListener> Handler for Term<T> {
         if self.mode.contains(TermMode::INSERT) && self.grid.cursor.point.column + width < columns {
             let line = self.grid.cursor.point.line;
             let col = self.grid.cursor.point.column;
-            let row = &mut self.grid[line][..];
+            let row = self.grid[line].cells_mut(..);
 
             for col in (col.0..(columns - width)).rev() {
                 row.swap(col + width, col);
@@ -1226,7 +1238,7 @@ impl<T: EventListener> Handler for Term<T> {
         let line = cursor.point.line;
         self.damage.damage_line(line.0 as usize, 0, self.columns() - 1);
 
-        let row = &mut self.grid[line][..];
+        let row = self.grid[line].cells_mut(..);
 
         for offset in (0..num_cells).rev() {
             row.swap(destination + offset, source.0 + offset);
@@ -1604,7 +1616,7 @@ impl<T: EventListener> Handler for Term<T> {
         let line = cursor.point.line;
         self.damage.damage_line(line.0 as usize, start.0, end.0);
         let row = &mut self.grid[line];
-        for cell in &mut row[start..end] {
+        for cell in row.cells_mut(start..end) {
             *cell = bg.into();
         }
     }
@@ -1624,7 +1636,7 @@ impl<T: EventListener> Handler for Term<T> {
 
         let line = cursor.point.line;
         self.damage.damage_line(line.0 as usize, 0, self.columns() - 1);
-        let row = &mut self.grid[line][..];
+        let row = self.grid[line].cells_mut(..);
 
         for offset in 0..num_cells {
             row.swap(start + offset, end + offset);
@@ -1724,7 +1736,7 @@ impl<T: EventListener> Handler for Term<T> {
         self.damage.damage_line(point.line.0 as usize, left.0, right.0 - 1);
 
         let row = &mut self.grid[point.line];
-        for cell in &mut row[left..right] {
+        for cell in row.cells_mut(left..right) {
             *cell = bg.into();
         }
 
@@ -1845,7 +1857,7 @@ impl<T: EventListener> Handler for Term<T> {
 
                 // Clear up to the current column in the current line.
                 let end = cmp::min(cursor.column + 1, Column(self.columns()));
-                for cell in &mut self.grid[cursor.line][..end] {
+                for cell in self.grid[cursor.line].cells_mut(..end) {
                     *cell = bg.into();
                 }
 
@@ -1854,7 +1866,7 @@ impl<T: EventListener> Handler for Term<T> {
             },
             ansi::ClearMode::Below => {
                 let cursor = self.grid.cursor.point;
-                for cell in &mut self.grid[cursor.line][cursor.column..] {
+                for cell in self.grid[cursor.line].cells_mut(cursor.column..) {
                     *cell = bg.into();
                 }
 
@@ -2234,7 +2246,13 @@ impl<T: EventListener> Handler for Term<T> {
     #[inline]
     fn set_scrolling_region(&mut self, top: usize, bottom: Option<usize>) {
         // Fallback to the last line as default.
-        let bottom = bottom.unwrap_or_else(|| self.screen_lines());
+        let mut bottom = bottom.unwrap_or_else(|| self.screen_lines());
+
+        // A region that ends below the screen ends at its last line, and one that then holds fewer than two lines is
+        // ignored, as in xterm. The planted `region-below-screen` takes a region that starts below the screen.
+        if !faults::planted("region-below-screen") {
+            bottom = cmp::min(bottom, self.screen_lines());
+        }
 
         if top >= bottom {
             debug!("Invalid scrolling region: ({top};{bottom})");

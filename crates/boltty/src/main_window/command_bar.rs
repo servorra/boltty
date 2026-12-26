@@ -73,14 +73,14 @@ fn pane_fields(id: &str, classic: Option<bool>) -> serde_json::Map<String, Value
 
 /// Each pane's chips: its shell's folder and git branch, the shell's name and the pane's agent access. `infos` holds
 /// each pane's `terminal_info` reply from this look, shared with the side tabs so a pane is asked once; `access`
-/// says whether a pane's agent access is on.
+/// says whether a pane's agent access is on; `home` is the home folder where the panes run.
 pub(super) fn read_chips(
     ids: &[String],
     infos: &BTreeMap<String, Value>,
     access: &dyn Fn(&str) -> bool,
+    home: Option<&str>,
     local_disk: bool,
 ) -> BTreeMap<String, Chips> {
-    let home = boltty_core::platform::home_dir().and_then(|home| home.to_str().map(str::to_owned));
     ids.iter()
         .map(|id| {
             let info = infos.get(id).cloned().unwrap_or_default();
@@ -89,7 +89,7 @@ pub(super) fn read_chips(
                 folder: if cwd.is_empty() {
                     String::new()
                 } else {
-                    boltty_state::blocks::home_short(cwd, home.as_deref())
+                    boltty_state::blocks::home_short(cwd, home)
                 },
                 // A host's folder is not on this computer's disk: its branch is not read here.
                 branch: (!cwd.is_empty() && local_disk)

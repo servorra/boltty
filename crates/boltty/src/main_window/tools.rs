@@ -166,6 +166,8 @@ pub(super) struct ToolsQuery {
     ignored_children_plain: bool,
     /// Whether the look may read this computer's disk (git branches, projects, Files): not in a remote window.
     pub(super) local_disk: bool,
+    /// The home folder where the panes run, which "~" stands for.
+    pub(super) home: Option<String>,
 }
 
 impl ToolsQuery {
@@ -368,6 +370,7 @@ impl MainWindow {
                 .filter(|_| self.tools_shown())
                 .filter(|tool| local_disk || !matches!(tool, Tool::Files | Tool::Changes)),
             local_disk,
+            home: self.home_folder(),
             focused,
             tree_open: self.tools.tree_open.clone(),
             labels,
@@ -592,8 +595,7 @@ impl MainWindow {
         let title = match shown {
             Tool::Files if data.folder.is_empty() => "Files".to_owned(),
             Tool::Files => {
-                let home = boltty_core::platform::home_dir()
-                    .and_then(|home| home.to_str().map(str::to_owned));
+                let home = self.home_folder();
                 files_tree::folder_name(&data.folder, home.as_deref())
             }
             Tool::Changes => "Changes".to_owned(),
@@ -602,8 +604,7 @@ impl MainWindow {
         };
         // The tree's root as shown, home written as ~, for the record.
         let root = (shown == Tool::Files && !data.folder.is_empty()).then(|| {
-            let home =
-                boltty_core::platform::home_dir().and_then(|home| home.to_str().map(str::to_owned));
+            let home = self.home_folder();
             boltty_state::blocks::home_short(&data.folder, home.as_deref())
         });
         let record = self.kit.record();

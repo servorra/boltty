@@ -1,3 +1,4 @@
+// Modified by the Boltty project; see FORK.md in this crate.
 //! Alacritty - The GPU Enhanced Terminal.
 
 #![warn(rust_2018_idioms, future_incompatible)]
@@ -6,6 +7,7 @@
 
 pub mod event;
 pub mod event_loop;
+mod faults;
 pub mod grid;
 pub mod index;
 pub mod selection;

@@ -23,6 +23,8 @@
 #                             separated; one-boltty gets one --package each (P5)
 #   BOLTTY_FINAL_OLD_SERVER   a 2.0.2 or later window program that can run as a server, for one-boltty (S5) and the
 #                             handover (U10): --old-server
+#   BOLTTY_FINAL_OLD_265      the folder of release 2.6.5's programs, the last with full-width history rows, for
+#                             history-rows, remote-history and the driver gates; without it they fail
 #   BOLTTY_FINAL_OLD_WINDOW   the window program of the last 2.0 release (v2.0.2), for sessions-p1 (N13): --old-window
 #   BOLTTY_FINAL_OLD_BOLTTY_SERVER  a boltty-server from before the compact snapshot rows (2.1.0 to v2.2.0-dev.7), for
 #                             ssh-transport (R13): --old-server
@@ -122,6 +124,7 @@ if [[ ${BOLTTY_FINAL_SYSTEMD:-} == 1 ]]; then
 fi
 SERVER=$RUN_DIR/bin/boltty-server
 CLI=$RUN_DIR/bin/boltty-cli
+OLD_265=${BOLTTY_FINAL_OLD_265:-$RUN_DIR/old-2.6.5}
 
 # ---------------------------------------------------------------- the steps
 
@@ -173,6 +176,12 @@ STEPS=(
     "handover|prove|scripts/sessions/gate_handover.py --app $BOLTTY_BIN --server $SERVER --cli $CLI --manual-ok --limits$extra_handover|~55"
     "restore|prove|scripts/sessions/gate_restore.py --server $SERVER --cli $CLI --app $BOLTTY_BIN --handover|~60"
     "quiet-server|prove|scripts/sessions/gate_quiet_server.py --server $SERVER|~2"
+    "history-rows|prove|scripts/terminal-pane/gate_history_rows.py --bin $RUN_DIR/bin --old $OLD_265|~15"
+    "driver-pane|prove|scripts/instances/gate_driver_pane.py --app $BOLTTY_BIN --bin $RUN_DIR/bin --old-bin $OLD_265 --manual-ok|~10"
+    "driver-asks|prove|scripts/instances/gate_driver_asks.py --app $BOLTTY_BIN --bin $RUN_DIR/bin --old-bin $OLD_265 --manual-ok|~10"
+    "remote-history|prove|scripts/remote/gate_remote_history.py --app $BOLTTY_BIN --old-server $OLD_265/boltty-server|~10"
+    "hostile-host|prove|scripts/remote/gate_hostile_host.py --app $BOLTTY_BIN|~5"
+    "tab-real-shell|prove|scripts/terminal-pane/gate_tab_real_shell.py --app $BOLTTY_BIN|~3"
     "change-reader|prove|scripts/side-tabs/gate_change_reader.py --app $BOLTTY_BIN|~10"
     "ssh-transport|prove|scripts/remote/gate_ssh_transport.py --server $SERVER --cli $CLI --static $RUN_DIR/static$extra_ssh_transport|~35"
     "remote-window|prove|scripts/remote/gate_remote_window.py --app $BOLTTY_BIN --server $SERVER --cli $CLI|~60"

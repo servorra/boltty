@@ -181,7 +181,7 @@ window that held it, until it claims another group, gets an empty view from `wor
 and its `workspace_set` is refused with the same `not_found`. Its connections stay open. The window groups'
 operations are below.
 
-Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner","handover"],"state_format":7,"image":"1234:1","build":{"version":"2.6.5","executable":"64768:1234567"},"row_delta":true,"rows_formats":["runs"],"pane_changes":true,"pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true,"logo_first":true,"server_stop":true,"client_view":true,"oldest_window":"2.1.0","instance":"main","profile":"full","post_ai":false,"window_groups":true}}`
+Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner","handover"],"state_format":7,"image":"1234:1","build":{"version":"2.6.6","executable":"64768:1234567"},"row_delta":true,"rows_formats":["runs"],"pane_changes":true,"pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true,"logo_first":true,"server_stop":true,"client_view":true,"oldest_window":"2.1.0","instance":"main","profile":"full","post_ai":false,"window_groups":true}}`
 Request: `{"v":3,"id":"1","op":"auth","token":"invalid"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication denied"}}`
 Request: `{"v":3,"id":"1","op":"look_state"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 
@@ -283,6 +283,10 @@ Request: `{"v":3,"id":"1","op":"clipboard_events","tab_id":"t0","write":true,"re
 Request: `{"v":3,"id":"1","op":"clipboard_reply","tab_id":"t0","request_id":1,"data":"d29ybGQ="}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 Request: `{"v":3,"id":"1","op":"history_runs","tab_ids":["t0"]}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 Request: `{"v":3,"id":"1","op":"history_forget","command":"cargo test"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
+Request: `{"v":3,"id":"1","op":"history_saved","before":null}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
+Request: `{"v":3,"id":"1","op":"history_folders","folders":["/tmp"]}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
+Request: `{"v":3,"id":"1","op":"history_count","command":"cargo test"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
+Request: `{"v":3,"id":"1","op":"history_delete","command":"cargo test"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 Request: `{"v":3,"id":"1","op":"server_stop"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 Request: `{"v":3,"id":"1","op":"session_new","name":"work","cwd":"/tmp"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 Request: `{"v":3,"id":"1","op":"session_get","name":"work"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
@@ -346,6 +350,10 @@ Request: `{"v":3,"id":"7","op":"update_server","end_shells":false}` Response: `{
 | notices | Programs' notifications (OSC 9 and OSC 777) numbered after `after`: `notices` as `{seq, tab_id, title, body}` with title and body masked like the screen, and `last`, the newest number; the newest 64 are kept |
 | history_runs | `tab_ids` (at most 4096): the commands that finished in those terminals while this server ran, masked, oldest first, as `runs` of `{tab_id, command, cwd, actor, started_at, exit_code, masked}`, kept in memory (the newest 10,000) also with history off; and `saving`, whether history is saved. The window's history panel lists its own commands from here |
 | history_forget | `command`: the server forgets every kept run of exactly that command (after the history panel deleted it from the file); returns {} |
+| history_saved | `before` (`[started_at, id]`, or null for the newest): one page of the machine's saved history, newest first, masked, as `runs` of `{command, cwd, actor, started_at, exit_code, masked, instance}`, and `next`, the next page's `before`, null after the last (at most 5,000 runs and about 1 MiB of text a page). The history panel of a window on another machine lists these. A file that cannot be read is `history_failed` with the reason |
+| history_folders | `folders` (at most 4096): `repositories`, each folder's repository on the server's machine (its main folder, null outside any), and `home`, the home folder there |
+| history_count | `command`: `runs`, how many saved runs of exactly that command the machine's history file holds |
+| history_delete | `command`: deletes every saved run of exactly that command from the machine's history file, its text overwritten, and forgets the kept ones; `runs` says how many there were |
 | finished_shells | `tab_ids` of terminals whose process, started by the owner, has exited and been read to the end; the window closes their panes. A process an agent started is never listed, so its result stays readable |
 | reset | The window's Reset terminal: modes off, text kept; `clear: true` is Reset and clear (full reset, screen and history emptied); returns {} |
 | permission_get / permission_set | Read/set allow_agent on one terminal |
@@ -419,6 +427,15 @@ is a driver: without the owner token it may make the requests the session comman
 `workspace_set` and agent access. `driven_from` is read for every request, so taking an instance off it ends what an
 open connection may do at once. Only the instance whose live pane the program runs in counts: a program that left its
 pane (after `setsid`, or one whose pane closed) is no driver, and driving does not pass through a second instance.
+
+An instance that is about to serve a driver asks the pane's own server about the program that leads the driver's
+session, as the first line of a connection: `{"v": 3, "id": 1, "op": "pane_program", "pid": 4242, "start": 98765}`, with
+`start` from field 22 of `/proc/PID/stat`. The answer is `{"in_pane": true}` when that server started a live pane with
+exactly that program, else `{"in_pane": false}`, and the connection closes. Every client of the same user is answered,
+and the question takes none of the places for agents. For that, at most 16 connections of programs in panes have their
+first line awaited at once, for 1 s each; any other connection takes a place as usual, and this question is answered
+there with the error `busy`. The instance that asks refuses its driver when it gets no answer within 1 s, `busy`, or
+anything else it does not expect. Only `permission_denied`, which servers before 2.6.6 answer, lets the driver through.
 
 ### Commands from inside a pane
 

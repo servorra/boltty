@@ -535,19 +535,69 @@ pub struct SavedRun {
 /// server has not migrated yet, gets the masked flag from the run-of-stars rule, as the migration would give it.
 /// A file held by another process's lock answers its error ("database is locked") after `wait`.
 pub fn saved_runs(path: &Path, wait: Duration) -> Result<Vec<SavedRun>, String> {
-    if !path.exists() { return Ok(Vec::new()); }
+    let mut runs = read_runs(path, wait, None, usize::MAX, usize::MAX)?.runs;
+    runs.reverse();
+    Ok(runs)
+}
+
+/// Where a page of saved runs ends: its last run's start time and row id.
+pub type Cursor = (i64, i64);
+
+/// Saved runs, newest first, and where the next page starts; None after the last one.
+#[derive(Debug)]
+pub struct Page {
+    pub runs: Vec<SavedRun>,
+    pub next: Option<Cursor>,
+}
+
+/// How many runs a page holds at most.
+const PAGE_RUNS: usize = 5_000;
+/// How many bytes of commands and folders a page holds at most, unless its first run alone is longer.
+const PAGE_BYTES: usize = 1024 * 1024;
+
+/// One page of what [`saved_runs`] reads, newest first: the runs older than `before`, or the newest ones. A window on
+/// another machine reads the whole file this way, so no reply is large however long the history is.
+pub fn saved_page(path: &Path, wait: Duration, before: Option<Cursor>) -> Result<Page, String> {
+    read_runs(path, wait, before, PAGE_RUNS, PAGE_BYTES)
+}
+
+fn read_runs(path: &Path, wait: Duration, before: Option<Cursor>, most: usize, most_bytes: usize) -> Result<Page, String> {
+    let mut page = Page { runs: Vec::new(), next: None };
+    if !path.exists() { return Ok(page); }
     let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)
         .map_err(|e| e.to_string())?;
     connection.busy_timeout(wait).map_err(|e| e.to_string())?;
     let version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0)).map_err(|e| e.to_string())?;
-    if version == 0 { return Ok(Vec::new()); }
+    if version == 0 { return Ok(page); }
     // A newer Boltty's file is read as this build reads its own (never written to); a read that fails says why.
     let masked = if version >= 2 { "masked".to_owned() } else { format!("instr(command, '{OLD_MASK_RUN}') > 0") };
     let instance = if version >= 3 { "instance" } else { "'main'" };
-    let sql = format!("SELECT command, cwd, actor, started_at, exit_code, {masked}, {instance} FROM commands
-        WHERE command IS NOT NULL AND command != '' ORDER BY started_at, id");
+    let older = if before.is_some() { "AND (started_at, id) < (?1, ?2)" } else { "" };
+    let sql = format!("SELECT command, cwd, actor, started_at, exit_code, {masked}, {instance}, id FROM commands
+        WHERE command IS NOT NULL AND command != '' {older} ORDER BY started_at DESC, id DESC");
     let mut statement = connection.prepare(&sql).map_err(|e| e.to_string())?;
-    let rows = statement.query_map([], |row| Ok(SavedRun {
+    let mut rows = match before {
+        Some((at, id)) => statement.query([at, id]),
+        None => statement.query([]),
+    }
+    .map_err(|e| e.to_string())?;
+    let mut last = (0, 0);
+    let mut bytes = 0;
+    while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+        let (run, id) = saved_run(row).map_err(|e| e.to_string())?;
+        bytes += run.command.len() + run.cwd.as_ref().map_or(0, String::len);
+        if page.runs.len() >= most || (bytes > most_bytes && !page.runs.is_empty()) {
+            page.next = Some(last);
+            break;
+        }
+        last = (run.started_at, id);
+        page.runs.push(run);
+    }
+    Ok(page)
+}
+
+fn saved_run(row: &rusqlite::Row<'_>) -> rusqlite::Result<(SavedRun, i64)> {
+    let run = SavedRun {
         command: row.get(0)?,
         cwd: row.get(1)?,
         actor: row.get(2)?,
@@ -555,8 +605,8 @@ pub fn saved_runs(path: &Path, wait: Duration) -> Result<Vec<SavedRun>, String> 
         exit_code: row.get::<_, Option<i64>>(4)?.and_then(|code| i32::try_from(code).ok()),
         masked: row.get::<_, i64>(5)? != 0,
         instance: row.get(6)?,
-    })).map_err(|e| e.to_string())?;
-    rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
+    };
+    Ok((run, row.get(7)?))
 }
 
 /// How `Store::delete_command` deletes: every run with its text overwritten, as Boltty does; or, for the history
@@ -709,6 +759,37 @@ fn row_value(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Pages give every run once, newest first, also where runs share a start time and where a page ends on its size.
+    #[test]
+    fn pages_hold_every_run_once() {
+        let folder = std::env::temp_dir().join(format!("boltty-history-pages-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("history.sqlite3");
+        let _ = std::fs::remove_file(&path);
+        assert!(matches!(open_writer(&path), Ok(Opened::Ready(_))));
+        let file = Connection::open(&path).unwrap();
+        file.execute("INSERT INTO sessions (started_at, host, version) VALUES (1, 'h', 'v')", []).unwrap();
+        for (at, command) in [(1, "one"), (2, "two"), (2, "three"), (2, "four"), (3, "a-long-one")] {
+            file.execute("INSERT INTO commands (session_id, tab_id, started_at, actor, command, complete, output,
+                output_truncated) VALUES (1, 't', ?1, 'you', ?2, 1, '', 0)", params![at, command]).unwrap();
+        }
+        let wait = Duration::from_secs(1);
+        let pages = |most: usize, most_bytes: usize| {
+            let (mut pages, mut before) = (Vec::new(), None);
+            loop {
+                let page = read_runs(&path, wait, before, most, most_bytes).unwrap();
+                pages.push(page.runs.into_iter().map(|run| run.command).collect::<Vec<_>>());
+                before = page.next;
+                if before.is_none() { return pages; }
+            }
+        };
+        assert_eq!(pages(2, 100), [vec!["a-long-one", "four"], vec!["three", "two"], vec!["one"]]);
+        assert_eq!(pages(100, 8), [vec!["a-long-one"], vec!["four"], vec!["three", "two"], vec!["one"]]);
+        let all: Vec<String> = saved_runs(&path, wait).unwrap().into_iter().map(|run| run.command).collect();
+        assert_eq!(all, ["one", "two", "three", "four", "a-long-one"]);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
 
     /// A file of schema 1 (no masked column) gets the column on opening for writing, set by the run-of-stars rule
     /// for the rows it already holds; a reader of an unmigrated file sees the same flags.

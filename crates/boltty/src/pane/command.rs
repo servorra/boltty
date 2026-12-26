@@ -771,8 +771,22 @@ impl TerminalPane {
     /// Tab: asks the pane's shell (fish or bash) for its completions, in the shell's folder and with its program, both
     /// read from the server now; Boltty's own completer answers for the command word and when the shell offers none.
     /// The planted faults turn the shell off (`shell-completion-off`) or the whole of Tab (`tab-completes-nothing`).
+    ///
+    /// Both completers run here, on the shell and folder the server names. In a window for another machine that would
+    /// let the host choose a program and a folder on this computer, so there Tab only says that it does not work (the
+    /// planted fault `remote-tab-asks-local-shell` completes there too).
+    ///
+    /// The shell and the folder are those of the pane's own process, never what a program printed. Two planted faults
+    /// take printed text instead: `tab-uses-reported-folder` the folder last reported with OSC 7, and
+    /// `tab-uses-titled-shell` the program the pane's title names, when it names a shell.
     fn complete_input(&mut self) {
         let faults = self.record.faults();
+        if let Some(host) = self.host.as_ref().filter(|_| !faults.is("remote-tab-asks-local-shell")) {
+            if let Some(input) = self.input.as_mut() {
+                input.model.set_notice(format!("Tab completion doesn't work in a window connected to {host} yet."));
+            }
+            return;
+        }
         if faults.tab_completes_nothing() {
             return;
         }
@@ -789,10 +803,22 @@ impl TerminalPane {
         else {
             return;
         };
-        let shell = info
-            .as_ref()
-            .and_then(|info| info["exe"].as_str())
-            .and_then(|exe| Some((Shell::of(exe)?, PathBuf::from(exe))))
+        let cwd = if faults.is("tab-uses-reported-folder") {
+            self.client
+                .exchange(3, "terminal_cwd", &json!({"tab_id": self.tab}))
+                .ok()
+                .and_then(|reply| reply["cwd"].as_str().map(PathBuf::from))
+                .unwrap_or(cwd)
+        } else {
+            cwd
+        };
+        let named = |field: &str| {
+            let program = info.as_ref()?[field].as_str()?;
+            Some((Shell::of(program)?, PathBuf::from(program)))
+        };
+        let titled = faults.is("tab-uses-titled-shell").then(|| named("title")).flatten();
+        let shell = titled
+            .or_else(|| named("exe"))
             .filter(|_| !faults.shell_completion_off());
         let Some(input) = self.input.as_mut() else {
             return;

@@ -1,13 +1,13 @@
 //! Bounded JSON-lines transport for the local agent protocol.
 use boltty_core::{
     Engine,
-    platform::{self, LocalListener, LocalStream},
+    platform::{self, LocalListener, LocalStream, Seated},
 };
 use serde_json::{Value, json};
 use std::{
     collections::HashSet,
     io::{self, BufRead, BufReader, Write},
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -20,6 +20,9 @@ const MAX_LINE: usize = 1024 * 1024;
 const MAX_IDS: usize = 4096;
 static NEXT_CONNECTION: AtomicU64 = AtomicU64::new(1);
 const MAX_REPLY: usize = 128 * 1024 * 1024;
+/// The most bytes an answer about saved history or a pane's folder may have from a server on another machine. A page of
+/// history holds about 1 MiB of text; the far side is not trusted to keep to that.
+const MAX_FAR_REPLY: usize = 8 * 1024 * 1024;
 /// The most bytes a client id may have (`client` in a v3 `hello`).
 const MAX_CLIENT_ID: usize = 64;
 struct ConnectionGuard { engine: Engine, connection: u64 }
@@ -171,6 +174,9 @@ fn serve_inner(
                     Ok(s) => s,
                     Err(_) => continue,
                 };
+                if boltty_core::faults::pane_look_in_accept() && !platform::owner_eligible(&stream).unwrap_or(false) {
+                    let _ = stream.peek_line(256, ASKING_FOR);
+                }
                 let connection_id = NEXT_CONNECTION.fetch_add(1, Ordering::Relaxed);
                 let token = token.clone();
                 let engine = engine.clone();
@@ -217,6 +223,8 @@ fn serve_inner(
 #[derive(Default)]
 struct Seats {
     agents: std::sync::Mutex<usize>,
+    /// Connections without a seat whose first line is awaited, in case it is the question about a pane's program.
+    asking: std::sync::atomic::AtomicUsize,
 }
 
 /// One agent's seat, given back when the connection ends.
@@ -269,6 +277,10 @@ fn admit(
     let serial = boltty_core::faults::accept_checks_serial().then(|| SERIAL_CHECKS.lock().unwrap());
     // Failure to prove ancestry is a permanent agent classification.
     let eligible = platform::owner_eligible(&stream).unwrap_or(false);
+    // Before anything that may ask another server: two servers that ask each other must both get their answer.
+    if !eligible && answered_without_seat(&stream, &engine, seats) {
+        return;
+    }
     let Ok(peer) = platform::agent_peer(&stream) else {
         let _ = stream.shutdown();
         return;
@@ -290,6 +302,45 @@ fn admit(
         None
     };
     client(stream, engine, stop, token, eligible, peer, connection_id, driver);
+}
+
+/// How many connections of programs in panes may wait at once to ask about a pane's program, and how long each.
+const ASKING: usize = 16;
+const ASKING_FOR: Duration = Duration::from_secs(1);
+
+/// The answer to `pane_program`: whether process `pid` started at `start` is the program one of this server's live
+/// panes was started with. Another server asks it about a program that wants to drive it. Any process of the same user
+/// may ask, as /proc tells it both numbers anyway. None when `request` is another one.
+fn pane_answer(engine: &Engine, request: &Value) -> Option<Value> {
+    if request["v"] != 3 || request["op"] != "pane_program" {
+        return None;
+    }
+    let id = request.get("id").cloned().unwrap_or(Value::Null);
+    let pid = request["pid"].as_i64().and_then(|pid| i32::try_from(pid).ok());
+    Some(match pid.zip(request["start"].as_u64()) {
+        Some((pid, start)) => json!({"id": id, "ok": true, "result": {"in_pane": engine.pane_program(pid, start)}}),
+        None => error(id, "invalid_request", "pane_program takes pid and start"),
+    })
+}
+
+/// Answers that question for a peer that needs an agent's seat (a server started from a pane asks as one), before it
+/// takes the seat, and says whether the connection was for that, and is over. The wait for the first line is bounded
+/// in time and in number. Any other connection goes on as if it had not been looked at: the line is only peeked. A
+/// peer outside every pane is not looked at; its question is answered as its first request.
+fn answered_without_seat(stream: &LocalStream, engine: &Engine, seats: &Seats) -> bool {
+    let before = seats.asking.fetch_add(1, Ordering::AcqRel);
+    let looked_at = before < ASKING || boltty_core::faults::pane_question_unbounded();
+    let line = if looked_at { stream.peek_line(256, ASKING_FOR) } else { None };
+    seats.asking.fetch_sub(1, Ordering::AcqRel);
+    let answer = line
+        .filter(|_| !boltty_core::faults::pane_answer_owner_only())
+        .and_then(|line| pane_answer(engine, &serde_json::from_slice(&line).ok()?));
+    let Some(answer) = answer else { return false };
+    if let Ok(mut stream) = stream.try_clone() {
+        let _ = send(&mut stream, &answer);
+    }
+    let _ = stream.shutdown();
+    true
 }
 
 /// The oldest window this server talks to, in the v3 hello: an older window says it must be updated rather than
@@ -319,7 +370,7 @@ fn client(
     eligible: bool,
     peer: platform::AgentPeer,
     connection_id: u64,
-    driver: Option<String>,
+    mut driver: Option<Driver>,
 ) {
     let connection = connection_id;
     // Saved history names the agent whose input submitted a command line.
@@ -389,25 +440,38 @@ fn client(
         let mut updating = false;
         let response = match serde_json::from_slice::<Value>(&line) {
             Ok(request) => {
+                // A question that comes here from a program in a pane was not looked at before it took its seat: too
+                // many were waiting. It is told so. The refusal below would read as that of a release that does not
+                // know the question, which lets the program it is about through.
+                if !owner && let Some(answer) = pane_answer(&engine, &request) {
+                    let id = answer["id"].clone();
+                    let busy = || error(id, "busy", "too many connections wait to ask about a pane; try again");
+                    let _ = send(reader.get_mut(), &if eligible { answer } else { busy() });
+                    return;
+                }
                 let was_owner = owner;
                 // A program in a pane of an instance this one is driven from: its session commands are served as the
                 // owner's, anything else is refused. `driven_from` is read for every request, so taking an instance
                 // off it ends what an open connection may do at once.
-                driving = !owner && driver.as_deref().is_some_and(|name| engine.drives(name));
-                let as_driver = driving && (boltty_core::faults::driver_gets_owner() || driver_request(&request));
+                driving = !owner && driver.as_ref().is_some_and(|driver| engine.drives(&driver.instance));
+                let seated = driver.as_mut().filter(|_| driving).map_or(Seated::No, Driver::in_pane);
+                let as_driver = seated == Seated::Yes && (boltty_core::faults::driver_gets_owner() || driver_request(&request));
                 // The engine serves this request as the client this connection is (none unless it is the owner).
                 boltty_core::set_request_client((owner || as_driver).then(|| named.as_deref().unwrap_or("")));
                 engine.agent_connection_busy(connection, true);
                 let mut acting = true;
                 let mut response = if driving && !as_driver {
-                    error(
-                        request.get("id").cloned().unwrap_or(Value::Null),
-                        "permission_denied",
-                        &format!(
-                            "a program in a pane of {} may use only session commands here",
-                            driver.as_deref().unwrap_or_default()
+                    let instance = driver.as_ref().map_or("", |driver| driver.instance.as_str());
+                    let why = match seated {
+                        Seated::Yes => format!("a program in a pane of {instance} may use only session commands here"),
+                        Seated::No => {
+                            format!("the program that opened this connection is no longer in a pane of {instance}")
+                        }
+                        Seated::Unanswered => format!(
+                            "the server of {instance} did not answer whether this program is in one of its panes; try again"
                         ),
-                    )
+                    };
+                    error(request.get("id").cloned().unwrap_or(Value::Null), "permission_denied", &why)
                 } else {
                     // A named client's long wait (a window's workspace_wait, up to 30 s) is watched for a hangup: a
                     // window that ends during it leaves at once, so its window group's grace starts then, not when
@@ -527,20 +591,40 @@ fn client(
     }
 }
 
+/// A peer in a live pane of another instance: which one, and its place there (none only under the planted fault
+/// `driver-orphan-allowed`).
+struct Driver {
+    instance: String,
+    /// The socket of that instance's server, asked about the pane's program.
+    socket: PathBuf,
+    seat: Option<platform::PaneSeat>,
+}
+
+impl Driver {
+    /// Whether the program that opened the connection is in its pane now.
+    fn in_pane(&mut self) -> Seated {
+        if boltty_core::faults::driver_orphan_allowed() {
+            return Seated::Yes;
+        }
+        self.seat.as_mut().map_or(Seated::No, |seat| seat.still_there(&self.socket))
+    }
+}
+
 /// The instance whose live pane a peer runs in, when that is another Boltty server beside this one (in the same
 /// folder of sockets), named as `--instance` names it: `main` for `server.sock`, NAME for `instance-NAME.sock`. Such a
 /// peer may drive this server if it lists that instance under `driven_from`. A program that left its pane (an orphan
 /// after setsid, or one whose pane closed) drives nothing.
-fn driver_of(stream: &LocalStream, own: &Path) -> Option<String> {
-    let (socket, in_pane) = platform::server_ancestor_pane(stream).ok()??;
-    if (!in_pane && !boltty_core::faults::driver_orphan_allowed()) || socket == own || socket.parent() != own.parent() {
+fn driver_of(stream: &LocalStream, own: &Path) -> Option<Driver> {
+    let (socket, seat) = platform::server_ancestor_pane(stream).ok()??;
+    if (seat.is_none() && !boltty_core::faults::driver_orphan_allowed()) || socket == own || socket.parent() != own.parent() {
         return None;
     }
     let name = socket.file_name()?.to_str()?;
-    if name == "server.sock" {
-        return Some("main".to_owned());
-    }
-    name.strip_prefix("instance-")?.strip_suffix(".sock").map(str::to_owned)
+    let instance = match name {
+        "server.sock" => "main",
+        _ => name.strip_prefix("instance-")?.strip_suffix(".sock")?,
+    };
+    Some(Driver { instance: instance.to_owned(), socket: socket.clone(), seat })
 }
 
 /// Whether a driver may make `request`: the session commands (new, ls, has, rename, send, capture, wait, detach,

@@ -8,7 +8,7 @@
 //! The room is known only when the row has been laid out, so this side is one canvas that measures its chips, decides
 //! which to draw and places them. Each fact chip is the landmark `input-chip`, index pane place x 4 plus 0 folder,
 //! 1 branch, 2 shell, with its whole label and the label as drawn; one that is not drawn (or that the pane does not
-//! have) is written absent.
+//! have) is written absent. The notice is the landmark `input-notice`, index pane place, with its whole text.
 
 use boltty_state::themes::Colors;
 use gpui::{
@@ -159,6 +159,10 @@ fn arrange(
         .into_iter()
         .map(|e| measure(e, natural, window, cx))
         .collect();
+    if notice.is_none() {
+        facts.record.landmark_absent("input-notice", facts.place);
+    }
+    let said_whole = notice.clone().unwrap_or_default();
     let words = notice.map(|text| {
         let colour = paint(facts.colors.err, 1.0);
         let build = move || {
@@ -273,7 +277,8 @@ fn arrange(
     }
     if let Some((build, width)) = words {
         let left = (bounds.origin.x + bounds.size.width - x).max(px(0.0));
-        let mut element = build().w(width.min(left)).into_any_element();
+        let mark = facts.record.landmark_with_text("input-notice", facts.place, said_whole);
+        let mut element = build().relative().w(width.min(left)).child(mark).into_any_element();
         let measured = element.layout_as_root(natural, window, cx);
         element.prepaint_at(point(x, middle(measured.height)), window, cx);
         placed.push(element);

@@ -22,6 +22,8 @@ description = "Library for writing terminal emulators"
 license = "Apache-2.0"
 
 [features]
+# Planted faults for the gates, chosen with BOLTTY_CONTROL_FAULT. A build without it ignores the variable.
+faults = []
 default = ["serde"]
 serde = [
     "dep:serde",

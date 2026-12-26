@@ -170,6 +170,8 @@ A project is the git work tree of a tab's focused pane's folder, keyed by its to
 
 ## Hierarchy lines (`scripts/side-tabs/gate_hierarchy_files.py`, `gate_hierarchy_side.py`)
 
+- **`input-notice` landmark**: the line that says why the input under a pane did not do something, index the pane's place;
+  `"text"` is the whole line, its box what is drawn of it. Absent while there is none.
 - `files-tree-node`: one landmark per row of the Files tree, `index` in list order, its box the row's. Fields `"id"`
   and `"path"` (the path below the tree's root, "/"-joined), `"parent"` (the holding folder's path, null at the top),
   `"level"` (the depth, 0 at the top), `"folder"` (bool), `"open"` (folders), `"anchor"` (the box a guide starts

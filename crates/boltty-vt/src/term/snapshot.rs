@@ -14,6 +14,7 @@ use std::ops::Range;
 use super::{
     Config, KEYBOARD_MODE_STACK_MAX_DEPTH, TITLE_STACK_MAX_DEPTH, TabStops, Term, TermDamageState, TermMode,
 };
+use crate::faults;
 use crate::grid::Dimensions;
 use crate::grid::snapshot::{
     charset_index_code, restore_charset_index, restore_grid, restore_point, restore_rgb, save_grid,
@@ -120,14 +121,22 @@ impl<T> Term<T> {
     /// that every size, position and stack fits, so the restored terminal cannot index out of bounds.
     pub fn restore(r: &mut Reader<'_>, config: Config, event_proxy: T) -> Result<Term<T>> {
         let is_focused = r.bool()?;
-        let vi_point = restore_point(r)?;
+        let mut vi_point = restore_point(r)?;
         let grid = restore_grid(r)?;
         let inactive_grid = restore_grid(r)?;
         let (lines, columns) = (grid.screen_lines(), grid.columns());
         if inactive_grid.screen_lines() != lines || inactive_grid.columns() != columns {
             return Err(error("the two screens differ in size"));
         }
+        // Builds up to 2.6.5 could leave the vi mode cursor and the scroll region outside the terminal: both are put
+        // inside it. The planted `old-limits-refused` refuses such a state, as those builds do.
+        let refuse = faults::planted("old-limits-refused");
         let history = grid.history_size() as i64;
+        if !refuse {
+            let top = i32::try_from(history).map_or(i32::MIN, |history| -history);
+            vi_point.line = Line(vi_point.line.0.clamp(top, lines as i32 - 1));
+            vi_point.column = vi_point.column.min(Column(columns - 1));
+        }
         if vi_point.column >= Column(columns)
             || i64::from(vi_point.line.0) < -history
             || vi_point.line.0 as i64 >= lines as i64
@@ -141,7 +150,10 @@ impl<T> Term<T> {
         }
         let bits = r.u32()?;
         let mode = TermMode::from_bits(bits).ok_or_else(|| error(format!("{bits:#x} holds unknown modes")))?;
-        let (start, end) = (r.i32()?, r.i32()?);
+        let (mut start, mut end) = (r.i32()?, r.i32()?);
+        if !refuse && (start < 0 || start >= end || end as usize > lines) {
+            (start, end) = (0, lines as i32);
+        }
         if start < 0 || start >= end || end as usize > lines {
             return Err(error("the scroll region lies outside the screen"));
         }
@@ -187,6 +199,7 @@ impl<T> Term<T> {
 mod tests {
     use super::*;
     use crate::event::VoidListener;
+    use crate::index::Point;
     use crate::term::test::TermSize;
     use crate::vte::ansi::Processor;
 
@@ -258,5 +271,51 @@ mod tests {
             let result = Term::restore(&mut Reader::new(&good[..len]), Config::default(), VoidListener);
             assert!(result.is_err(), "length {len}");
         }
+    }
+
+    /// A terminal of 10 lines by 20 columns whose view is scrolled back to the top of its history.
+    fn scrolled_back() -> (Term<VoidListener>, Processor) {
+        let mut term = Term::new(Config::default(), &TermSize::new(20, 10), VoidListener);
+        let mut parser = Processor::new();
+        parser.advance(&mut term, &b"line\r\n".repeat(30));
+        term.scroll_display(crate::grid::Scroll::Top);
+        assert_eq!(term.grid().display_offset(), 21);
+        (term, parser)
+    }
+
+    #[test]
+    fn a_region_below_the_screen_is_ignored() {
+        let (mut term, mut parser) = scrolled_back();
+        parser.advance(&mut term, b"\x1b[2;8r\x1b[30;40r");
+        assert_eq!(term.scroll_region, Line(1)..Line(8));
+        handed_over(&term);
+    }
+
+    #[test]
+    fn scrolling_part_of_the_screen_leaves_the_view() {
+        let (mut term, mut parser) = scrolled_back();
+        parser.advance(&mut term, b"\x1b[4;10r\x1b[10;1H\r\n\r\n");
+        assert_eq!(term.grid().display_offset(), 21);
+        handed_over(&term);
+    }
+
+    #[test]
+    fn the_vi_cursor_stays_inside_when_the_screens_are_swapped() {
+        let (mut term, mut parser) = scrolled_back();
+        parser.advance(&mut term, &b"more\r\n".repeat(20));
+        assert!(term.vi_mode_cursor.point.line < Line(0));
+        parser.advance(&mut term, b"\x1b[?1049h");
+        assert_eq!(term.vi_mode_cursor.point.line, Line(0));
+        handed_over(&term);
+    }
+
+    #[test]
+    fn a_state_past_its_limits_is_put_inside_them() {
+        let (mut term, _) = scrolled_back();
+        term.scroll_region = Line(10)..Line(10);
+        term.vi_mode_cursor.point = Point::new(Line(-90), Column(50));
+        let read = handed_over(&term);
+        assert_eq!(read.scroll_region, Line(0)..Line(10));
+        assert_eq!(read.vi_mode_cursor.point, Point::new(Line(-21), Column(19)));
     }
 }

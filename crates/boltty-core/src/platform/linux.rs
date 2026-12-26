@@ -497,6 +497,40 @@ impl LocalStream {
         }
         Ok(Self(stream, process_identity(cred.pid).ok()))
     }
+    /// The first line the peer sends, its line end included, left in the stream for the next reader. None when no
+    /// whole line of at most `most` bytes came within `limit`, or the peer hung up first.
+    pub fn peek_line(&self, most: usize, limit: Duration) -> Option<Vec<u8>> {
+        let deadline = Instant::now() + limit;
+        let mut line = vec![0u8; most];
+        loop {
+            let left = deadline.checked_duration_since(Instant::now())?;
+            let mut fds = [libc::pollfd { fd: self.0.as_raw_fd(), events: libc::POLLIN, revents: 0 }];
+            // SAFETY: `fds` is a valid array of one pollfd entry whose fd stays open for the call.
+            unsafe { libc::poll(fds.as_mut_ptr(), 1, left.as_millis() as i32 + 1) };
+            // SAFETY: recv writes at most `line.len()` bytes into `line`.
+            let got = unsafe {
+                libc::recv(self.0.as_raw_fd(), line.as_mut_ptr().cast(), most, libc::MSG_PEEK | libc::MSG_DONTWAIT)
+            };
+            match usize::try_from(got) {
+                Ok(0) => return None,
+                Ok(got) => {
+                    if let Some(end) = line[..got].iter().position(|byte| *byte == b'\n') {
+                        line.truncate(end + 1);
+                        return Some(line);
+                    }
+                    if got == most {
+                        return None;
+                    }
+                    // Part of a line: the poll would return at once for it.
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => match io::Error::last_os_error().kind() {
+                    io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted => (),
+                    _ => return None,
+                },
+            }
+        }
+    }
     pub fn try_clone(&self) -> io::Result<Self> {
         self.0.try_clone().map(|stream| Self(stream, self.1))
     }
@@ -808,6 +842,11 @@ impl Process {
         if name.is_empty() || name.len()>256 || name.chars().any(char::is_control){return Err(io::Error::other("foreground program unavailable"));}
         if process_identity(group)?!=identity || unsafe{libc::tcgetpgrp(self.master.as_raw_fd())}!=group{return Err(io::Error::other("foreground process changed"));}
         Ok(name.into())
+    }
+
+    /// Whether the pane was started with process `pid` that started at `start`.
+    pub(crate) fn started_with(&self, pid: i32, start: u64) -> bool {
+        self.identity.is_some_and(|program| (program.pid, program.start) == (pid, start))
     }
 
     /// Every process in this terminal's session besides its shell, read live from /proc: what the window must
@@ -1692,7 +1731,11 @@ fn process_identity(pid: i32) -> io::Result<ProcessIdentity> {
     if pid < 1 {
         return Err(io::Error::other("invalid process identity"));
     }
-    let text = fs::read_to_string(format!("/proc/{pid}/stat"))?;
+    parse_identity(pid, &fs::read_to_string(format!("/proc/{pid}/stat"))?)
+}
+
+/// The identity in `text`, what /proc/PID/stat holds for process `pid`.
+fn parse_identity(pid: i32, text: &str) -> io::Result<ProcessIdentity> {
     // comm may contain spaces, parentheses and newlines. Its closing ')' is
     // the last one; all subsequent stat fields are kernel-formatted numbers.
     let (head, tail) = text
@@ -2356,26 +2399,269 @@ pub fn server_ancestor(stream: &LocalStream) -> io::Result<Option<PathBuf>> {
     Ok(nearest_server(stream).map(|(socket, _)| socket))
 }
 
-/// As [`server_ancestor`], with whether the peer runs in one of that server's live panes: it has a controlling
-/// terminal, and the leader of its session (a pane's shell) is a direct child of that server on the same terminal. A
-/// program that left its pane with `setsid` has no controlling terminal; one whose pane closed is held by the server
-/// or its reaper instead of a pane's shell; both are false. A server found only through its reaper (the server has
-/// ended) has no live panes.
-pub fn server_ancestor_pane(stream: &LocalStream) -> io::Result<Option<(PathBuf, bool)>> {
+/// As [`server_ancestor`], with the peer's place in one of that server's live panes, None when it has none there. A
+/// server found only through its reaper (the server has ended) has no live panes.
+pub fn server_ancestor_pane(stream: &LocalStream) -> io::Result<Option<(PathBuf, Option<PaneSeat>)>> {
     let Some((socket, server)) = nearest_server(stream) else {
         return Ok(None);
     };
-    let Some(peer) = stream.1 else {
-        return Ok(Some((socket, false)));
+    let seat = stream.1.zip(server).and_then(|(peer, server)| PaneSeat::find(peer, server));
+    Ok(Some((socket, seat)))
+}
+
+/// A process's place in a live pane of another session server, read from the kernel alone, so that server needs to
+/// know nothing of it (any version will do).
+///
+/// A process is in a pane when it has the pane's terminal and belongs to the session of the program the pane was
+/// started with. That program leads its session, is a direct child of the server, and the server holds the master side
+/// of its terminal open. A process the server adopted after it left its pane is a child of the server too, but no
+/// master of the server's belongs to a terminal it opened for itself. What cannot be read counts as not in a pane.
+pub struct PaneSeat {
+    peer: ProcessIdentity,
+    /// The pid and start time of the program that leads the process's session.
+    leader: (i32, u64),
+    terminal: i64,
+    server: i32,
+    /// The server's file descriptor of the terminal's master side.
+    master: i32,
+    /// The process ended or left its pane, which is final: the connection may have passed to another one.
+    gone: bool,
+    /// The pane's own server was asked about this place ([`PaneSeat::ask_server`]) and said yes, or is of a release
+    /// that does not know the question.
+    confirmed: bool,
+}
+
+impl PaneSeat {
+    fn find(peer: ProcessIdentity, server: i32) -> Option<Self> {
+        let (now, terminal) = live_process(peer.pid)?;
+        if (now.start, now.session) != (peer.start, peer.session) || terminal == 0 {
+            return None;
+        }
+        if crate::faults::planted("driver-needs-starter") && now.parent == server && now.pid != now.session {
+            return None;
+        }
+        let leads = |pid: i32| {
+            let (leader, its) = live_process(pid)?;
+            (leader.parent == server && leader.pid == leader.session && its == terminal).then_some((pid, leader.start))
+        };
+        let leader = leads(now.session)?;
+        if crate::faults::planted("driver-takes-adopted") {
+            return Some(Self { peer: now, leader, terminal, server, master: -1, gone: false, confirmed: false });
+        }
+        // Terminal numbers are only unique within one devpts mount, and a process can make a mount of its own. A
+        // terminal has one session, so when two children of the server lead one on this number, one of them has such
+        // a terminal, and which one cannot be told.
+        if children_of(server)?.into_iter().any(|pid| pid != now.session && leads(pid).is_some()) {
+            return None;
+        }
+        let master = fs::read_dir(format!("/proc/{server}/fdinfo"))
+            .ok()?
+            .flatten()
+            .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
+            .find(|fd| holds_master(server, *fd, terminal))?;
+        Some(Self { peer: now, leader, terminal, server, master, gone: false, confirmed: false })
+    }
+
+    /// Whether the process is still there and in its pane, asked for every request. The first time, and when the place
+    /// had to be found anew, the pane's own server, listening at `socket`, is asked too, and again for the next request
+    /// while it gives no answer.
+    pub fn still_there(&mut self, socket: &Path) -> Seated {
+        if !self.in_place() {
+            return Seated::No;
+        }
+        if !self.confirmed {
+            match self.ask_server(socket) {
+                Seated::Yes => self.confirmed = true,
+                other => return other,
+            }
+        }
+        Seated::Yes
+    }
+
+    /// What the kernel says of it, reading as little as it can.
+    /// When the pane closes or its first program ends, the kernel takes the terminal from the whole session, which
+    /// the process's own record shows, and the answer is no from then on. While only the server's side cannot be read,
+    /// as for a moment of its update, the answer is no for this request. The planted `driver-pid-only` takes a new process with the same pid for it.
+    fn in_place(&mut self) -> bool {
+        if crate::faults::planted("driver-decided-once") {
+            return true;
+        }
+        if crate::faults::planted("driver-check-scans") {
+            let pids = fs::read_dir("/proc").into_iter().flatten().flatten();
+            for pid in pids.filter_map(|entry| entry.file_name().to_str()?.parse().ok()) {
+                let _ = live_process(pid);
+            }
+        }
+        if self.gone {
+            return false;
+        }
+        let Some((now, terminal)) = live_process(self.peer.pid) else {
+            self.gone = !crate::faults::planted("driver-pid-only");
+            return false;
+        };
+        let same = (now.start, now.session, terminal) == (self.peer.start, self.peer.session, self.terminal);
+        if !same && !crate::faults::planted("driver-pid-only") {
+            self.gone = true;
+            return false;
+        }
+        if same && (self.master < 0 || holds_master(self.server, self.master, terminal)) {
+            return true;
+        }
+        // An update of the server may give the master side another descriptor.
+        let found = Self::find(now, self.server);
+        found.map(|seat| *self = seat).is_some()
+    }
+
+    /// Asks the pane's own server, listening at `socket`, whether the leader of the process's session is a program it
+    /// started a pane with. The kernel alone cannot tell that program from one that left the session, kept the
+    /// terminal open and took it over when that program ended.
+    ///
+    /// No when the server says so, and when another process listens there. Yes also when the server is of a release that
+    /// does not know the question and says that: then the kernel's word stands alone. Anything else, no answer within
+    /// 1 s above all, is none: a program that can keep the server busy must not get in that way.
+    fn ask_server(&self, socket: &Path) -> Seated {
+        if crate::faults::planted("pane-server-not-asked") {
+            return Seated::Yes;
+        }
+        let limit = if crate::faults::planted("pane-answer-awaited") { 60 } else { 1 };
+        match self.ask(socket, Duration::from_secs(limit)) {
+            Ok(Some(true)) => Seated::Yes,
+            Ok(Some(false)) => Seated::No,
+            Ok(None) if !crate::faults::planted("pane-silence-refused") => Seated::Yes,
+            Err(_) if crate::faults::planted("pane-silence-allowed") => Seated::Yes,
+            _ => Seated::Unanswered,
+        }
+    }
+
+    /// The server's answer; None when it does not know the question.
+    fn ask(&self, socket: &Path, limit: Duration) -> io::Result<Option<bool>> {
+        let deadline = Instant::now() + limit;
+        let left = || {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() { Err(io::Error::from(io::ErrorKind::TimedOut)) } else { Ok(left) }
+        };
+        let mut stream = connect_within(socket, limit)?;
+        // The kernel names the process that listens; the listener of a server that ended names nobody.
+        let listener = peer_pid(&stream)?;
+        if listener != self.server && !crate::faults::planted("pane-answer-any-process") {
+            return Ok(Some(false));
+        }
+        let (pid, start) = self.leader;
+        let question = serde_json::json!({"v": 3, "id": "pane", "op": "pane_program", "pid": pid, "start": start});
+        stream.set_write_timeout(Some(left()?))?;
+        stream.write_all(format!("{question}\n").as_bytes())?;
+        let mut answer = Vec::new();
+        while !answer.ends_with(b"\n") {
+            let mut piece = [0; 512];
+            stream.set_read_timeout(Some(left()?))?;
+            match stream.read(&mut piece)? {
+                0 => return Err(io::ErrorKind::UnexpectedEof.into()),
+                got => answer.extend_from_slice(&piece[..got]),
+            }
+            if answer.len() > 4096 {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+        }
+        let answer: serde_json::Value = serde_json::from_slice(&answer)?;
+        // Releases before 2.6.6 refuse every v3 request of a connection that is not the owner's with this code, known
+        // or not. Later ones never answer the question with it, however busy they are.
+        if answer["ok"] == false && answer["error"]["code"] == "permission_denied" {
+            return Ok(None);
+        }
+        answer["result"]["in_pane"].as_bool().map(Some).ok_or_else(|| io::ErrorKind::InvalidData.into())
+    }
+}
+
+/// Whether a process is in its pane ([`PaneSeat::still_there`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Seated {
+    Yes,
+    No,
+    /// The pane's own server gave no answer: refused for this request, asked again for the next.
+    Unanswered,
+}
+
+/// Connects to the socket at `path`, waiting at most `limit` while the listener's queue is full.
+fn connect_within(path: &Path, limit: Duration) -> io::Result<UnixStream> {
+    // SAFETY: socket takes no pointers; the fd it returns is owned here alone.
+    let fd = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0) };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: as above.
+    let stream = unsafe { UnixStream::from_raw_fd(fd) };
+    // On Linux a socket's write timeout bounds its connect too.
+    stream.set_write_timeout(Some(limit))?;
+    // SAFETY: an all-zero sockaddr_un is valid.
+    let mut address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+    address.sun_family = libc::AF_UNIX as libc::sa_family_t;
+    let name = path.as_os_str().as_bytes();
+    if name.len() >= address.sun_path.len() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    for (to, from) in address.sun_path.iter_mut().zip(name) {
+        *to = *from as libc::c_char;
+    }
+    // SAFETY: `address` outlives the call and its length is its size.
+    let done = unsafe {
+        libc::connect(fd, std::ptr::from_ref(&address).cast(), std::mem::size_of_val(&address) as libc::socklen_t)
     };
-    let in_pane = server.is_some_and(|server| {
-        let terminal = controlling_terminal(peer.pid);
-        terminal != 0
-            && process_identity(peer.session).is_ok_and(|leader| {
-                leader.parent == server && leader.pid == leader.session && controlling_terminal(leader.pid) == terminal
-            })
-    });
-    Ok(Some((socket, in_pane)))
+    if done < 0 { Err(io::Error::last_os_error()) } else { Ok(stream) }
+}
+
+/// The pid of the process at the other end of `stream`; for a connection made here, the one that listens.
+fn peer_pid(stream: &UnixStream) -> io::Result<i32> {
+    // SAFETY: an all-zero ucred is valid, and getsockopt writes at most `len` bytes into it.
+    let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
+    let mut len = std::mem::size_of_val(&cred) as libc::socklen_t;
+    let got = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            std::ptr::from_mut(&mut cred).cast(),
+            &mut len,
+        )
+    };
+    if got < 0 { Err(io::Error::last_os_error()) } else { Ok(cred.pid) }
+}
+
+/// Whether descriptor `fd` of process `pid` is the master side of the pseudo-terminal with the device number
+/// `terminal` (`tty_nr` in /proc/PID/stat). The kernel writes `tty-index` for a master side only.
+fn holds_master(pid: i32, fd: i32, terminal: i64) -> bool {
+    // tty_nr holds the major number in bits 8 to 19 and the minor number, a pty's index, in the others.
+    const PTY_SLAVE_MAJOR: i64 = 136;
+    let index = (terminal & 0xff) | ((terminal >> 12) & 0xf_ff00);
+    (terminal >> 8) & 0xfff == PTY_SLAVE_MAJOR
+        && fs::read_to_string(format!("/proc/{pid}/fdinfo/{fd}")).is_ok_and(|info| {
+            let held = info.lines().find_map(|line| line.strip_prefix("tty-index:"));
+            held.and_then(|number| number.trim().parse().ok()) == Some(index)
+        })
+}
+
+/// The direct children of process `pid`, of all its threads. None when the kernel does not list them.
+fn children_of(pid: i32) -> Option<Vec<i32>> {
+    let mut children = Vec::new();
+    for task in fs::read_dir(format!("/proc/{pid}/task")).ok()?.flatten() {
+        match fs::read_to_string(task.path().join("children")) {
+            Ok(text) => children.extend(text.split_whitespace().filter_map(|child| child.parse::<i32>().ok())),
+            // A thread that ended since the listing has no children: they went to another thread.
+            Err(_) if !task.path().exists() => (),
+            Err(_) => return None,
+        }
+    }
+    Some(children)
+}
+
+/// Process `pid` with its controlling terminal (0 for none), from one read; None when it has ended, also while its
+/// parent has not collected it.
+fn live_process(pid: i32) -> Option<(ProcessIdentity, i64)> {
+    let text = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let identity = parse_identity(pid, &text).ok()?;
+    let mut fields = text.rsplit_once(')')?.1.split_whitespace();
+    let state = fields.next()?;
+    let terminal = fields.nth(3)?.parse().ok()?;
+    (!matches!(state, "Z" | "X")).then_some((identity, terminal))
 }
 
 /// The nearest Boltty session server above the peer of `stream`: its socket, and its pid when the server itself was
@@ -2451,14 +2737,6 @@ fn nearest_server(stream: &LocalStream) -> Option<(PathBuf, Option<i32>)> {
         pid = current.parent;
     }
     None
-}
-
-/// The controlling terminal of process `pid` (`tty_nr` in /proc/PID/stat), 0 for none or when it cannot be read.
-fn controlling_terminal(pid: i32) -> i64 {
-    fs::read_to_string(format!("/proc/{pid}/stat"))
-        .ok()
-        .and_then(|stat| stat.rsplit_once(')').and_then(|(_, tail)| tail.split_whitespace().nth(4)?.parse().ok()))
-        .unwrap_or(0)
 }
 
 fn private_directory(path: &Path, create: bool) -> io::Result<File> {
@@ -3081,7 +3359,9 @@ fn identity_cwd(identity: ProcessIdentity) -> Option<String> {
 pub(crate) fn local_osc7_cwd(bytes: &[u8]) -> Option<String> {
     let url = std::str::from_utf8(bytes).ok()?.strip_prefix("file://")?;
     let (host, path) = url.split_once('/')?;
-    if !host.is_empty() && !host.eq_ignore_ascii_case("localhost") {
+    // The planted fault `tab-uses-reported-folder` takes a folder reported for any host.
+    let any_host = crate::faults::planted("tab-uses-reported-folder");
+    if !host.is_empty() && !host.eq_ignore_ascii_case("localhost") && !any_host {
         static HOST: OnceLock<Option<String>> = OnceLock::new();
         let local = HOST.get_or_init(|| {
             let mut bytes = [0u8; 256];
@@ -3254,6 +3534,16 @@ pub fn original_open_files() -> Option<(u64, u64)> {
             ORIGINAL_OPEN_FILES_MAX.load(Ordering::Relaxed),
         )
     })
+}
+
+/// Gives memory the program has freed back to the system. glibc keeps what lies between blocks still in use; musl (the
+/// static build) gives it back by itself.
+pub fn give_back_freed_memory() {
+    #[cfg(target_env = "gnu")]
+    // SAFETY: malloc_trim has no preconditions and takes the allocator's own locks.
+    unsafe {
+        libc::malloc_trim(0);
+    }
 }
 
 /// Restores the original `RLIMIT_NOFILE` inside a forked child before `exec`. Only reads atomics and calls

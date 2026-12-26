@@ -84,7 +84,7 @@ impl MainWindow {
     pub(super) fn changes_body(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let record = self.kit.record().clone();
         let subject = self.changes_subject();
-        let home = boltty_core::platform::home_dir().and_then(|home| home.to_str().map(str::to_owned));
+        let home = self.home_folder();
         let mut message = String::new();
         let mut changes: Option<&Changes> = None;
         match &subject {

@@ -8,18 +8,27 @@
 //! the scope (Everywhere, This folder, This repository), Alt+F hides commands whose last run failed and Alt+A adds the
 //! commands agents ran; all three are kept while the window is open. Shift+Delete twice deletes every saved run of
 //! the chosen command, its text overwritten in the file.
+//!
+//! In a window on another host the saved history is the host's, for reading and deleting: its server reads its file,
+//! looks up its repositories and deletes there. This computer's history file is never opened, not even when the host's
+//! server is too old to give its history or cannot be reached: the panel then says so.
 
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
     rc::Rc,
-    sync::Arc,
-    time::Duration,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
 };
 
-use boltty_core::history::{self, DeleteHow, SavedRun, Store};
+use boltty_core::{
+    CoreError,
+    history::{self, DeleteHow, SavedRun, Store},
+};
 use boltty_state::{
-    history_panel::{self as model, Listing, ListFaults, Query, Scope},
+    history_panel::{self as model, HOST_FOLDER, HostBudget, Listing, ListFaults, Query, Scope},
     keys::Key,
 };
 use gpui::{
@@ -31,6 +40,7 @@ use serde_json::{Map, Value, json};
 use super::{MainWindow, chord_of};
 use crate::{
     control_look::paint,
+    control_record::Faults,
     controls::{Control, Group, Kind},
     icons::Icon,
     popover::{Opener, Placement},
@@ -47,6 +57,15 @@ const FIELD_LABEL: &str = "Search history";
 const SHOWN_ROWS: usize = 12;
 /// How long a read of the history file waits for another process's lock before it gives up.
 const READ_WAIT: Duration = Duration::from_secs(2);
+/// How many folders one question to a host names: at most 4,096 bytes each, they fit in one request.
+const FOLDERS_ASKED: usize = 128;
+/// How long reading a host's saved history may take; what came by then is listed.
+const HOST_TIME: Duration = Duration::from_secs(20);
+/// How many characters of a command a row draws at most, and the preview under the list.
+const ROW_CHARS: usize = 1_000;
+const PREVIEW_CHARS: usize = 4_000;
+/// How many characters of a host's own reason the panel says at most.
+const REASON_CHARS: usize = 200;
 const NOT_SAVED: &str = "History is not saved, so only commands from this window are listed.";
 
 /// What the panel keeps while the window is open, and what it holds while it is open.
@@ -68,18 +87,34 @@ pub(super) struct HistoryPanel {
     loaded: bool,
     /// Which read the panel waits for: a newer one makes an older one's answer stale.
     generation: u64,
+    /// The read under way, while the panel is open: letting go of it stops the read.
+    reading: Option<Reading>,
     /// The selected row: 0 is the newest match, beside the field.
     selected: usize,
     /// The delete question is up, for this many saved runs.
     asking: Option<usize>,
     /// What the last delete said, when it was refused.
     message: Option<String>,
+    /// A question or a delete is with the host's server: Shift+Delete waits for its answer.
+    changing: bool,
+    /// Counts the keys and clicks the panel got, so a question the host answers late is not shown after another key.
+    touched: u64,
     /// Ctrl+A selected the whole search: the next typed text or Backspace replaces it.
     all_selected: bool,
     cached: Option<(CacheKey, Rc<Listing>)>,
     /// The rows recorded in the last frame the panel drew, so a later frame writes those it no longer draws absent.
     recorded: Vec<usize>,
     drawn: bool,
+}
+
+/// A read's stop sign: a read from a host ends at its next page once this is dropped (the panel closed or reads again,
+/// or the window went away).
+struct Reading(Arc<AtomicBool>);
+
+impl Drop for Reading {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
 }
 
 type CacheKey = (u64, String, Scope, bool, bool);
@@ -89,6 +124,72 @@ struct Read {
     runs: Vec<SavedRun>,
     repositories: HashMap<String, Option<String>>,
     note: Option<String>,
+    /// In a remote window, where the pane is on the host.
+    place: Option<Place>,
+}
+
+/// A pane's folder, its repository and the home folder, on the machine that runs the pane.
+#[derive(Default)]
+struct Place {
+    folder: Option<String>,
+    repository: Option<String>,
+    home: Option<String>,
+}
+
+/// Why a host's saved history is not to be had.
+enum Missing {
+    /// Its server is from before the history operations.
+    Older,
+    /// The link is down, or no answer came.
+    Lost,
+    /// The host's server answered why (its file cannot be read, for example).
+    Said(String),
+}
+
+impl From<CoreError> for Missing {
+    fn from(error: CoreError) -> Self {
+        match error.code.as_str() {
+            "unknown_operation" => Self::Older,
+            "history_failed" | "permission_denied" | "invalid_request" => {
+                Self::Said(model::one_line(&model::start_of(&error.message, REASON_CHARS)))
+            }
+            _ => Self::Lost,
+        }
+    }
+}
+
+impl Missing {
+    /// The line under the list.
+    fn note(&self, host: &str) -> String {
+        match self {
+            Self::Older => format!("{host} runs an older Boltty: its saved history can't be shown here."),
+            Self::Lost => format!("{host}'s saved history can't be reached now."),
+            Self::Said(why) => format!("Saved history could not be read: {why}. Showing this window's commands."),
+        }
+    }
+
+    /// What Shift+Delete says.
+    fn refusal(&self, host: &str) -> String {
+        match self {
+            Self::Older => format!("Not deleted: {host} runs an older Boltty."),
+            Self::Lost => format!("Not deleted: {host}'s saved history can't be reached."),
+            Self::Said(why) => format!("Not deleted: {why}."),
+        }
+    }
+}
+
+/// What a background read needs to know.
+struct Ask {
+    client: boltty_api::Client,
+    /// The window's panes, whose commands the server has in memory.
+    tabs: Vec<String>,
+    /// The pane the panel serves.
+    pane: Option<String>,
+    /// The host of a remote window.
+    host: Option<String>,
+    /// Set when nobody waits for the list any more.
+    stopped: Arc<AtomicBool>,
+    faults: Faults,
 }
 
 impl MainWindow {
@@ -113,12 +214,13 @@ impl MainWindow {
             Scope::Everywhere
         });
         state.agents.get_or_insert(faults.history_shows_agents());
-        let folder = request_log::exchange(&self.client, 3, "terminal_cwd", &json!({"tab_id": pane}))
-            .ok()
-            .and_then(|reply| reply["cwd"].as_str().map(str::to_owned));
-        state.repository = folder.as_deref().and_then(model::repository_of);
-        state.folder = folder;
-        state.home = boltty_core::platform::home_dir().map(|home| home.display().to_string());
+        // A remote window asks the host for these with the list, off the drawing thread: the link may be slow or down.
+        let place = if self.remote.is_some() {
+            Place::default()
+        } else {
+            local_place(folder_of(&self.client, pane))
+        };
+        (state.folder, state.repository, state.home) = (place.folder, place.repository, place.home);
         self.popover.open(
             SCREEN,
             Opener::point(point(px(0.0), px(0.0)), pane.to_owned()),
@@ -139,18 +241,17 @@ impl MainWindow {
         self.history.loaded = false;
         self.history.cached = None;
         let generation = self.history.generation;
-        let client = self.client.clone();
-        let tabs: Vec<String> = self.panes.keys().cloned().collect();
-        let twice = self.kit.record().faults().history_counts_twice();
-        if self.kit.record().faults().history_reads_on_draw_thread() {
-            let read = slow_read(&client, &tabs, twice);
+        let ask = self.history_ask();
+        self.history.reading = Some(Reading(ask.stopped.clone()));
+        if ask.faults.history_reads_on_draw_thread() {
+            let read = slow_read(&ask);
             self.history_loaded(generation, read);
             return;
         }
         cx.spawn(async move |this, cx| {
             let read = cx
                 .background_executor()
-                .spawn(async move { read_list(&client, &tabs, twice) })
+                .spawn(async move { read_list(&ask) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.history_loaded(generation, read);
@@ -158,6 +259,17 @@ impl MainWindow {
             });
         })
         .detach();
+    }
+
+    fn history_ask(&self) -> Ask {
+        Ask {
+            client: self.client.clone(),
+            tabs: self.panes.keys().cloned().collect(),
+            pane: self.history.pane.clone(),
+            host: self.remote_host().map(str::to_owned),
+            stopped: Arc::default(),
+            faults: self.kit.record().faults(),
+        }
     }
 
     fn history_loaded(&mut self, generation: u64, read: Read) {
@@ -168,7 +280,11 @@ impl MainWindow {
         state.runs = Arc::new(read.runs);
         state.repositories = Arc::new(read.repositories);
         state.note = read.note;
+        if let Some(place) = read.place {
+            (state.folder, state.repository, state.home) = (place.folder, place.repository, place.home);
+        }
         state.loaded = true;
+        state.reading = None;
         state.cached = None;
     }
 
@@ -177,9 +293,7 @@ impl MainWindow {
         if self.kit.record().faults().history_reads_on_draw_thread() && self.history.loaded {
             // The planted fault reads and rebuilds the whole list on the drawing thread every time it is asked for,
             // which is every frame and every key while the panel is open.
-            let tabs: Vec<String> = self.panes.keys().cloned().collect();
-            let twice = self.kit.record().faults().history_counts_twice();
-            let read = slow_read(&self.client, &tabs, twice);
+            let read = slow_read(&self.history_ask());
             self.history_loaded(self.history.generation, read);
         }
         let state = &self.history;
@@ -215,6 +329,7 @@ impl MainWindow {
 
     /// Every key while the panel has the keyboard is the panel's: none reaches the shell or the window.
     fn history_typed(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.history.touched += 1;
         let Some(chord) = chord_of(&event.keystroke) else {
             // A key the window has no chord for (the space bar among them) types what it types.
             let typed = event.keystroke.key_char.clone().unwrap_or_default();
@@ -321,6 +436,13 @@ impl MainWindow {
             return;
         };
         let command = row.command.clone();
+        if let Some(host) = self.remote_host().map(str::to_owned)
+            && !self.kit.record().faults().is("remote-history-local-delete")
+        {
+            let count = row.count;
+            self.history_delete_on(host, command, count, cx);
+            return;
+        }
         let path = boltty_core::platform::history_path();
         let store = path.as_deref().map(Store::open).transpose();
         let Some(asked) = self.history.asking.take() else {
@@ -352,8 +474,61 @@ impl MainWindow {
         }
     }
 
+    /// Shift+Delete in a remote window: the host's server counts its saved runs of `command`, then deletes them.
+    /// `listed` is how many the list shows, asked about when the host's file holds none. A press while the answer is
+    /// awaited does nothing, so a delete always follows a question that was read.
+    fn history_delete_on(&mut self, host: String, command: String, listed: usize, cx: &mut Context<Self>) {
+        if self.history.changing {
+            return;
+        }
+        let delete = self.history.asking.take().is_some();
+        if self.link_down() {
+            self.history.message = Some(Missing::Lost.refusal(&host));
+            return;
+        }
+        self.history.changing = true;
+        let touched = self.history.touched;
+        let client = self.client.clone();
+        let op = if delete { "history_delete" } else { "history_count" };
+        cx.spawn(async move |this, cx| {
+            let answer = cx
+                .background_executor()
+                .spawn(async move {
+                    let lane = client.fork_owner().map_err(|_| Missing::Lost)?;
+                    let reply = request_log::exchange(&lane, 3, op, &json!({"command": command}))?;
+                    Ok::<_, Missing>(reply["runs"].as_u64().map_or(0, |runs| runs as usize))
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.history.changing = false;
+                let open = this.popover.screen() == Some(SCREEN);
+                match answer {
+                    Ok(_) if delete => {
+                        this.history.selected = 0;
+                        if open {
+                            this.history_read(cx);
+                        }
+                    }
+                    Ok(saved) if open && this.history.touched == touched => {
+                        this.history.asking = Some(if saved > 0 { saved } else { listed });
+                    }
+                    Ok(_) => {}
+                    Err(why) if open => this.history.message = Some(why.refusal(&host)),
+                    // The panel is closed: a delete that failed is still said.
+                    Err(why) if delete => this.notice = Some(why.refusal(&host)),
+                    Err(_) => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// Writes the panel's landmarks absent in a frame where it is not drawn, once after it closes.
     pub(super) fn history_panel_frame(&mut self) {
+        if self.popover.screen() != Some(SCREEN) {
+            self.history.reading = None;
+        }
         if !self.history.drawn || self.popover.screen() == Some(SCREEN) {
             return;
         }
@@ -391,7 +566,7 @@ impl MainWindow {
         // Drawn bottom up: the newest match last, beside the field.
         for &index in shown.iter().rev() {
             let row = &listing.rows[index];
-            let command = model::one_line(&row.command);
+            let command = model::one_line(&model::start_of(&row.command, ROW_CHARS));
             let folder = model::folder_shown(row.latest.cwd.as_deref(), state.home.as_deref());
             let ago = model::ago(now, row.latest.started_at);
             let exit = row.latest.exit_code.map_or_else(|| "-".to_owned(), |code| code.to_string());
@@ -411,6 +586,7 @@ impl MainWindow {
                     this.update(cx, |this, cx| {
                         this.history.selected = index;
                         this.history.asking = None;
+                        this.history.touched += 1;
                         cx.notify();
                     });
                 });
@@ -470,7 +646,7 @@ impl MainWindow {
             if let Some(code) = row.latest.exit_code {
                 last.push_str(&format!(" \u{b7} exit {code}"));
             }
-            format!("{}\n{last}", model::shown_text(&row.command))
+            format!("{}\n{last}", model::shown_text(&model::start_of(&row.command, PREVIEW_CHARS)))
         } else {
             empty.clone().unwrap_or_default()
         };
@@ -573,22 +749,153 @@ impl MainWindow {
     }
 }
 
-/// The panel's list, read off the drawing thread: this window's commands from the server's memory (`tabs` are its
-/// panes), and, while history is saved, the history file's runs, merged so a run in both counts once (`twice`: the
-/// planted fault `history-counts-twice` counts it twice). The repository of every folder is looked up here too.
 /// The planted fault `history-reads-on-draw-thread`'s read: as slow as a large file on a slow disk, so a read on the
 /// drawing thread holds up every frame and key by a fixed 600 ms whatever the list's size.
-fn slow_read(client: &boltty_api::Client, tabs: &[String], twice: bool) -> Read {
+fn slow_read(ask: &Ask) -> Read {
     std::thread::sleep(std::time::Duration::from_millis(600));
-    read_list(client, tabs, twice)
+    read_list(ask)
 }
 
-fn read_list(client: &boltty_api::Client, tabs: &[String], twice: bool) -> Read {
+/// The panel's list, read off the drawing thread: this window's commands from the server's memory, and, while history
+/// is saved, the saved runs, merged so a run in both counts once (the planted fault `history-counts-twice` counts it
+/// twice). The repository of every folder is looked up here too.
+fn read_list(ask: &Ask) -> Read {
+    // The planted fault `remote-history-local-list` reads this computer's file in a remote window too.
+    if let Some(host) = &ask.host
+        && !ask.faults.is("remote-history-local-list")
+    {
+        return read_host(ask, host);
+    }
     // A connection of its own: the window's shared one can be held for up to a second by a long wait for changes.
-    let lane = client.fork_owner().unwrap_or_else(|_| client.clone());
-    let reply = request_log::exchange(&lane, 3, "history_runs", &json!({"tab_ids": tabs})).unwrap_or(Value::Null);
-    let saving = reply["saving"].as_bool().unwrap_or(true);
-    let window: Vec<SavedRun> = reply["runs"]
+    let lane = ask.client.fork_owner().unwrap_or_else(|_| ask.client.clone());
+    let (window, saving) = window_runs(&lane, &ask.tabs).unwrap_or((Vec::new(), true));
+    let (saved, note) = if !saving {
+        (Vec::new(), Some(NOT_SAVED.to_owned()))
+    } else {
+        match local_runs() {
+            Ok(saved) => (saved, None),
+            Err(why) => (
+                Vec::new(),
+                Some(format!("Saved history could not be read: {why}. Showing this window's commands.")),
+            ),
+        }
+    };
+    let runs = model::merge(saved, window, ask.faults.history_counts_twice());
+    let repositories = local_repositories(&folders_of(&runs));
+    Read { runs, repositories, note, place: None }
+}
+
+/// The list of a remote window: the host's saved runs, read by its server, never this computer's file. When the host
+/// cannot give them the note says why, and only what this window's panes ran is listed.
+fn read_host(ask: &Ask, host: &str) -> Read {
+    let mut read = Read { runs: Vec::new(), repositories: HashMap::new(), note: None, place: Some(Place::default()) };
+    if let Err(why) = read_from_host(ask, &mut read) {
+        let silent = match why {
+            Missing::Older => ask.faults.is("remote-history-old-silent"),
+            Missing::Lost => ask.faults.is("remote-history-lost-silent"),
+            Missing::Said(_) => false,
+        };
+        read.note = (!silent).then(|| why.note(host));
+        // The planted fault `remote-history-lost-local` falls back to this computer's file.
+        if matches!(why, Missing::Lost) && ask.faults.is("remote-history-lost-local") {
+            read.runs = local_runs().unwrap_or_default();
+        }
+    }
+    read
+}
+
+/// Fills `read` from the host's server; what it holds when an answer is missing is this window's own. The host decides
+/// what it sends, so the list has a limit in size and in time, and the note says when it was cut there. The planted
+/// fault `remote-history-endless` takes all the host sends, and `remote-history-reads-on` goes on after the panel closed.
+fn read_from_host(ask: &Ask, read: &mut Read) -> Result<(), Missing> {
+    let host = ask.host.as_deref().unwrap_or_default();
+    let endless = ask.faults.is("remote-history-endless");
+    let started = Instant::now();
+    let late = || !endless && started.elapsed() >= HOST_TIME;
+    let stopped = || ask.stopped.load(Ordering::Acquire) && !ask.faults.is("remote-history-reads-on");
+    let mut budget = HostBudget::default();
+    let lane = ask.client.fork_owner().map_err(|_| Missing::Lost)?;
+    let mut place = Place {
+        folder: ask.pane.as_deref().and_then(|pane| folder_of(&lane, pane)).filter(|path| path.len() <= HOST_FOLDER),
+        ..Place::default()
+    };
+    let (sent, saving) = window_runs(&lane, &ask.tabs)?;
+    let mut window = Vec::new();
+    let mut whole = budget.take(sent, &mut window);
+    read.runs = window.clone();
+    read.place = Some(Place { folder: place.folder.clone(), ..Place::default() });
+    if saving {
+        let mut saved = Vec::new();
+        let mut before = Value::Null;
+        loop {
+            let reply = request_log::exchange(&lane, 3, "history_saved", &json!({"before": before}))?;
+            let page = runs_in(&reply);
+            let last = reply["next"].is_null() || reply["next"] == before;
+            // A page with a next one always holds a run, so an empty one would go on for ever.
+            let empty = page.is_empty();
+            if endless {
+                saved.extend(page);
+            } else {
+                let fits = budget.take(page, &mut saved);
+                whole &= fits && (last || !empty);
+            }
+            if last || !endless && (!whole || empty) || stopped() {
+                break;
+            }
+            if late() {
+                whole = false;
+                break;
+            }
+            before = reply["next"].clone();
+        }
+        if !whole {
+            read.note = Some(format!("Only the newest {} commands saved on {host} are listed.", saved.len()));
+        }
+        // The pages came newest first.
+        saved.reverse();
+        read.runs = model::merge(saved, window, ask.faults.history_counts_twice());
+    } else {
+        read.note = Some(NOT_SAVED.to_owned());
+    }
+    let mut folders = folders_of(&read.runs);
+    folders.extend(place.folder.clone());
+    if ask.faults.is("remote-history-local-repository") {
+        read.repositories = local_repositories(&folders);
+    }
+    let folders: Vec<String> = folders.into_iter().collect();
+    for some in folders.chunks(FOLDERS_ASKED) {
+        if stopped() {
+            break;
+        }
+        if late() {
+            let missed = format!("{host} was slow to answer, so This repository may leave out commands.");
+            read.note.get_or_insert(missed);
+            break;
+        }
+        let reply = request_log::exchange(&lane, 3, "history_folders", &json!({"folders": some}))?;
+        place.home = reply["home"].as_str().filter(|path| path.len() <= HOST_FOLDER).map(str::to_owned);
+        if !ask.faults.is("remote-history-local-repository") {
+            // Only what was asked for is kept.
+            for folder in some {
+                let main = reply["repositories"][folder].as_str().filter(|path| path.len() <= HOST_FOLDER);
+                read.repositories.insert(folder.clone(), main.map(str::to_owned));
+            }
+        }
+    }
+    place.repository = place.folder.as_ref().and_then(|folder| read.repositories.get(folder).cloned().flatten());
+    read.place = Some(place);
+    Ok(())
+}
+
+/// The commands that finished in `tabs` while the server ran, and whether it saves history.
+fn window_runs(lane: &boltty_api::Client, tabs: &[String]) -> Result<(Vec<SavedRun>, bool), CoreError> {
+    let reply = request_log::exchange(lane, 3, "history_runs", &json!({"tab_ids": tabs}))?;
+    Ok((runs_in(&reply), reply["saving"].as_bool().unwrap_or(true)))
+}
+
+/// The runs of a history reply, in its order.
+fn runs_in(reply: &Value) -> Vec<SavedRun> {
+    reply["runs"]
         .as_array()
         .into_iter()
         .flatten()
@@ -603,24 +910,32 @@ fn read_list(client: &boltty_api::Client, tabs: &[String], twice: bool) -> Read 
                 instance: run["instance"].as_str().unwrap_or("main").to_owned(),
             })
         })
-        .collect();
-    let (saved, note) = if !saving {
-        (Vec::new(), Some(NOT_SAVED.to_owned()))
-    } else {
-        let path: Option<PathBuf> = boltty_core::platform::history_path();
-        match path.map_or(Ok(Vec::new()), |path| history::saved_runs(&path, READ_WAIT)) {
-            Ok(saved) => (saved, None),
-            Err(error) => (
-                Vec::new(),
-                Some(format!("Saved history could not be read: {error}. Showing this window's commands.")),
-            ),
-        }
-    };
-    let runs = model::merge(saved, window, twice);
-    let folders: HashSet<&str> = runs.iter().filter_map(|run| run.cwd.as_deref()).collect();
-    let repositories = folders
-        .into_iter()
-        .map(|folder| (folder.to_owned(), model::repository_of(folder)))
-        .collect();
-    Read { runs, repositories, note }
+        .collect()
+}
+
+/// This computer's saved runs. Only for a window on this computer's server.
+fn local_runs() -> Result<Vec<SavedRun>, String> {
+    boltty_core::platform::history_path().map_or(Ok(Vec::new()), |path| history::saved_runs(&path, READ_WAIT))
+}
+
+fn folders_of(runs: &[SavedRun]) -> HashSet<String> {
+    runs.iter().filter_map(|run| run.cwd.clone()).collect()
+}
+
+fn local_repositories(folders: &HashSet<String>) -> HashMap<String, Option<String>> {
+    folders.iter().map(|folder| (folder.clone(), model::repository_of(folder))).collect()
+}
+
+fn local_place(folder: Option<String>) -> Place {
+    Place {
+        repository: folder.as_deref().and_then(model::repository_of),
+        folder,
+        home: boltty_core::platform::home_dir().map(|home| home.display().to_string()),
+    }
+}
+
+/// The folder pane `pane` is in, as the server says it.
+fn folder_of(client: &boltty_api::Client, pane: &str) -> Option<String> {
+    let reply = request_log::exchange(client, 3, "terminal_cwd", &json!({"tab_id": pane})).ok()?;
+    reply["cwd"].as_str().map(str::to_owned)
 }

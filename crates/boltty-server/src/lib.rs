@@ -212,6 +212,7 @@ fn run_server_with(
     let monitor_serving = serving.clone();
     let monitor_stop = stop.clone();
     let monitor_engine = engine.0.clone();
+    let mut histories = boltty_core::HistoryMemory::new(engine.0.clone());
     let monitor = thread::spawn(move || {
         while !monitor_stop.load(std::sync::atomic::Ordering::Acquire) {
             if let Some(settings) = &mut settings {
@@ -233,6 +234,7 @@ fn run_server_with(
                     _ => (),
                 }
             }
+            histories.look();
             // What a restart brings back is kept up to date (held while an update ends the shells and while the
             // server stops, when the workspace empties without the user closing anything). After a takeover the
             // first save waits until the server serves, so the first client is not kept waiting behind it.

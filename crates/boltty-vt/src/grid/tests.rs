@@ -1,8 +1,10 @@
+// Modified by the Boltty project; see FORK.md in this crate.
 //! Tests for the Grid.
 
 use super::*;
 
 use crate::term::cell::Cell;
+use crate::vte::ansi::{Color, NamedColor};
 
 impl GridCell for usize {
     fn is_empty(&self) -> bool {
@@ -387,4 +389,89 @@ fn wrap_cell(c: char) -> Cell {
     let mut cell = cell(c);
     cell.flags.insert(Flags::WRAPLINE);
     cell
+}
+
+/// A grid of 2 lines by 6 columns with a history, whose line `text` was written and scrolled into the history.
+fn scrolled(text: &str, end: Cell) -> Grid<Cell> {
+    let mut grid = Grid::<Cell>::new(2, 6, 10);
+    for column in 0..6 {
+        grid[Line(0)][Column(column)] = end.clone();
+    }
+    for (column, c) in text.chars().enumerate() {
+        grid[Line(0)][Column(column)].c = c;
+    }
+    grid.scroll_up(&(Line(0)..Line(2)), 1);
+    grid.trim_history();
+    grid
+}
+
+fn text_of(grid: &Grid<Cell>, line: i32) -> String {
+    (0..grid.columns()).map(|column| grid[Line(line)][Column(column)].c).collect()
+}
+
+#[test]
+fn history_row_stores_its_used_cells() {
+    let grid = scrolled("ab", Cell::default());
+    // a, b and one blank.
+    assert_eq!(grid[Line(-1)].stored().len(), 3);
+    assert_eq!(grid[Line(-1)].len(), 6);
+    assert_eq!(text_of(&grid, -1), "ab    ");
+    assert_eq!(text_of(&grid, 1), "      ");
+}
+
+#[test]
+fn history_row_keeps_colour_to_the_edge() {
+    let red = Cell { bg: Color::Named(NamedColor::Red), ..Cell::default() };
+    let grid = scrolled("ab", red.clone());
+    assert_eq!(grid[Line(-1)].stored().len(), 3);
+    assert_eq!(grid[Line(-1)][Column(5)], red);
+    // The new line is blank in the default colour.
+    assert_eq!(grid[Line(1)][Column(0)], Cell::default());
+    assert_eq!(grid[Line(1)][Column(5)], Cell::default());
+}
+
+#[test]
+fn wrapped_history_row_keeps_its_flag() {
+    let mut grid = Grid::<Cell>::new(2, 6, 10);
+    grid[Line(0)][Column(5)].flags_mut().insert(Flags::WRAPLINE);
+    grid.scroll_up(&(Line(0)..Line(2)), 1);
+    assert_eq!(grid.trim_history(), 0);
+    assert_eq!(grid[Line(-1)].stored().len(), 6);
+    assert!(grid[Line(-1)][Column(5)].flags().contains(Flags::WRAPLINE));
+    assert!(!grid[Line(-1)][Column(4)].flags().contains(Flags::WRAPLINE));
+}
+
+#[test]
+fn write_to_history_row_leaves_the_other_cells() {
+    let mut grid = scrolled("ab", Cell::default());
+    grid[Line(-1)][Column(4)].c = 'x';
+    assert_eq!(text_of(&grid, -1), "ab  x ");
+}
+
+#[test]
+fn trimmed_rows_reflow() {
+    let mut grid = scrolled("abcdef", Cell::default());
+    grid.resize(true, 2, 4);
+    assert_eq!((text_of(&grid, -2), text_of(&grid, -1)), ("abcd".into(), "ef  ".into()));
+    assert_eq!(grid[Line(-1)].stored().len(), 3);
+    grid.resize(true, 2, 8);
+    assert_eq!(text_of(&grid, -1), "abcdef  ");
+}
+
+#[test]
+fn a_flood_leaves_the_newest_rows_full() {
+    let mut grid = Grid::<Cell>::new(2, 6, 20_000);
+    let print = |grid: &mut Grid<Cell>, lines: usize| {
+        for _ in 0..lines {
+            grid[Line(1)][Column(0)].c = 'x';
+            grid.scroll_up(&(Line(0)..Line(2)), 1);
+        }
+    };
+    print(&mut grid, 12_000);
+    // 12,000 lines since the last look: all but the newest 10,000 are trimmed.
+    assert_eq!(grid.trim_history(), 2_000);
+    print(&mut grid, 999);
+    assert_eq!(grid.trim_history(), 10_000);
+    assert_eq!(grid.trim_history(), 999);
+    assert_eq!(grid.trim_history(), 0);
 }

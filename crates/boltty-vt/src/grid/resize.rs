@@ -1,13 +1,34 @@
+// Modified by the Boltty project; see FORK.md in this crate.
 //! Grid resize and reflow.
 
 use std::cmp::{Ordering, max, min};
 use std::mem;
 
+use crate::faults;
 use crate::index::{Boundary, Column, Line};
 use crate::term::cell::{Flags, ResetDiscriminant};
 
 use crate::grid::row::Row;
 use crate::grid::{Dimensions, Grid, GridCell};
+
+/// Adds `row` to `rows`. The row before it is finished then: it gets its new width and is trimmed at once, so the whole
+/// history is never full-width at the same time.
+/// `trimmed` counts the rows trimmed.
+fn push_trimmed<T>(rows: &mut Vec<Row<T>>, row: Row<T>, columns: usize, trimmed: &mut usize)
+where
+    T: GridCell + Default + PartialEq,
+{
+    if let Some(finished) = rows.last_mut() {
+        finished.grow(columns);
+        // The planted `resize-untrimmed` leaves every row at full width.
+        if faults::planted("resize-untrimmed") {
+            finished.fill();
+        } else {
+            *trimmed += usize::from(finished.trim());
+        }
+    }
+    rows.push(row);
+}
 
 impl<T: GridCell + Default + PartialEq> Grid<T> {
     /// Resize the grid's width and/or height.
@@ -109,6 +130,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
 
         let mut reversed: Vec<Row<T>> = Vec::with_capacity(self.raw.len());
         let mut cursor_line_delta = 0;
+        let mut trimmed = 0;
 
         // Remove the linewrap special case, by moving the cursor outside of the grid.
         if self.cursor.input_needs_wrap && reflow {
@@ -123,7 +145,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
             let last_row = match reversed.last_mut() {
                 Some(last_row) if should_reflow(last_row) => last_row,
                 _ => {
-                    reversed.push(row);
+                    push_trimmed(&mut reversed, row, columns, &mut trimmed);
                     continue;
                 },
             };
@@ -206,7 +228,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
                 cell.flags_mut().insert(Flags::WRAPLINE);
             }
 
-            reversed.push(row);
+            push_trimmed(&mut reversed, row, columns, &mut trimmed);
         }
 
         // Make sure we have at least the viewport filled.
@@ -229,13 +251,13 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         // Reverse iterator and fill all rows that are still too short.
         let mut new_raw = Vec::with_capacity(reversed.len());
         for mut row in reversed.drain(..).rev() {
-            if row.len() < columns {
-                row.grow(columns);
-            }
+            row.grow(columns);
             new_raw.push(row);
         }
 
         self.raw.replace_inner(new_raw);
+        self.trimmed += trimmed;
+        self.untrimmed = 0;
 
         // Clamp display offset in case lines above it got merged.
         self.display_offset = min(self.display_offset, self.history_size());
@@ -253,6 +275,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
 
         let mut new_raw = Vec::with_capacity(self.raw.len());
         let mut buffered: Option<Vec<T>> = None;
+        let mut trimmed = 0;
 
         let mut rows = self.raw.take_all();
         for (i, mut row) in rows.drain(..).enumerate().rev() {
@@ -280,7 +303,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
                             Vec::new()
                         } else {
                             // Since it fits, just push the existing line without any reflow.
-                            new_raw.push(row);
+                            push_trimmed(&mut new_raw, row, columns, &mut trimmed);
                             break;
                         }
                     },
@@ -302,7 +325,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
                 if len > 0 && wrapped[len - 1].flags().contains(Flags::LEADING_WIDE_CHAR_SPACER) {
                     if len == 1 {
                         row[Column(columns - 1)].flags_mut().insert(Flags::WRAPLINE);
-                        new_raw.push(row);
+                        push_trimmed(&mut new_raw, row, columns, &mut trimmed);
                         break;
                     } else {
                         // Remove the leading spacer from the end of the wrapped row.
@@ -311,7 +334,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
                     }
                 }
 
-                new_raw.push(row);
+                push_trimmed(&mut new_raw, row, columns, &mut trimmed);
 
                 // Set line as wrapped if cells got removed.
                 if let Some(cell) = new_raw.last_mut().and_then(|r| r.last_mut()) {
@@ -367,6 +390,8 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         let mut reversed: Vec<Row<T>> = new_raw.drain(..).rev().collect();
         reversed.truncate(self.max_scroll_limit + self.lines);
         self.raw.replace_inner(reversed);
+        self.trimmed += trimmed;
+        self.untrimmed = 0;
 
         // Clamp display offset in case some lines went off.
         self.display_offset = min(self.display_offset, self.history_size());

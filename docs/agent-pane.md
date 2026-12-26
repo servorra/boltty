@@ -94,6 +94,7 @@ them. The program sees nothing of it, and no agent can list, read or type into i
 - When the program moves to another folder, the side shell stays where it is and **Sync folder** offers to follow.
 - **Log** is off by default, per pane. On, each finished block is appended, masked, to
   `$XDG_STATE_HOME/boltty/side-shell/<pane>.log` (folder mode 0700, file 0600). Typed keys are never logged.
+  In a window connected to another host this log is written on this computer, not on the host.
 - When the agent or program exits, the drawer stays as its folded strip until **Dismiss**, which ends the side
   shell. Closing
   the pane ends it too. Side commands are not written to saved history, and the side shell is not restored after a

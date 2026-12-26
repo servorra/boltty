@@ -96,6 +96,18 @@ impl Engine {
                 || self.0.1.driven_from.lock().unwrap().iter().any(|name| name == driver))
     }
 
+    /// Whether process `pid`, started at `start` (clock ticks since boot, as /proc/PID/stat has it), is the program
+    /// one of this server's live panes, or a pane's side shell, was started with.
+    pub fn pane_program(&self, pid: i32, start: u64) -> bool {
+        let tabs: Vec<_> = {
+            let state = self.0.0.lock().unwrap();
+            state.tabs.values().chain(state.sides.values()).cloned().collect()
+        };
+        tabs.iter().filter(|tab| !tab.closed.load(Ordering::Acquire)).any(|tab| {
+            tab.process.lock().unwrap().as_ref().is_some_and(|process| process.started_with(pid, start))
+        })
+    }
+
     /// How many non-owner connections this server takes at once: 32 when Full, 8 when Light.
     pub fn agent_connection_limit(&self) -> usize {
         if self.light() && !crate::faults::light_agent_limit_32() {

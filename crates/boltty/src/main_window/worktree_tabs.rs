@@ -162,12 +162,8 @@ pub(super) fn shown(text: &str, raw: bool) -> String {
 }
 
 impl MainWindow {
-    fn home(&self) -> Option<String> {
-        boltty_core::platform::home_dir().and_then(|home| home.to_str().map(str::to_owned))
-    }
-
     fn tilde(&self, path: &Path) -> String {
-        boltty_state::blocks::home_short(&path.to_string_lossy(), self.home().as_deref())
+        boltty_state::blocks::home_short(&path.to_string_lossy(), self.home_folder().as_deref())
     }
 
     fn pane_cwd(&self, pane: &str) -> Option<String> {
@@ -508,9 +504,9 @@ impl MainWindow {
 
     /// A folder field's text as a path: `~/` is the home folder.
     fn folder_path(&self, text: &str) -> PathBuf {
-        match (text.strip_prefix("~/"), self.home()) {
+        match (text.strip_prefix("~/"), self.home_folder()) {
             (Some(rest), Some(home)) => Path::new(&home).join(rest),
-            _ if text == "~" => PathBuf::from(self.home().unwrap_or_default()),
+            _ if text == "~" => PathBuf::from(self.home_folder().unwrap_or_default()),
             _ => PathBuf::from(text),
         }
     }
