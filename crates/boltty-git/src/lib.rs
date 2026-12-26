@@ -9,19 +9,20 @@
 
 pub mod changes;
 mod faults;
+mod memory;
+mod watch;
 pub mod worktrees;
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fmt, fs,
+    os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
 };
 
 use faults::planted;
-use gix::bstr::{BStr, ByteSlice};
-
-/// The most work-tree entries one status walks; a larger tree's untracked and ignored files past it are not listed.
-const MAX_WALK: usize = 200_000;
+use gix::bstr::ByteSlice;
+use memory::{Folders, Rules, Seen, Tracked};
 
 /// What went wrong reading a repository.
 #[derive(Debug)]
@@ -68,6 +69,16 @@ pub struct LineChange {
     pub kind: ChangeKind,
     pub start: usize,
     pub count: usize,
+}
+
+/// What [`Repo::status_with`] remembers of one work tree between reads.
+#[derive(Debug, Default)]
+pub struct StatusMemory {
+    root: PathBuf,
+    tracked: Option<Tracked>,
+    folders: Folders,
+    /// The blob ids of tracked files whose size and time did not settle whether they changed.
+    hashed: HashMap<String, (Seen, gix::ObjectId)>,
 }
 
 /// A git work tree.
@@ -128,157 +139,92 @@ impl Repo {
     /// files in them are, except in an ignored folder: it is listed once as ignored, as git does, and what it holds is
     /// ignored through it and never walked (a build folder can hold hundreds of thousands of files).
     pub fn status(&self) -> Result<Vec<(PathBuf, FileStatus)>, Error> {
+        self.status_with(&mut StatusMemory::default())
+    }
+
+    /// Whether [`Repo::status_with`] would find what it last found with `memory`: nothing happened in the tree since. Ask
+    /// once, before each read.
+    pub fn status_unchanged(&self, memory: &mut StatusMemory) -> bool {
+        memory.root == self.root
+            && memory
+                .folders
+                .unchanged(&self.repo, memory.tracked.as_ref(), status_rules())
+    }
+
+    /// As [`Repo::status`], building on what the last read of the same work tree left in `memory`. In a work tree that is
+    /// the user's home folder, or holds it, only the tracked files are listed.
+    pub fn status_with(
+        &self,
+        memory: &mut StatusMemory,
+    ) -> Result<Vec<(PathBuf, FileStatus)>, Error> {
         if planted("git-runs-config") {
             self.run_git();
         }
-        let index = self
-            .repo
-            .index_or_empty()
-            .map_err(|e| error("reading the index", e))?;
-        let head = self.head_files();
+        if memory.root != self.root {
+            *memory = StatusMemory {
+                root: self.root.clone(),
+                ..StatusMemory::default()
+            };
+        }
+        let tracked = Tracked::load(&self.repo, memory.tracked.take())?;
         let hash = self.repo.object_hash();
+        let ignores_index = planted("status-ignores-index");
         let mut out = Vec::new();
-        let mut tracked = HashSet::new();
-        let mut tracked_dirs = HashSet::new();
-        for entry in index.entries() {
-            let relative = entry.path(&index);
-            let Ok(relative_str) = relative.to_str() else {
+        let old = std::mem::take(&mut memory.hashed);
+        for entry in tracked.index.entries() {
+            let raw = entry.path(&tracked.index);
+            let Ok(relative) = raw.to_str() else {
                 continue;
             };
-            let relative_path = PathBuf::from(relative_str);
-            for dir in relative_path.ancestors().skip(1) {
-                if !tracked_dirs.insert(dir.to_path_buf()) {
-                    break;
-                }
-            }
-            tracked.insert(relative_path.clone());
-            let in_head = head.get(&relative_path);
-            let compare_with = if planted("status-ignores-index") {
-                match in_head {
-                    Some(id) => *id,
-                    None => continue,
-                }
-            } else {
-                entry.id
+            let in_head = tracked.in_head(raw, entry);
+            let compare_with = match in_head {
+                Some(id) if ignores_index => id,
+                None if ignores_index => continue,
+                _ => entry.id,
             };
-            let state =
-                match worktree_state(&self.root.join(&relative_path), entry, compare_with, hash) {
-                    Worktree::Missing => Some(FileStatus::Deleted),
-                    Worktree::Differs => Some(FileStatus::Modified),
-                    Worktree::Same if in_head.is_none() && !planted("status-ignores-index") => {
-                        Some(FileStatus::Added)
-                    }
-                    Worktree::Same => None,
+            let path = self.root.join(relative);
+            let state = match worktree_state(&path, entry, compare_with, |meta| {
+                let seen = Seen::new(meta);
+                let known = old.get(relative).filter(|(was, _)| was.holds(&seen));
+                let id = match known {
+                    Some((_, id)) => *id,
+                    None => file_hash(&path, entry, hash)?,
                 };
+                memory.hashed.insert(relative.to_owned(), (seen, id));
+                Some(id)
+            }) {
+                Worktree::Missing => Some(FileStatus::Deleted),
+                Worktree::Differs => Some(FileStatus::Modified),
+                Worktree::Same if in_head.is_none() && !ignores_index => Some(FileStatus::Added),
+                Worktree::Same => None,
+            };
             if let Some(state) = state {
-                out.push((relative_path, state));
+                out.push((PathBuf::from(relative), state));
             }
         }
-        self.walk_untracked(&index, &tracked, &tracked_dirs, &mut out)?;
-        if !walks_ignored() {
-            out = collapse_ignored(out, &tracked_dirs);
+        if !memory::holds_home(&self.root) {
+            for found in memory
+                .folders
+                .walk(&self.repo, &tracked, &self.root, status_rules())?
+            {
+                if let Ok(path) = String::from_utf8(found.path) {
+                    let status = if found.ignored {
+                        FileStatus::Ignored
+                    } else {
+                        FileStatus::Untracked
+                    };
+                    out.push((PathBuf::from(path), status));
+                }
+            }
         }
+        if !walks_ignored() {
+            out = collapse_ignored(out, |folder| {
+                tracked.has_below(folder.as_os_str().as_bytes())
+            });
+        }
+        memory.tracked = Some(tracked);
         out.sort_by(|a, b| a.0.cmp(&b.0));
         Ok(out)
-    }
-
-    /// The files of the work tree that are not in the index: untracked, or ignored when an ignore rule matches them;
-    /// a matched folder that holds no tracked file is listed itself and not opened.
-    fn walk_untracked(
-        &self,
-        index: &gix::index::State,
-        tracked: &HashSet<PathBuf>,
-        tracked_dirs: &HashSet<PathBuf>,
-        out: &mut Vec<(PathBuf, FileStatus)>,
-    ) -> Result<(), Error> {
-        let mut excludes = self
-            .repo
-            .excludes(
-                index,
-                None,
-                gix::worktree::stack::state::ignore::Source::WorktreeThenIdMappingIfNotSkipped,
-            )
-            .map_err(|e| error("reading the ignore rules", e))?;
-        let mut pending = vec![(PathBuf::new(), false)];
-        let mut walked = 0;
-        while let Some((folder, ignored)) = pending.pop() {
-            let Ok(entries) = fs::read_dir(self.root.join(&folder)) else {
-                continue;
-            };
-            for entry in entries.flatten() {
-                walked += 1;
-                if walked > MAX_WALK {
-                    return Ok(());
-                }
-                let name = entry.file_name();
-                if folder.as_os_str().is_empty() && name == ".git" {
-                    continue;
-                }
-                let relative = folder.join(&name);
-                let Ok(kind) = entry.file_type() else {
-                    continue;
-                };
-                let is_dir = kind.is_dir();
-                if !is_dir && tracked.contains(&relative) {
-                    continue;
-                }
-                let excluded = ignored || {
-                    let Some(text) = relative.to_str() else {
-                        continue;
-                    };
-                    let mode = if is_dir {
-                        gix::index::entry::Mode::DIR
-                    } else {
-                        gix::index::entry::Mode::FILE
-                    };
-                    excludes
-                        .at_entry(BStr::new(text), Some(mode))
-                        .map(|platform| platform.is_excluded())
-                        .unwrap_or(false)
-                };
-                if is_dir {
-                    // A tracked folder is never ignored as a whole: it is walked for what is new in it. An ignored
-                    // one is listed once, unwalked (the planted `status-walks-ignored` lists every file in it).
-                    let whole = excluded && !tracked_dirs.contains(&relative);
-                    if whole && !walks_ignored() {
-                        out.push((relative, FileStatus::Ignored));
-                    } else {
-                        pending.push((relative.clone(), whole));
-                    }
-                } else {
-                    out.push((
-                        relative,
-                        if excluded {
-                            FileStatus::Ignored
-                        } else {
-                            FileStatus::Untracked
-                        },
-                    ));
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// Every file HEAD's tree holds and its blob id.
-    fn head_files(&self) -> HashMap<PathBuf, gix::ObjectId> {
-        let mut files = HashMap::new();
-        let Ok(tree) = self.repo.head_tree() else {
-            return files;
-        };
-        let mut recorder = gix::traverse::tree::Recorder::default();
-        if tree.traverse().breadthfirst(&mut recorder).is_err() {
-            return files;
-        }
-        for entry in recorder.records {
-            if entry.mode.is_tree() {
-                continue;
-            }
-            if let Ok(path) = entry.filepath.to_str() {
-                files.insert(PathBuf::from(path), entry.oid);
-            }
-        }
-        files
     }
 
     /// `path` relative to the root, refusing one outside the work tree.
@@ -322,50 +268,57 @@ enum Worktree {
     Same,
 }
 
-/// The work tree's file against the blob `id`: by size and modification time when they match the index's record,
-/// else by hashing its raw bytes (a symbolic link's target for a link).
+/// The work tree's file against the blob `id`: by size and modification time when they match the index's record, else
+/// by the id its raw bytes give (a symbolic link's target for a link), which `hash_of` works out or remembers.
 fn worktree_state(
     path: &Path,
     entry: &gix::index::Entry,
     id: gix::ObjectId,
-    hash: gix::hash::Kind,
+    hash_of: impl FnOnce(&fs::Metadata) -> Option<gix::ObjectId>,
 ) -> Worktree {
     let Ok(meta) = fs::symlink_metadata(path) else {
         return Worktree::Missing;
     };
-    let bytes = if entry.mode == gix::index::entry::Mode::SYMLINK {
+    if entry.mode == gix::index::entry::Mode::SYMLINK {
         if !meta.file_type().is_symlink() {
             return Worktree::Differs;
-        }
-        match fs::read_link(path) {
-            Ok(target) => target.into_os_string().into_encoded_bytes(),
-            Err(_) => return Worktree::Missing,
         }
     } else {
         if !meta.is_file() {
             return Worktree::Missing;
         }
         if id == entry.id && !planted("status-ignores-index") {
-            use std::os::unix::fs::MetadataExt;
             let size = u32::try_from(meta.len()).unwrap_or(u32::MAX);
-            let same_time = u32::try_from(meta.mtime()).ok() == Some(entry.stat.mtime.secs)
-                && u32::try_from(meta.mtime_nsec()).ok() == Some(entry.stat.mtime.nsecs);
             if size != entry.stat.size && entry.stat.size != 0 {
                 return Worktree::Differs;
             }
-            if same_time && size == entry.stat.size {
+            if memory::same_stat(&meta, entry) {
                 return Worktree::Same;
             }
         }
-        match fs::read(path) {
-            Ok(bytes) => bytes,
-            Err(_) => return Worktree::Missing,
-        }
-    };
-    match gix::objs::compute_hash(hash, gix::objs::Kind::Blob, &bytes) {
-        Ok(found) if found == id => Worktree::Same,
-        _ => Worktree::Differs,
     }
+    match hash_of(&meta) {
+        Some(found) if found == id => Worktree::Same,
+        Some(_) => Worktree::Differs,
+        None => Worktree::Missing,
+    }
+}
+
+/// The blob id of the raw bytes at `path` (a symbolic link's target for a link); None when they cannot be read.
+fn file_hash(
+    path: &Path,
+    entry: &gix::index::Entry,
+    hash: gix::hash::Kind,
+) -> Option<gix::ObjectId> {
+    let bytes = if entry.mode == gix::index::entry::Mode::SYMLINK {
+        fs::read_link(path)
+            .ok()?
+            .into_os_string()
+            .into_encoded_bytes()
+    } else {
+        fs::read(path).ok()?
+    };
+    gix::objs::compute_hash(hash, gix::objs::Kind::Blob, &bytes).ok()
 }
 
 /// The buffer's lines against HEAD's, as the gutter marks them, in order. Lines end at LF; a CR before it is part
@@ -529,10 +482,10 @@ fn common_lines(old: &[&[u8]], new: &[&[u8]]) -> Vec<(usize, usize)> {
 /// tracked file and nothing but ignored entries becomes one `Ignored` entry, the outermost such folder.
 fn collapse_ignored(
     listed: Vec<(PathBuf, FileStatus)>,
-    tracked_dirs: &HashSet<PathBuf>,
+    holds_tracked: impl Fn(&Path) -> bool,
 ) -> Vec<(PathBuf, FileStatus)> {
     // Folders that cannot be folded: those holding a tracked file, and those above anything not ignored.
-    let mut kept: HashSet<&Path> = tracked_dirs.iter().map(PathBuf::as_path).collect();
+    let mut kept: HashSet<&Path> = HashSet::new();
     for (path, status) in &listed {
         if *status != FileStatus::Ignored {
             kept.extend(path.ancestors().skip(1));
@@ -542,13 +495,23 @@ fn collapse_ignored(
     for (path, status) in &listed {
         let target = if *status == FileStatus::Ignored {
             let outer: Vec<&Path> = path.ancestors().skip(1).filter(|folder| !folder.as_os_str().is_empty()).collect();
-            outer.into_iter().rev().find(|folder| !kept.contains(folder)).unwrap_or(path)
+            outer.into_iter().rev().find(|folder| !kept.contains(folder) && !holds_tracked(folder)).unwrap_or(path)
         } else {
             path
         };
         folded.insert(target.to_path_buf(), *status);
     }
     folded.into_iter().collect()
+}
+
+/// What the Files tree marks: ignored entries too, and the files of repositories inside this one.
+fn status_rules() -> Rules {
+    Rules {
+        global_ignores: false,
+        skip_nested: false,
+        report_ignored: true,
+        walk_ignored: walks_ignored(),
+    }
 }
 
 /// Whether an ignored folder is walked file by file: the planted `status-walks-ignored`, or the window's

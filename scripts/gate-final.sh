@@ -172,6 +172,8 @@ STEPS=(
     "sessions-p2b|prove|scripts/sessions/gate_sessions_p2b.py --app $BOLTTY_BIN --server $SERVER --cli $CLI|~40"
     "handover|prove|scripts/sessions/gate_handover.py --app $BOLTTY_BIN --server $SERVER --cli $CLI --manual-ok --limits$extra_handover|~55"
     "restore|prove|scripts/sessions/gate_restore.py --server $SERVER --cli $CLI --app $BOLTTY_BIN --handover|~60"
+    "quiet-server|prove|scripts/sessions/gate_quiet_server.py --server $SERVER|~2"
+    "change-reader|prove|scripts/side-tabs/gate_change_reader.py --app $BOLTTY_BIN|~10"
     "ssh-transport|prove|scripts/remote/gate_ssh_transport.py --server $SERVER --cli $CLI --static $RUN_DIR/static$extra_ssh_transport|~35"
     "remote-window|prove|scripts/remote/gate_remote_window.py --app $BOLTTY_BIN --server $SERVER --cli $CLI|~60"
     # A defect gate (T0 to T3) with no planted faults: a plain good run, which takes the gate lock itself.

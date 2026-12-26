@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gates D1 to D18: a pane's uncommitted changes (mockups/pane-diff-and-rename.html, "Rules: a pane's changes"; Y113 A).
+"""Gates D1 to D19: a pane's uncommitted changes (mockups/pane-diff-and-rename.html, "Rules: a pane's changes"; Y113 A).
 
 Usage: gate_change_counts.py [--app PATH] [--only D1,D2,...] [--fault NAME] [--keep]
 
@@ -93,6 +93,11 @@ Expected results, fixed before the run (a count shows within 3 s of a change on 
                  with at least 8 px free on each side (the mockup's .tools-foot), centred within 2 px; each label is
                  whole, with at least 6 px of its segment free on each side of its text. (The mockup pads a segment
                  by 8 in a 260 panel; in the rulebook's 236 column four such segments do not fit, so 6 is the floor.)
+  D19 switched   an open window with tabs in ~/HIH/repo (its input shown) and ~/HIH/repo-wt (less running), nothing
+                 clicked or typed after each change of the settings file: change_counts false takes the counts off
+                 both rows and the chip within 3 s, true brings "+11 −8", "+1" and "8 files +11 −8" back within 3 s;
+                 with the less tab shown the same holds for its status count "+1". (2.6.4 fails it: its rows keep
+                 their counts.)
 
 Prints one "PASS Dn name" or "FAIL Dn name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults
 (BOLTTY_CONTROL_FAULT), each must fail exactly its check:
@@ -102,12 +107,14 @@ Prints one "PASS Dn name" or "FAIL Dn name: why" line per check, then PASS (exit
   broken-keeps-old-count D13   raw-file-names D14      run-repo-programs D15   read-on-draw-thread D16
   change-rows-short D17 (the rows keep 28 px, their two lines running into the next)
   tool-tabs-wide D18 (the switcher is wider than the panel allows)
+  counts-switch-unseen D19 (the side tabs are not drawn again when the counts are switched)
 A known weak plant (measured 2026-12-15 on the workstation; it passes its check while planted):
   blank-while-reading D8: blanks the tree's count when a read starts but asks for no frame, and a small tree's read
       ends within the same frame, so the blank is almost never drawn while D8 samples.
 """
 
 import hashlib
+import json
 import os
 import random
 import shutil
@@ -194,6 +201,7 @@ NAMES = {
             "huge",
             "rows",
             "tool-tabs",
+            "switched",
         ],
         start=1,
     )
@@ -218,6 +226,7 @@ FAULTS = {
     "read-on-draw-thread": "D16",
     "change-rows-short": "D17",
     "tool-tabs-wide": "D18",
+    "counts-switch-unseen": "D19",
 }
 results = {}
 
@@ -1479,6 +1488,31 @@ def d17_d18():
             check(number, not wrong[number], "; ".join(wrong[number][:8]))
 
 
+def d19(s):
+    wrong = []
+    s.tabs(["repo", "repo-wt"])
+    s.win.send(1, "less wt-new.txt\n")
+    path = Path(s.win.config_path)
+    settings = json.loads(path.read_text(encoding="utf-8"))
+
+    # By the tab in front: both rows, and the count of the pane in front, on its chip or in the status line.
+    chip, status = s.chip, lambda: (s.line("status-changes") or {}).get("text")
+    for tab, place, text in ((0, chip, f"8 files {REPO_COUNT}"), (1, status, "+1")):
+
+        def shown(place=place):
+            return s.count(0) or "", s.count(1) or "", place()
+
+        on = (REPO_COUNT, "+1", text)
+        s.focus(tab)
+        if not wait(lambda on=on, shown=shown: shown() == on, SEEN + 2):
+            wrong.append(f"tab {tab} in front, at first: {shown()}, want {on}")
+        for setting, want in ((False, ("", "", None)), (True, on)):
+            save(path, json.dumps({**settings, "change_counts": setting}))
+            if not wait(lambda want=want, shown=shown: shown() == want, SEEN):
+                wrong.append(f"tab {tab} in front, change_counts {setting}: {shown()}, want {want}")
+    check("D19", not wrong, "; ".join(wrong))
+
+
 def main():
     if FAULT and FAULT not in FAULTS:
         print(f"FAIL: unknown fault {FAULT!r}; the faults are {', '.join(FAULTS)}")
@@ -1499,6 +1533,7 @@ def main():
         d12()
     if {"D17", "D18"} & set(chosen()):
         d17_d18()
+    with_counts(["D19"], make_repo, lambda s, numbers: guarded("D19", numbers, d19, s))
     for number in chosen():
         check(number, False, "not run")
     passed = all(results.get(n) for n in chosen())

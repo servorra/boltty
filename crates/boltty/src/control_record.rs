@@ -1106,6 +1106,10 @@ pub enum Faults {
     CloseWaitsForLinks,
     /// A slow change-count tree waits only the minimum interval instead of backing off.
     SlowTreeNoWait,
+    /// Each change-count read runs on whichever background thread is free instead of the one thread it has.
+    ReadsOnWorkers,
+    /// The side tabs are not told when the change counts are switched on or off in an open window.
+    CountsSwitchUnseen,
     /// Change-count totals walk the file list on every call and drop replaced lists on the window's thread.
     TotalsEveryFrame,
     /// Keeps the default open-files soft limit instead of raising it at start.
@@ -2039,6 +2043,8 @@ impl Faults {
             "duration-bare" => Self::DurationBare,
             "close-waits-for-links" => Self::CloseWaitsForLinks,
             "slow-tree-no-wait" => Self::SlowTreeNoWait,
+            "reads-on-workers" => Self::ReadsOnWorkers,
+            "counts-switch-unseen" => Self::CountsSwitchUnseen,
             "totals-every-frame" => Self::TotalsEveryFrame,
             "open-files-default" => Self::OpenFilesDefault,
             "plates-shared" => Self::PlatesShared,

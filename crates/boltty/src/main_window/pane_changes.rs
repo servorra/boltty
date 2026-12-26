@@ -3,7 +3,7 @@
 //!
 //! Only the trees something on screen shows are read: the tabs whose rows are drawn, and the active tab. A tree is
 //! read on a thread of its own at most once every two seconds, backing off up to sixty seconds after a slow read, one
-//! at a time, so a huge tree never holds a frame back; while a read is under way the last count stays. Totals are
+//! at a time, so a huge tree never holds a frame back, and a read looks again only at what changed; while a read is under way the last count stays. Totals are
 //! worked out on the reader thread, and replaced lists are dropped there too.
 
 use std::{
@@ -83,6 +83,11 @@ impl Counts {
 
     pub(super) fn revision(&self) -> u64 {
         self.rev
+    }
+
+    /// What shows of the counts changed for a reason other than a read.
+    pub(super) fn touch(&mut self) {
+        self.rev = self.rev.wrapping_add(1);
     }
 }
 
@@ -273,7 +278,6 @@ impl MainWindow {
         if faults.read_on_draw_thread() {
             let started = Instant::now();
             let result = boltty_git::changes::read(&top)
-                .map(|found| found.map(Arc::new))
                 .map_err(|error| error.to_string());
             let took = started.elapsed();
             log_read_end(&top, took);

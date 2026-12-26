@@ -8,7 +8,7 @@ Prints "PASS <check> <name>" or "FAIL <check> <name>: why" per check, then PASS 
 
 Two parts:
   core    crates/boltty-git/tests/git_gate.rs (its module comment holds the crate's contract and the expected
-          values), each test in a process of its own, built with `cargo test --release -j 8` into the repository's
+          values), each test in a process of its own, built with `cargo test --release -j 4` into the repository's
           target/ under the build lock. While the crate does not exist or does not compile against the tests, the
           checks that need it fail with cargo's first error.
   window  boltty (--app, else $BOLTTY_BIN, else target/release/boltty, built with control-faults) on
@@ -178,7 +178,7 @@ def core(corpora):
     if FAULT and FAULT != "gix-network":
         features = ["--features", "faults"]
         env["BOLTTY_CONTROL_FAULT"] = FAULT
-    base = ["cargo", "test", "--release", "-p", "boltty-git", "--test", "git_gate", *features, "-j", "8"]
+    base = ["cargo", "test", "--release", "-p", "boltty-git", "--test", "git_gate", *features, "-j", "4"]
     built = subprocess.run(["flock", LOCK, *base, "--no-run"], cwd=REPO, env=env, capture_output=True, text=True)
     if built.returncode:
         why = f"boltty-git's tests do not build: {first_error(built.stderr)}"

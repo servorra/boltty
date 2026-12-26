@@ -45,6 +45,7 @@ mod grid_element;
 mod icons;
 mod images;
 mod keys;
+mod lane;
 mod link;
 mod main_window;
 // The switch uses part of the motion kit; menus, dialogs, folds, the caret and scrolling use the rest.

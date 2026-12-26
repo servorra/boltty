@@ -12,6 +12,7 @@
 scripts/terminal-pane/gate_cpu.py # server and window CPU ticks per load, A2/A3 limits, and 0.2 to 0.5 s request timings
 scripts/terminal-pane/gate_pane_changes.py # W3/W8 server CPU ticks over 10 s, W7 a snapshot within 300 ms
 scripts/sessions/gate_sessions_p1.py # N12 server CPU ticks per s, X5 every owner echo within 20 ms
+scripts/sessions/gate_quiet_server.py # S1 server CPU ticks over 20 s
 scripts/terminal-pane/speed.py # key-to-paint p50/p99, idle draws and cat time against the baseline
 scripts/terminal-pane/speed.sh # runs speed.py
 scripts/gate-floating.sh # runs speed.py --scene palette and judges it against the baseline
@@ -62,6 +63,7 @@ scripts/gate-m12-calm.py # 0 idle frames
 scripts/gate-m12-calm.sh # runs gate-m12-calm.py, gate-m12-idle.py and check-settings-clicks.py
 scripts/gate-m12-idle.py # 0 idle frames in 2 s, 1 to 3 frames after a key
 scripts/help-window/gate_help_window.py # H14 0 idle frames in 2 s, hover frames counted in 0.4 s
+scripts/side-tabs/gate_change_reader.py # M1 resident memory and M2 processor time of a quiet window
 scripts/side-tabs/gate_change_counts_load.py # CL4 compares key-frame draw times against a clean baseline
 scripts/side-tabs/gate_side_frames.py # G1 to G5 measure frame rates, layout nodes and draw times at 70 panes
 

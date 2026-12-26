@@ -253,7 +253,7 @@ pub fn has_changes(folder: &Path) -> Result<bool, Error> {
     if !staged_only && head.keys().any(|path| !tracked.contains(path)) {
         return Ok(true);
     }
-    let mut excludes = excludes_for(&repo, &index)?;
+    let mut excludes = excludes_for(&repo, &index, true)?;
     let mut pending = vec![Vec::<u8>::new()];
     while let Some(dir) = pending.pop() {
         let Ok(entries) = fs::read_dir(folder.join(std::ffi::OsStr::from_bytes(&dir))) else {
@@ -316,7 +316,7 @@ pub fn ignored_items(folder: &Path) -> Result<Vec<IgnoredItem>, Error> {
         }
         tracked.insert(path);
     }
-    let mut excludes = excludes_for(&repo, &index)?;
+    let mut excludes = excludes_for(&repo, &index, true)?;
     let mut items = Vec::new();
     let mut pending = vec![Vec::<u8>::new()];
     while let Some(dir) = pending.pop() {
@@ -421,20 +421,21 @@ fn size_of(path: &Path) -> (u64, bool) {
 
 /// Every file HEAD's tree holds and its blob id, by its raw path.
 pub(crate) fn head_files(repo: &gix::Repository) -> HashMap<Vec<u8>, gix::ObjectId> {
+    head_map(repo).unwrap_or_default()
+}
+
+/// As [`head_files`]; None when HEAD has no tree or it could not be read whole.
+pub(crate) fn head_map(repo: &gix::Repository) -> Option<HashMap<Vec<u8>, gix::ObjectId>> {
     let mut files = HashMap::new();
-    let Ok(tree) = repo.head_tree() else {
-        return files;
-    };
+    let tree = repo.head_tree().ok()?;
     let mut recorder = gix::traverse::tree::Recorder::default();
-    if tree.traverse().breadthfirst(&mut recorder).is_err() {
-        return files;
-    }
+    tree.traverse().breadthfirst(&mut recorder).ok()?;
     for entry in recorder.records {
         if !entry.mode.is_tree() {
             files.insert(entry.filepath.to_vec(), entry.oid);
         }
     }
-    files
+    Some(files)
 }
 
 /// Whether the file at `path` holds what the index entry records: by size and modification time when both match,
@@ -471,13 +472,15 @@ pub(crate) fn same_as_index(path: &Path, entry: &gix::index::Entry, hash: gix::h
 }
 
 /// The ignore rules of `repo`'s work tree: its `.gitignore` files and `info/exclude` (gix reads those), and the
-/// user's global ignore file, read here as a file because the repository is opened without global configuration.
+/// user's global ignore file with `global`, read here as a file because the repository is opened without global configuration.
 pub(crate) fn excludes_for<'repo>(
     repo: &'repo gix::Repository,
     index: &gix::index::State,
+    global: bool,
 ) -> Result<gix::AttributeStack<'repo>, Error> {
     let mut overrides = gix::ignore::Search::default();
-    if !planted("exclude-file-unread")
+    if global
+        && !planted("exclude-file-unread")
         && let Some(global) = global_ignore_file()
         && let Ok(bytes) = fs::read(&global)
     {
@@ -516,7 +519,7 @@ pub(crate) fn is_excluded(
 
 /// The user's global ignore file: `core.excludesFile` from the global configuration files, else
 /// `$XDG_CONFIG_HOME/git/ignore` (or `~/.config/git/ignore`).
-fn global_ignore_file() -> Option<PathBuf> {
+pub(crate) fn global_ignore_file() -> Option<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let xdg = std::env::var_os("XDG_CONFIG_HOME")
         .filter(|value| !value.is_empty())

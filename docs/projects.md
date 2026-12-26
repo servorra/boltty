@@ -18,7 +18,7 @@ With grouping on, each project has a header that folds or opens in place. Any nu
 
 The header's label is the folder name. Where two projects share that name, parent folders are added until the labels differ. Folder names are escaped before they are drawn.
 
-**Change counts** is on by default (`change_counts`). A side tab then shows how many lines the folder's work tree has added and removed since the last commit. The input can show the same counts as a chip, for example `8 files +11 −8`. Boltty reads the repository's files itself and does not run `git`.
+**Change counts** is on by default (`change_counts`). A side tab then shows how many lines the folder's work tree has added and removed since the last commit. The input can show the same counts as a chip, for example `8 files +11 −8`. Boltty reads the repository's files itself and does not run `git`. It looks again when something in the folder changed. If your home folder is itself a repository, only the files that repository tracks count there.
 
 ## Hierarchy lines
 

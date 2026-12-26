@@ -188,8 +188,16 @@ impl Engine {
     /// How many rows pane `tab_id`'s history holds now: fewer than before means it was cleared.
     pub fn history_size(&self, tab_id: &str) -> Result<usize, CoreError> {
         let tab = self.tab(tab_id, true)?;
-        let (history, ..) = tab.terminal.lock().unwrap().text_context();
-        Ok(history)
+        let terminal = tab.terminal.lock().unwrap();
+        // The planted `history-size-from-text` copies the whole history as text to count its rows.
+        if crate::faults::planted("history-size-from-text") {
+            return Ok(terminal.text_context().0);
+        }
+        // The planted `history-size-stuck` never sees the history shrink.
+        if crate::faults::planted("history-size-stuck") {
+            return Ok(0);
+        }
+        Ok(terminal.history_size())
     }
 
     /// When pane `tab_id` last had output.

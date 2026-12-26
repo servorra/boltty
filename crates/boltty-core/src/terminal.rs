@@ -852,6 +852,14 @@ impl Terminal {
             })
             .collect()
     }
+    /// How many rows the history holds, without copying any.
+    pub(crate) fn history_size(&self) -> usize {
+        self.term.grid().history_size()
+    }
+    /// How many rows the view is scrolled back into the history.
+    pub(crate) fn display_offset(&self) -> usize {
+        self.term.grid().display_offset()
+    }
     /// True means this row continues into the next without a newline.
     /// Callers masking logical text must join these rows before matching.
     /// Full raw-grid logical context; keep padding until masking has decided

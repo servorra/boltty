@@ -1,0 +1,607 @@
+# What a memory of earlier reads can get wrong: one row for each way a work tree changes.
+#
+# Each row starts from `reset` in change-memory.sh (4 files, +31 -1), runs its `before` (when it has one), is read,
+# runs its `step` in the repository's top folder, and is read again with the memory of the first read. The second
+# read must find exactly the row's `file` lines, in this order (byte order of the paths):
+#   file STATUS PATH ADDED REMOVED     or     file STATUS PATH binary
+# STATUS is M changed, A added to the index, D deleted, U untracked. `was FILES ADDED REMOVED` is what the first read
+# finds when that is not 4 31 1. A row marked `here` differs from what `git` itself reports, on purpose: the reader
+# before the memory showed this, and what shows does not change. `wt ADDED REMOVED` is what the repository's worktree
+# shows after the step, when the row is about it (`wt-was` before it). `late SECONDS` marks a change that no watch on
+# the work tree's folders is told of: it shows with the next full look, once a minute, so within SECONDS and not at once.
+
+## Files whose folder does not change
+
+== C1 a clean tracked file edited in place, its size kept
+step put a.txt 'a 1\nA 2\na 3\n'
+file M a.txt 1 1
+file M b.txt 1 1
+file U deep/er/est/extra.txt 20 0
+file U new.txt 10 0
+file U p.raw binary
+
+== C2 a changed tracked file edited again, its size kept and its time set back
+step same_time b.txt put b.txt 'b 1\nb 2 CHANGED\nB 3\nb 4\n'
+file M b.txt 2 2
+file U deep/er/est/extra.txt 20 0
+file U new.txt 10 0
+file U p.raw binary
+
+== C3 an untracked file edited, its size kept and its time set back
+step same_time new.txt put new.txt 'n 1 n 2\nn 3\nn 4\nn 5\nn 6\nn 7\nn 8\nn 9\nn 10\n'
+file M b.txt 1 1
+file U deep/er/est/extra.txt 20 0
+file U new.txt 9 0
+file U p.raw binary
+
+== C4 a changed file replaced by another with the same size and time
+step cp -p b.txt .git/b.new; same_time .git/b.new put .git/b.new 'b 1\nb 2 CHANGED\nB 3\nb 4\n'; mv .git/b.new b.txt
+file M b.txt 2 2
+file U deep/er/est/extra.txt 20 0
+file U new.txt 10 0
+file U p.raw binary
+
+== C5 a changed file put back to what HEAD holds
+step lines 4 b >b.txt
+file U deep/er/est/extra.txt 20 0
+file U new.txt 10 0
+file U p.raw binary
+
+== C6 a line added to an untracked file deep down
+step echo more >>deep/er/est/extra.txt
+file M b.txt 1 1
+file U deep/er/est/extra.txt 21 0
+file U new.txt 10 0
+file U p.raw binary
+
+== C7 a line added to a tracked file deep down
+step echo more >>deep/er/est/keep.txt
+file M b.txt 1 1
+file U deep/er/est/extra.txt 20 0
+file M deep/er/est/keep.txt 1 0
+file U new.txt 10 0
+file U p.raw binary
+
+== C8 a tracked file touched, its bytes kept: still no change
+step touch a.txt deep/er/est/keep.txt
+file M b.txt 1 1
+file U deep/er/est/extra.txt 20 0
+file U new.txt 10 0
+file U p.raw binary
+
+## Files and folders that come, go and move (the top folder does not change when one deep down does)
+
+== C9 a file added deep down
+step lines 2 add >deep/er/est/add.txt
+file M b.txt 1 1
+file U deep/er/est/add.txt 2 0
+file U deep/er/est/extra.txt 20 0
+file U new.txt 10 0
+file U p.raw binary
+
+== C10 an untracked file removed deep down
+step rm deep/er/est/extra.txt
+file M b.txt 1 1
+file U new.txt 10 0
+file U p.raw binary
+
+== C11 a tracked file removed deep down
+step rm deep/er/est/move.txt
+file M b.txt 1 1
+file U deep/er/est/extra.txt 20 0
+file D deep/er/est/move.txt 0 6
+file U new.txt 10 0
+file U p.raw binary
+
+== C12 a tracked file renamed deep down
+step mv deep/er/est/move.txt deep/er/est/moved.txt
+file M b.txt 1 1
+file U deep/er/est/extra.txt 20 0
+file D deep/er/est/move.txt 0 6
+file U deep/er/est/moved.txt 6 0
+file U new.txt 10 0
+file U p.raw binary
+
+== C13 an untracked file renamed deep down to a name that is ignored
+step mv deep/er/est/extra.txt deep/er/est/extra.log
+file M b.txt 1 1
+file U new.txt 10 0
+file U p.raw binary
+
+== C14 a folder renamed, its own files and time as they were
+step mv deep/er/est deep/er/past
+file M b.txt 1 1
+file D deep/er/est/keep.txt 0 1
+file D deep/er/est/move.txt 0 6
+file U deep/er/past/extra.txt 20 0
+file U deep/er/past/keep.txt 1 0
+file U deep/er/past/move.txt 6 0
+file U new.txt 10 0
+file U p.raw binary
+
+== C15 a folder swapped for a copy with the same time and one file more
+step cp -a deep/er/est .git/est; lines 2 add >.git/est/add.txt; touch -r deep/er/est .git/est; rm -r deep/er/est; mv .git/est deep/er/est
+file M b.txt 1 1
+file U deep/er/est/add.txt 2 0
+file U deep/er/est/extra.txt 20 0
+file U new.txt 10 0
+file U p.raw binary
+
+== C16 the first file in a folder that was empty
+before mkdir -p bare/inner
+step lines 2 one >bare/inner/one.txt
+file M b.txt 1 1
+file U bare/inner/one.txt 2 0
+file U deep/er/est/extra.txt 20 0
+file U new.txt 10 0
+file U p.raw binary
+
+== C17 a tracked file replaced by a link
+step ln -sfn b.txt a.txt
+file M a.txt 1 3
+file M b.txt 1 1
+file U deep/er/est/extra.txt 20 0
+file U new.txt 10 0
+file U p.raw binary
+
+== C18 an untracked file replaced by a link
+step ln -sfn b.txt new.txt
+file M b.txt 1 1
+file U deep/er/est/extra.txt 20 0
+file U new.txt 1 0
+file U p.raw binary
+
+== C19 an untracked file replaced by a folder
+step rm new.txt; mkdir new.txt; lines 2 in >new.txt/in.txt
+file M b.txt 1 1
+file U deep/er/est/extra.txt 20 0
+file U new.txt/in.txt 2 0
+file U p.raw binary
+
+== C20 a tracked file replaced by a folder (git also lists the file as deleted)
+here
+step rm a.txt; mkdir a.txt; lines 2 in >a.txt/in.txt
+file U a.txt/in.txt 2 0
+file M b.txt 1 1
+file U deep/er/est/extra.txt 20 0
+file U new.txt 10 0
+file U p.raw binary
+
+## Ignore rules: a rule changes what is counted in folders that did not change
+
+== C21 the tracked .gitignore gains a rule
+step echo new.txt >>.gitignore
+file M .gitignore 1 0
+file M b.txt 1 1
+file U deep/er/est/extra.txt 20 0
+file U p.raw binary
+
+== C22 the tracked .gitignore loses a rule
+step put .gitignore 'out/\n'
+file M .gitignore 0 1
+file M b.txt 1 1
+file U deep/er/est/extra.txt 20 0
+file U new.txt 10 0
+file U p.raw binary
+file U trace.log 100 0
+
+== C23 a nested tracked .gitignore emptied
+step : >deep/.gitignore
+file M b.txt 1 1
+file M deep/.gitignore 0 1
+file U deep/er/est/extra.txt 20 0
+file U deep/er/n.tmp 300 0
+file U new.txt 10 0
+file U p.raw binary
+
+== C24 a nested .gitignore made
+step put deep/er/est/.gitignore 'extra.txt\n'
+file M b.txt 1 1
+file U deep/er/est/.gitignore 1 0
+file U new.txt 10 0
+file U p.raw binary
+
+== C25 a nested untracked .gitignore edited, its size kept and its time set back
+before put deep/er/est/.gitignore 'extra.txt\n'
+was 4 12 1
+step same_time deep/er/est/.gitignore put deep/er/est/.gitignore 'other.txt\n'
+file M b.txt 1 1
+file U deep/er/est/.gitignore 1 0
+file U deep/er/est/extra.txt 20 0
+file U new.txt 10 0
+file U p.raw binary
+
+== C26 a nested .gitignore takes a rule of the folder above back
+step put deep/er/.gitignore '!n.tmp\n'
+file M b.txt 1 1
+file U deep/er/.gitignore 1 0
+file U deep/er/est/extra.txt 20 0
+file U deep/er/n.tmp 300 0
+file U new.txt 10 0
+file U p.raw binary
+
+== C27 .git/info/exclude gains a rule
+step echo new.txt >.git/info/exclude
+file M b.txt 1 1
+file U deep/er/est/extra.txt 20 0
+file U p.raw binary
+
+== C28 .git/info/exclude loses a rule
+before echo new.txt >.git/info/exclude
+was 3 21 1
+step : >.git/info/exclude
+file M b.txt 1 1
+file U deep/er/est/extra.txt 20 0
+file U new.txt 10 0
+file U p.raw binary
+
+== C29 an untracked folder becomes ignored
+before mkdir scratch; lines 40 s >scratch/s.txt
+was 5 71 1
+step echo scratch/ >.git/info/exclude
+file M b.txt 1 1
+file U deep/er/est/extra.txt 20 0
+file U new.txt 10 0
+file U p.raw binary
+
+== C30 an ignored folder that changed meanwhile is counted again
+before mkdir scratch; lines 40 s >scratch/s.txt; echo scratch/ >.git/info/exclude
+step lines 50 t >scratch/t.txt; : >.git/info/exclude
+file M b.txt 1 1
+file U deep/er/est/extra.txt 20 0
+file U new.txt 10 0
+file U p.raw binary
+file U scratch/s.txt 40 0
+file U scratch/t.txt 50 0
+
+## Attributes: a rule changes how a file counts that did not change
+
+== C31 the tracked .gitattributes marks a binary file as text
+step put .gitattributes '*.raw diff\n'
+file M .gitattributes 1 1
+file M b.txt 1 1
+file U deep/er/est/extra.txt 20 0
+file U new.txt 10 0
+file U p.raw 3 0
+
+== C32 the tracked .gitattributes marks a counted file as binary
+step echo 'new.txt -diff' >>.gitattributes
+file M .gitattributes 1 0
+file M b.txt 1 1
+file U deep/er/est/extra.txt 20 0
+file U new.txt binary
+file U p.raw binary
+
+== C33 a nested .gitattributes made
+step put deep/er/est/.gitattributes 'extra.txt -diff\n'
+file M b.txt 1 1
+file U deep/er/est/.gitattributes 1 0
+file U deep/er/est/extra.txt binary
+file U new.txt 10 0
+file U p.raw binary
+
+== C34 a nested untracked .gitattributes edited in place
+before put deep/er/est/.gitattributes 'extra.txt -diff\n'
+was 5 12 1
+step put deep/er/est/.gitattributes 'extra.txt diff\n'
+file M b.txt 1 1
+file U deep/er/est/.gitattributes 1 0
+file U deep/er/est/extra.txt 20 0
+file U new.txt 10 0
+file U p.raw binary
+
+== C35 .git/info/attributes marks a changed tracked file as binary
+step echo 'b.txt -diff' >.git/info/attributes
+file M b.txt binary
+file U deep/er/est/extra.txt 20 0
+file U new.txt 10 0
+file U p.raw binary
+
+== C36 .git/info/attributes removed
+before echo 'b.txt -diff' >.git/info/attributes
+was 4 30 0
+step rm .git/info/attributes
+file M b.txt 1 1
+file U deep/er/est/extra.txt 20 0
+file U new.txt 10 0
+file U p.raw binary
+
+## The index and HEAD
+
+== C37 git add of an untracked file: the same count, another status
+step git add new.txt
+file M b.txt 1 1
+file U deep/er/est/extra.txt 20 0
+file A new.txt 10 0
+file U p.raw binary
+
+== C38 git add of an ignored file
+step git add -f trace.log
+file M b.txt 1 1
+file U deep/er/est/extra.txt 20 0
+file U new.txt 10 0
+file U p.raw binary
+file A trace.log 100 0
+
+== C39 git reset takes it out of the index again
+before git add -f trace.log
+was 5 131 1
+step git reset -q
+file M b.txt 1 1
+file U deep/er/est/extra.txt 20 0
+file U new.txt 10 0
+file U p.raw binary
+
+== C40 a staged change, then the file put back to what HEAD holds
+before git add b.txt
+step lines 4 b >b.txt
+file U deep/er/est/extra.txt 20 0
+file U new.txt 10 0
+file U p.raw binary
+
+== C41 git commit (the branch's file changes, .git/HEAD does not)
+step git commit -q -am work
+file U deep/er/est/extra.txt 20 0
+file U new.txt 10 0
+file U p.raw binary
+
+== C42 git commit with the branches packed
+before git pack-refs --all
+step git commit -q -am work
+file U deep/er/est/extra.txt 20 0
+file U new.txt 10 0
+file U p.raw binary
+
+== C43 git commit on a detached HEAD (only .git/HEAD changes)
+before git checkout -q --detach
+step git commit -q -am work
+file U deep/er/est/extra.txt 20 0
+file U new.txt 10 0
+file U p.raw binary
+
+== C44 git reset --soft (HEAD moves, the index and every file stay)
+step git reset -q --soft first
+file M a.txt 1 0
+file M b.txt 1 1
+file U deep/er/est/extra.txt 20 0
+file U new.txt 10 0
+file U p.raw binary
+
+== C45 git reset --hard
+step git reset -q --hard
+file U deep/er/est/extra.txt 20 0
+file U new.txt 10 0
+file U p.raw binary
+
+== C46 git stash
+step git stash -q
+file U deep/er/est/extra.txt 20 0
+file U new.txt 10 0
+file U p.raw binary
+
+== C47 git stash with the untracked files: a clean tree
+step git stash -q -u
+
+== C48 git stash pop
+before git stash -q -u
+was 0 0 0
+step git stash pop -q
+file M b.txt 1 1
+file U deep/er/est/extra.txt 20 0
+file U new.txt 10 0
+file U p.raw binary
+
+== C49 git checkout of another branch, whose .gitignore ignores less
+step git checkout -q side
+file M b.txt 1 1
+file U deep/er/est/extra.txt 20 0
+file U new.txt 10 0
+file U p.raw binary
+file U trace.log 100 0
+
+== C50 HEAD points to another branch, the index and every file stay
+step git symbolic-ref HEAD refs/heads/side
+file M .gitignore 1 0
+file M b.txt 1 1
+file U deep/er/est/extra.txt 20 0
+file U new.txt 10 0
+file U p.raw binary
+file D side.txt 0 2
+
+== C51 git rm --cached of a clean file: it still holds what HEAD holds (git lists it as deleted and as untracked)
+here
+step git rm -q --cached a.txt
+file M b.txt 1 1
+file U deep/er/est/extra.txt 20 0
+file U new.txt 10 0
+file U p.raw binary
+
+== C52 a file taken out of the index, then edited in place (git lists it as deleted and as untracked)
+here
+before git rm -q --cached a.txt
+step lines 4 a >a.txt
+file M a.txt 1 0
+file M b.txt 1 1
+file U deep/er/est/extra.txt 20 0
+file U new.txt 10 0
+file U p.raw binary
+
+== C53 git rm --cached of an added file, which is ignored
+before git add -f trace.log
+was 5 131 1
+step git rm -q --cached trace.log
+file M b.txt 1 1
+file U deep/er/est/extra.txt 20 0
+file U new.txt 10 0
+file U p.raw binary
+
+== C54 git rm
+step git rm -q a.txt
+file D a.txt 0 3
+file M b.txt 1 1
+file U deep/er/est/extra.txt 20 0
+file U new.txt 10 0
+file U p.raw binary
+
+## Other repositories inside this one, and a worktree beside it
+
+== C55 an untracked folder becomes a repository of its own
+before mkdir -p scratch/in; lines 40 s >scratch/in/s.txt
+was 5 71 1
+step git init -q scratch/in
+file M b.txt 1 1
+file U deep/er/est/extra.txt 20 0
+file U new.txt 10 0
+file U p.raw binary
+
+== C56 the .git of a repository inside this one is removed
+before mkdir -p scratch/in; lines 40 s >scratch/in/s.txt; git init -q scratch/in
+step rm -rf scratch/in/.git
+file M b.txt 1 1
+file U deep/er/est/extra.txt 20 0
+file U new.txt 10 0
+file U p.raw binary
+file U scratch/in/s.txt 40 0
+
+== C57 a file changed in the worktree only
+wt-was 0 0
+step echo more >>"$PWD-wt/a.txt"
+wt 1 0
+file M b.txt 1 1
+file U deep/er/est/extra.txt 20 0
+file U new.txt 10 0
+file U p.raw binary
+
+== C58 a commit in the worktree (its HEAD and index are its own, its branch's file is the main folder's)
+before echo more >>"$PWD-wt/a.txt"
+wt-was 1 0
+step git -C "$PWD-wt" commit -q -am work
+wt 0 0
+file M b.txt 1 1
+file U deep/er/est/extra.txt 20 0
+file U new.txt 10 0
+file U p.raw binary
+
+== C59 .git/info/exclude of the main folder gains a rule: it holds for the worktree too
+before lines 7 n >"$PWD-wt/new.txt"
+wt-was 7 0
+step echo new.txt >.git/info/exclude
+wt 0 0
+file M b.txt 1 1
+file U deep/er/est/extra.txt 20 0
+file U p.raw binary
+
+## Changes faster than the clock's step: whatever was read in between, the last state counts
+
+== C60 a file rewritten without a pause for 2 to 3 s, its size kept
+step end=$((SECONDS + 3)); while ((SECONDS < end)); do put new.txt 'n 1\nn 2\nn 3\nn 4\nn 5\nn 6\nn 7\nn 8\nn 9\nn 10\n'; put new.txt 'n 1 n 2\nn 3\nn 4\nn 5\nn 6\nn 7\nn 8\nn 9\nn 10\n'; done
+file M b.txt 1 1
+file U deep/er/est/extra.txt 20 0
+file U new.txt 9 0
+file U p.raw binary
+
+== C61 files made and removed in one folder without a pause for 2 to 3 s
+step end=$((SECONDS + 3)); while ((SECONDS < end)); do put deep/er/est/k.txt 'k 1\nk 2\n'; rm deep/er/est/k.txt; done; put deep/er/est/k.txt 'k 1\nk 2\n'
+file M b.txt 1 1
+file U deep/er/est/extra.txt 20 0
+file U deep/er/est/k.txt 2 0
+file U new.txt 10 0
+file U p.raw binary
+
+## Ignore rules named by the configuration
+
+== C62 core.excludesFile set in .git/config
+step put .git/mine 'new.txt\n'; git config core.excludesFile "$PWD/.git/mine"
+file M b.txt 1 1
+file U deep/er/est/extra.txt 20 0
+file U p.raw binary
+
+## What a watch on the folders can miss
+
+== C65 a folder deleted and made again under the same name, then a file in it changed
+before cp -a deep/er/est .git/est; rm -r deep/er/est; sleep 0.3; cp -a .git/est deep/er/est; rm -r .git/est
+step echo more >>deep/er/est/extra.txt
+file M b.txt 1 1
+file U deep/er/est/extra.txt 21 0
+file U new.txt 10 0
+file U p.raw binary
+
+== C66 a file written through a mapping, then closed
+step mapped new.txt 'n 1 n 2\nn 3\nn 4\nn 5\nn 6\nn 7\nn 8\nn 9\nn 10\n'
+file M b.txt 1 1
+file U deep/er/est/extra.txt 20 0
+file U new.txt 9 0
+file U p.raw binary
+
+# The system reports a write call and a close, and here is neither.
+== C67 a file written through a mapping that stays open
+late 65
+step mapped new.txt 'n 1 n 2\nn 3\nn 4\nn 5\nn 6\nn 7\nn 8\nn 9\nn 10\n' stay
+file M b.txt 1 1
+file U deep/er/est/extra.txt 20 0
+file U new.txt 9 0
+file U p.raw binary
+
+== C68 folders and a file in them made at once, then the file changed
+before mkdir -p fresh/a/b; lines 3 f >fresh/a/b/f.txt
+was 5 34 1
+step echo more >>fresh/a/b/f.txt
+file M b.txt 1 1
+file U deep/er/est/extra.txt 20 0
+file U fresh/a/b/f.txt 4 0
+file U new.txt 10 0
+file U p.raw binary
+
+== C69 a folder moved in from outside the repository, then a file in it changed
+before mkdir -p "$PWD-in/a"; lines 3 f >"$PWD-in/a/f.txt"; mv "$PWD-in" fresh
+was 5 34 1
+step echo more >>fresh/a/f.txt
+file M b.txt 1 1
+file U deep/er/est/extra.txt 20 0
+file U fresh/a/f.txt 4 0
+file U new.txt 10 0
+file U p.raw binary
+
+== C70 a folder renamed, then a file in it changed
+before mv deep/er/est deep/er/past
+was 8 38 8
+step echo more >>deep/er/past/extra.txt
+file M b.txt 1 1
+file D deep/er/est/keep.txt 0 1
+file D deep/er/est/move.txt 0 6
+file U deep/er/past/extra.txt 21 0
+file U deep/er/past/keep.txt 1 0
+file U deep/er/past/move.txt 6 0
+file U new.txt 10 0
+file U p.raw binary
+
+# The system reports the change to the folder of the name that was used, which is not one of the work tree's.
+== C71 a file changed through a second name of it outside the repository
+late 65
+before ln new.txt "$PWD-link"
+step echo more >>"$PWD-link"
+file M b.txt 1 1
+file U deep/er/est/extra.txt 20 0
+file U new.txt 11 0
+file U p.raw binary
+
+== C72 git commit on a branch whose name holds folders
+before git checkout -q -B feature/deep/one
+step git commit -q -am work
+file U deep/er/est/extra.txt 20 0
+file U new.txt 10 0
+file U p.raw binary
+
+== C73 more changes at once than the kernel queues for a watcher, and one after them
+step for ((i = 0; i < 12000; i++)); do echo >deep/er/est/one.txt; echo >deep/er/est/two.txt; done; rm deep/er/est/one.txt deep/er/est/two.txt; lines 11 n >new.txt
+file M b.txt 1 1
+file U deep/er/est/extra.txt 20 0
+file U new.txt 11 0
+file U p.raw binary
+
+== C74 .git/info made after the first read, with an ignore file in it
+before rm -r .git/info
+step mkdir .git/info; echo new.txt >.git/info/exclude
+file M b.txt 1 1
+file U deep/er/est/extra.txt 20 0
+file U p.raw binary

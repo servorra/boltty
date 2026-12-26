@@ -398,7 +398,7 @@ impl Engine {
                 let limit = optional_number(args, "history_limit", 1, 64, 64)? as usize;
                 let (raw, total, display_offset, mut all) = {
                     let terminal = tab.terminal.lock().unwrap();
-                    let (total, display_offset, _, _, _) = terminal.text_context();
+                    let (total, display_offset) = (terminal.history_size(), terminal.display_offset());
                     let all = self.0.1.policy.terminal_lines(&terminal)?;
                     (
                         terminal.snapshot(),

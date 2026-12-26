@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.6.5 - 2026-12-25
+
+### Fixed
+
+- The window no longer grows to gigabytes and no longer keeps the processor busy while nothing happens. To show how many
+  lines you changed, Boltty read every project's file list again every two seconds, on many threads that each kept the
+  memory. It now remembers what it found, looks again only when something in the project changed, and does it on one
+  thread. The Files tool's marks work the same way.
+- A git repository in your home folder no longer makes Boltty go through everything you own: there only the files the
+  repository tracks count, and other files show no "untracked" mark.
+- The session server no longer copies every pane's whole history four times a second to see whether it was cleared. With
+  47 full panes that took more than half of a processor core with nothing happening.
+- Switching "Change counts" off or on takes effect on the side tabs at once.
+
 ## 2.6.4 - 2026-12-23
 
 ### Fixed

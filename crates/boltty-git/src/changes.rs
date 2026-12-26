@@ -4,34 +4,42 @@
 //! Nothing here runs a program and nothing writes. A repository can name programs in its configuration and its
 //! `.gitattributes` (filters, textconv, `diff.external`, `core.fsmonitor`, hooks) that the `git` program runs; this
 //! reads the index, HEAD's blobs and the files' raw bytes through gix instead, and parses `.gitattributes` itself
-//! for the one thing it needs, whether a file is marked binary. The ignore rules and the index comparisons are
+//! for the one thing it needs, whether a file is marked binary. The ignore rules are
 //! [`worktrees`](crate::worktrees)'s, so a worktree's "has changes" and these counts follow the same rules.
+//!
+//! A read that follows another of the same tree reads again only what changed since (see `memory`).
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     fs,
     io::Read,
     os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
-use gix::bstr::{BStr, ByteSlice};
+use gix::{
+    ObjectId,
+    bstr::{BStr, ByteSlice},
+    index::entry::Mode,
+};
 
 use crate::{
-    Error, error,
+    Error,
     faults::planted,
     line_hunks_bytes,
-    worktrees::{excludes_for, head_files, is_excluded, same_as_index},
+    memory::{FileStamp, Folders, Rules, Seen, Tracked, holds_home, same_stat},
 };
 
-/// The most work-tree entries one read walks for untracked files.
-const MAX_WALK: usize = 200_000;
 /// A file is binary when a NUL byte is among its first bytes, as git decides.
 const BINARY_PROBE: usize = 8000;
 /// The largest text, on each side, that is compared line by line; a larger one counts its lines only.
 const MAX_DIFF_BYTES: u64 = 2 * 1024 * 1024;
 /// The largest tracked file read into memory to compare with HEAD's blob.
 const MAX_COMPARE_BYTES: u64 = 64 * 1024 * 1024;
+
+/// What counts as untracked.
+const RULES: Rules = Rules { global_ignores: true, skip_nested: true, report_ignored: false, walk_ignored: false };
 
 /// How a file differs from HEAD.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,33 +91,6 @@ fn sum_totals(files: &[ChangedFile]) -> (usize, usize, usize) {
     (files.len(), added, removed)
 }
 
-/// File metadata identifying one state of an untracked or added regular file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct FileStamp {
-    dev: u64,
-    ino: u64,
-    size: u64,
-    mtime: i64,
-    mtime_nsec: i64,
-    ctime: i64,
-    ctime_nsec: i64,
-}
-
-impl FileStamp {
-    fn from_metadata(meta: &fs::Metadata) -> Self {
-        use std::os::unix::fs::MetadataExt;
-        Self {
-            dev: meta.dev(),
-            ino: meta.ino(),
-            size: meta.len(),
-            mtime: meta.mtime(),
-            mtime_nsec: meta.mtime_nsec(),
-            ctime: meta.ctime(),
-            ctime_nsec: meta.ctime_nsec(),
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct CachedEntry {
     stamp: FileStamp,
@@ -117,57 +98,72 @@ struct CachedEntry {
     content_binary: bool,
 }
 
-/// Remembered counts for untracked and added regular files of one work tree, reused while a file's device, inode,
-/// size, mtime and ctime are unchanged.
+/// A tracked file whose bytes were compared with HEAD's blob, and what came of it.
+#[derive(Clone, Copy, Debug)]
+struct Compared {
+    seen: Seen,
+    head: ObjectId,
+    /// `.gitattributes` marked it binary then.
+    marked: bool,
+    /// Lines added and removed and whether it is binary; None when the bytes were the same.
+    found: Option<(usize, usize, bool)>,
+}
+
+/// What the last read of one work tree found, for the next one to build on: the index and HEAD, each folder's untracked
+/// files, the line counts of untracked and added files (kept while a file's device, inode, size, mtime and ctime are
+/// unchanged) and the comparisons with HEAD.
 #[derive(Default, Debug)]
 pub struct Cache {
     top: PathBuf,
     entries: HashMap<Vec<u8>, CachedEntry>,
+    compared: HashMap<Vec<u8>, Compared>,
+    /// The lines of HEAD's blobs that the work tree lost, and whether each is binary.
+    gone: HashMap<ObjectId, (usize, bool)>,
+    tracked: Option<Tracked>,
+    folders: Folders,
+    /// What the last read found, given again while nothing changed.
+    last: Option<Arc<Changes>>,
     #[cfg(test)]
     last_opens: usize,
 }
 
-impl Cache {
-    fn clear(&mut self) {
-        self.top.clear();
-        self.entries.clear();
-        #[cfg(test)]
-        {
-            self.last_opens = 0;
-        }
-    }
-}
-
+/// What a read looks up in the last read's cache, and what it leaves for the next.
 struct CountState<'a> {
-    old: &'a HashMap<Vec<u8>, CachedEntry>,
+    repo: &'a gix::Repository,
+    attributes: Attributes,
+    old: HashMap<Vec<u8>, CachedEntry>,
     next: HashMap<Vec<u8>, CachedEntry>,
+    old_compared: HashMap<Vec<u8>, Compared>,
+    next_compared: HashMap<Vec<u8>, Compared>,
+    old_gone: HashMap<ObjectId, (usize, bool)>,
+    next_gone: HashMap<ObjectId, (usize, bool)>,
     #[cfg(test)]
     opens: usize,
 }
 
 /// The changes of the work tree that holds `folder`; None outside any work tree. An error means the repository could
 /// not be read (a damaged index, say), which the window words as such.
-pub fn read(folder: &Path) -> Result<Option<Changes>, Error> {
+pub fn read(folder: &Path) -> Result<Option<Arc<Changes>>, Error> {
     read_with_cache(folder, &mut Cache::default())
 }
 
 /// As [`read`], reusing line counts from `cache` for untracked and added files whose metadata has not changed since
 /// the last read of the same work tree, and dropping entries for files that are no longer present.
-pub fn read_with_cache(folder: &Path, cache: &mut Cache) -> Result<Option<Changes>, Error> {
+pub fn read_with_cache(folder: &Path, cache: &mut Cache) -> Result<Option<Arc<Changes>>, Error> {
     let Ok(repo) = gix::discover_opts(
         folder,
         gix::discover::upwards::Options::default(),
         gix::open::Options::isolated(),
     ) else {
-        cache.clear();
+        *cache = Cache::default();
         return Ok(None);
     };
     let Some(workdir) = repo.workdir() else {
-        cache.clear();
+        *cache = Cache::default();
         return Ok(None);
     };
     let Ok(mut top) = fs::canonicalize(workdir) else {
-        cache.clear();
+        *cache = Cache::default();
         return Ok(None);
     };
     // The planted `worktree-shares-count` reads the main folder's work tree for every worktree of a repository.
@@ -186,84 +182,100 @@ pub fn read_with_cache(folder: &Path, cache: &mut Cache) -> Result<Option<Change
         run_git(&top);
     }
     if cache.top != top {
-        cache.entries.clear();
-        cache.top = top.clone();
+        *cache = Cache { top: top.clone(), ..Cache::default() };
     }
-    let index = repo.index_or_empty().map_err(|e| error("reading the index", e))?;
-    let hash = repo.object_hash();
-    let head = head_files(&repo);
-    let mut attributes = Attributes::new(&repo, &top);
+    // The planted `rebuilds-every-read` keeps the line counts alone, as if nothing else had been remembered.
+    if planted("rebuilds-every-read") {
+        cache.tracked = None;
+        cache.folders = Folders::default();
+        cache.compared.clear();
+        cache.gone.clear();
+    }
+    if cache.folders.unchanged(&repo, cache.tracked.as_ref(), RULES)
+        && let Some(last) = &cache.last
+    {
+        #[cfg(test)]
+        {
+            cache.last_opens = 0;
+        }
+        return Ok(Some(Arc::clone(last)));
+    }
+    let tracked = Tracked::load(&repo, cache.tracked.take())?;
     let mut files: Vec<ChangedFile> = Vec::new();
-    let mut tracked: HashSet<Vec<u8>> = HashSet::new();
-    let mut tracked_dirs: HashSet<Vec<u8>> = HashSet::new();
     let mut state = CountState {
-        old: &cache.entries,
+        repo: &repo,
+        attributes: Attributes::new(&repo, &top),
+        old: std::mem::take(&mut cache.entries),
         next: HashMap::new(),
+        old_compared: std::mem::take(&mut cache.compared),
+        next_compared: HashMap::new(),
+        old_gone: std::mem::take(&mut cache.gone),
+        next_gone: HashMap::new(),
         #[cfg(test)]
         opens: 0,
     };
-    for entry in index.entries() {
-        let path = entry.path(&index).to_vec();
-        tracked.insert(path.clone());
-        for (at, byte) in path.iter().enumerate() {
-            if *byte == b'/' {
-                tracked_dirs.insert(path[..at].to_vec());
-            }
-        }
+    // One buffer for every path: a big tree has tens of thousands.
+    let mut file = top.clone().into_os_string().into_encoded_bytes();
+    file.push(b'/');
+    let below_top = file.len();
+    for entry in tracked.index.entries() {
         // A submodule's commit is not a file of this tree.
-        if entry.mode == gix::index::entry::Mode::COMMIT {
+        if entry.mode == Mode::COMMIT {
             continue;
         }
-        let file = top.join(std::ffi::OsStr::from_bytes(&path));
-        let in_head = head.get(&path);
-        let Ok(meta) = fs::symlink_metadata(&file) else {
+        let path: &[u8] = entry.path(&tracked.index);
+        file.truncate(below_top);
+        file.extend_from_slice(path);
+        let file = Path::new(std::ffi::OsStr::from_bytes(&file));
+        let in_head = tracked.in_head(path, entry);
+        let Ok(meta) = fs::symlink_metadata(file) else {
             if let Some(id) = in_head {
-                files.push(deleted(&repo, &mut attributes, &path, id));
+                files.push(deleted(path, id, &mut state));
             }
             continue;
         };
         match in_head {
             Some(id) => {
-                if entry.id == *id && same_as_index(&file, entry, hash) {
+                if entry.id == id && same_stat(&meta, entry) {
                     continue;
                 }
-                if let Some(changed) = against_head(&repo, &mut attributes, &file, &meta, &path, id, hash) {
-                    files.push(changed);
-                }
+                files.extend(against_head(file, &meta, path, id, &mut state));
             }
-            None => files.push(counted(&file, &meta, &path, Status::Added, &mut attributes, &mut state)),
+            None => files.push(counted(file, &meta, path, Status::Added, &mut state)),
         }
     }
     // What HEAD has that the index lost: a staged deletion (or a file taken out of the index and put back).
-    for (path, id) in &head {
-        if tracked.contains(path) {
-            continue;
-        }
+    for (path, id) in &tracked.lost {
         let file = top.join(std::ffi::OsStr::from_bytes(path));
         match fs::symlink_metadata(&file) {
-            Err(_) => files.push(deleted(&repo, &mut attributes, path, id)),
-            Ok(meta) => {
-                if let Some(changed) = against_head(&repo, &mut attributes, &file, &meta, path, id, hash) {
-                    files.push(changed);
-                }
-            }
+            Err(_) => files.push(deleted(path, *id, &mut state)),
+            Ok(meta) => files.extend(against_head(&file, &meta, path, *id, &mut state)),
         }
     }
-    if !planted("untracked-uncounted") {
-        untracked(&repo, &index, &top, &tracked, &tracked_dirs, &head, &mut attributes, &mut files, &mut state)?;
+    if !planted("untracked-uncounted") && !holds_home(&top) {
+        for found in cache.folders.walk(&repo, &tracked, &top, RULES)? {
+            let file = top.join(std::ffi::OsStr::from_bytes(&found.path));
+            let Ok(meta) = fs::symlink_metadata(&file) else { continue };
+            // A FIFO, a socket or a device is never opened: it may block, and it holds no lines.
+            if meta.is_file() || meta.file_type().is_symlink() {
+                files.push(counted(&file, &meta, &found.path, Status::Untracked, &mut state));
+            }
+        }
     }
     files.sort_by(|a, b| a.path.cmp(&b.path));
     files.dedup_by(|a, b| a.path == b.path);
     let totals = sum_totals(&files);
     #[cfg(test)]
-    let opens = state.opens;
-    let next = state.next;
-    cache.entries = next;
-    #[cfg(test)]
     {
-        cache.last_opens = opens;
+        cache.last_opens = state.opens;
     }
-    Ok(Some(Changes { top, totals, files }))
+    cache.entries = state.next;
+    cache.compared = state.next_compared;
+    cache.gone = state.next_gone;
+    cache.tracked = Some(tracked);
+    let changes = Arc::new(Changes { top, totals, files });
+    cache.last = Some(Arc::clone(&changes));
+    Ok(Some(changes))
 }
 
 /// The planted `run-repo-programs`: runs `git status`, which runs the repository's fsmonitor and filters.
@@ -271,94 +283,57 @@ fn run_git(top: &Path) {
     let _ = std::process::Command::new("git").args(["status", "--porcelain"]).current_dir(top).output();
 }
 
-/// Untracked files: those neither tracked nor ignored, found by walking the work tree.
-#[allow(clippy::too_many_arguments)]
-fn untracked(
-    repo: &gix::Repository,
-    index: &gix::index::State,
-    top: &Path,
-    tracked: &HashSet<Vec<u8>>,
-    tracked_dirs: &HashSet<Vec<u8>>,
-    head: &HashMap<Vec<u8>, gix::ObjectId>,
-    attributes: &mut Attributes,
-    files: &mut Vec<ChangedFile>,
-    state: &mut CountState<'_>,
-) -> Result<(), Error> {
-    let mut excludes = excludes_for(repo, index)?;
-    let hash = repo.object_hash();
-    let mut pending = vec![Vec::<u8>::new()];
-    let mut walked = 0usize;
-    while let Some(dir) = pending.pop() {
-        let Ok(entries) = fs::read_dir(top.join(std::ffi::OsStr::from_bytes(&dir))) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            walked += 1;
-            if walked > MAX_WALK {
-                return Ok(());
-            }
-            let name = entry.file_name();
-            let name = name.as_bytes();
-            if dir.is_empty() && name == b".git" {
-                continue;
-            }
-            let relative = if dir.is_empty() { name.to_vec() } else { [&dir[..], b"/", name].concat() };
-            let Ok(kind) = entry.file_type() else { continue };
-            let is_dir = kind.is_dir();
-            if !is_dir && tracked.contains(&relative) {
-                continue;
-            }
-            if is_excluded(&mut excludes, &relative, is_dir) && !tracked_dirs.contains(&relative) {
-                continue;
-            }
-            if is_dir {
-                // A folder with a `.git` of its own is another repository, not part of this tree's files.
-                if !tracked_dirs.contains(&relative) && entry.path().join(".git").exists() {
-                    continue;
-                }
-                pending.push(relative);
-            } else if kind.is_file() || kind.is_symlink() {
-                let Ok(meta) = fs::symlink_metadata(entry.path()) else { continue };
-                // HEAD has it, the index does not: a file put back after a staged deletion counts against HEAD.
-                if let Some(id) = head.get(&relative) {
-                    if let Some(changed) = against_head(repo, attributes, &entry.path(), &meta, &relative, id, hash) {
-                        files.push(changed);
-                    }
-                } else {
-                    files.push(counted(&entry.path(), &meta, &relative, Status::Untracked, attributes, state));
-                }
-            }
-            // A FIFO, a socket or a device is never opened: it may block, and it holds no lines.
-        }
-    }
-    Ok(())
-}
-
-/// A file HEAD has and the work tree lost.
-fn deleted(repo: &gix::Repository, attributes: &mut Attributes, path: &[u8], id: &gix::ObjectId) -> ChangedFile {
-    let blob = repo.find_object(*id).map(|object| object.data.clone()).unwrap_or_default();
-    let binary = is_binary(&blob) || attributes.binary(path);
+/// A file HEAD has as blob `id` and the work tree lost.
+fn deleted(path: &[u8], id: ObjectId, state: &mut CountState<'_>) -> ChangedFile {
+    let known = state.next_gone.get(&id).or_else(|| state.old_gone.get(&id)).copied();
+    let (lines, holds_nul) = known.unwrap_or_else(|| {
+        state.repo.find_object(id).map_or((0, false), |blob| (line_count(&blob.data), is_binary(&blob.data)))
+    });
+    state.next_gone.insert(id, (lines, holds_nul));
+    let binary = holds_nul || state.attributes.binary(path);
     ChangedFile {
         path: path.to_vec(),
         status: Status::Deleted,
         added: 0,
-        removed: if binary { 0 } else { line_count(&blob) },
+        removed: if binary { 0 } else { lines },
         binary,
     }
 }
 
-/// The file at `file` against HEAD's blob `id`: None when it holds the same bytes.
+/// The file at `file` against HEAD's blob `id`: None when it holds the same bytes. An unchanged file is not read again.
 fn against_head(
-    repo: &gix::Repository,
-    attributes: &mut Attributes,
     file: &Path,
     meta: &fs::Metadata,
     path: &[u8],
-    id: &gix::ObjectId,
-    hash: gix::hash::Kind,
+    id: ObjectId,
+    state: &mut CountState<'_>,
 ) -> Option<ChangedFile> {
-    let head_blob = repo.find_object(*id).ok()?;
-    let head_blob = &head_blob.data;
+    let seen = Seen::new(meta);
+    let marked = state.attributes.binary(path);
+    let known = state
+        .old_compared
+        .get(path)
+        .filter(|old| old.head == id && (old.marked == marked || planted("attributes-remembered")) && old.seen.holds(&seen))
+        .copied();
+    let compared = match known {
+        Some(known) => known,
+        None => Compared { seen, head: id, marked, found: compare(state.repo, file, meta, id, marked)? },
+    };
+    state.next_compared.insert(path.to_vec(), compared);
+    let (added, removed, binary) = compared.found?;
+    Some(ChangedFile { path: path.to_vec(), status: Status::Modified, added, removed, binary })
+}
+
+/// Reads the file at `file` and compares it with HEAD's blob `id`: the lines added and removed and whether it is binary,
+/// or an inner None when the bytes are the same. The outer None means either could not be read, or the file is too large.
+#[allow(clippy::option_option)]
+fn compare(
+    repo: &gix::Repository,
+    file: &Path,
+    meta: &fs::Metadata,
+    id: ObjectId,
+    marked: bool,
+) -> Option<Option<(usize, usize, bool)>> {
     let new = if meta.file_type().is_symlink() {
         fs::read_link(file).ok()?.into_os_string().into_encoded_bytes()
     } else if meta.is_file() && meta.len() <= MAX_COMPARE_BYTES {
@@ -366,10 +341,12 @@ fn against_head(
     } else {
         return None;
     };
-    if gix::objs::compute_hash(hash, gix::objs::Kind::Blob, &new).is_ok_and(|found| found == *id) {
-        return None;
+    if gix::objs::compute_hash(repo.object_hash(), gix::objs::Kind::Blob, &new).is_ok_and(|found| found == id) {
+        return Some(None);
     }
-    let binary = is_binary(&new) || is_binary(head_blob) || attributes.binary(path);
+    let head_blob = repo.find_object(id).ok()?;
+    let head_blob = &head_blob.data;
+    let binary = is_binary(&new) || is_binary(head_blob) || marked;
     let (added, removed) = if binary {
         (0, 0)
     } else if head_blob.len() as u64 > MAX_DIFF_BYTES || new.len() as u64 > MAX_DIFF_BYTES {
@@ -381,19 +358,18 @@ fn against_head(
             hunks.iter().map(|(_, old)| old.len()).sum(),
         )
     };
-    Some(ChangedFile { path: path.to_vec(), status: Status::Modified, added, removed, binary })
+    Some(Some((added, removed, binary)))
 }
 
 /// A file with no counterpart in HEAD (added or untracked): every line is an added one. A link counts as one line,
 /// and a file is read in chunks, so a huge one costs time and no memory. When the file's metadata matches its cached
 /// entry from the previous read of this tree, the file is not opened again (the planted `untracked-recount` always
-/// recounts it).
+/// recounts it, and `folder-stamp-only` never does).
 fn counted(
     file: &Path,
     meta: &fs::Metadata,
     path: &[u8],
     status: Status,
-    attributes: &mut Attributes,
     state: &mut CountState<'_>,
 ) -> ChangedFile {
     let mut changed = ChangedFile { path: path.to_vec(), status, added: 0, removed: 0, binary: false };
@@ -405,10 +381,10 @@ fn counted(
         return changed;
     }
     let stamp = FileStamp::from_metadata(meta);
-    let attr_binary = attributes.binary(path);
+    let attr_binary = state.attributes.binary(path);
     if !planted("untracked-recount")
         && let Some(&cached) = state.old.get(path)
-        && cached.stamp == stamp
+        && (cached.stamp.same(&stamp) || planted("folder-stamp-only"))
     {
         state.next.insert(path.to_vec(), cached);
         changed.binary = cached.content_binary || attr_binary;

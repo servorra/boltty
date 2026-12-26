@@ -1492,7 +1492,7 @@ impl Engine {
                     64
                 };
                 let terminal = tab.terminal.lock().unwrap();
-                let total = terminal.text_context().0;
+                let total = terminal.history_size();
                 let lines: Vec<_> = self.0.1.policy.terminal_lines(&terminal)?
                     .into_iter().take(total).skip(offset).take(limit)
                     .map(|line| line.trim_end_matches(' ').to_owned()).collect();

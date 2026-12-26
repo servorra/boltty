@@ -108,6 +108,7 @@ use crate::{
     controls::{Control, Kind, Kit, interface_font},
     grid_element::{PANE_PADDING, TextSettings},
     icons::Icon,
+    lane::Lane,
     link::Link,
     palette::Palette,
     pane::{PaneEvent, PaneSetup, SharedCompose, SharedInput, SharedTrace, TerminalPane},
@@ -533,6 +534,8 @@ impl MainWindow {
             let mut notifications = NotificationTracker::new();
             // A server that offers `status` answers the whole look in one request (read_status).
             let mut one_request: Option<bool> = None;
+            // The Files tool's git states have a thread of their own, started when they are first shown.
+            let mut files_lane: Option<Lane> = None;
             // The first look runs at once, so the status line, chips and tools are filled in with the window's
             // startup frames rather than a second later, when the window would otherwise be idle.
             loop {
@@ -664,10 +667,11 @@ impl MainWindow {
                 // The Files tool's rows come in a step of their own: in a big repository their git states are the
                 // slow part of the look, and what the rest of it found shows without waiting for them.
                 if files_apart && query.files_shown() {
-                    let files = cx
-                        .background_executor()
-                        .spawn(async move { tools::read_files(&client, &query) })
-                        .await;
+                    let files = files_lane
+                        .get_or_insert_with(|| Lane::start("files-states"))
+                        .run(move || tools::read_files(&client, &query))
+                        .await
+                        .flatten();
                     let applied = this.update(cx, |this, cx| {
                         if this.status.tools.set_files(files) {
                             cx.notify();
@@ -684,7 +688,9 @@ impl MainWindow {
         let catch_up_lane = catch_up::CatchUpLane::default();
         catch_up_lane.prepare(&setup.client);
         let server_watch = Self::watch_server(window, cx);
+        let on_workers = setup.kit.record().faults().is("reads-on-workers");
         let changes_poll = cx.spawn_in(window, async move |this, cx| {
+            let lane = Lane::start("change-counts");
             let mut caches: HashMap<PathBuf, boltty_git::changes::Cache> = HashMap::new();
             loop {
                 let Ok(due) = this.update_in(cx, |this, window, cx| this.changes_due(window, cx))
@@ -697,12 +703,9 @@ impl MainWindow {
                 };
                 let reading = top.clone();
                 let mut cache = caches.remove(&top).unwrap_or_default();
-                let (result, cache, took) = cx
-                    .background_executor()
-                    .spawn(async move {
+                let read = move || {
                         let started = Instant::now();
                         let result = boltty_git::changes::read_with_cache(&reading, &mut cache)
-                            .map(|found| found.map(std::sync::Arc::new))
                             .map_err(|error| error.to_string());
                         let took = started.elapsed();
                         pane_changes::log_read_end(&reading, took);
@@ -711,8 +714,16 @@ impl MainWindow {
                             _ => Some(cache),
                         };
                         (result, keep, took)
-                    })
-                    .await;
+                };
+                // The planted `reads-on-workers` reads on whichever background thread is free.
+                let done = if on_workers {
+                    Some(cx.background_executor().spawn(async move { read() }).await)
+                } else {
+                    lane.run(read).await
+                };
+                let Some((result, cache, took)) = done else {
+                    break;
+                };
                 if let Some(cache) = cache {
                     caches.insert(top.clone(), cache);
                 }
@@ -721,9 +732,7 @@ impl MainWindow {
                     break;
                 };
                 if let Some(old) = old {
-                    cx.background_executor()
-                        .spawn(async move { drop(old) })
-                        .detach();
+                    lane.send(move || drop(old));
                 }
             }
         });
@@ -1051,6 +1060,13 @@ impl MainWindow {
             for (pane, _) in self.panes.values() {
                 pane.update(cx, |pane, cx| pane.set_cards(live.cards, cx));
             }
+        }
+        // The side tabs' rows are kept between frames and show the counts: a switch of the setting redraws them (the
+        // planted `counts-switch-unseen` does not tell them).
+        if live.change_counts != self.live.change_counts
+            && !self.kit.record().faults().is("counts-switch-unseen")
+        {
+            self.changes.touch();
         }
         self.live = live;
     }
