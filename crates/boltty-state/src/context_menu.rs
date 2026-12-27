@@ -330,11 +330,15 @@ pub fn block_output(client: &Client, tab: &str, block: &str) -> Result<Vec<u8>, 
         .map_err(|e| format!("reading the copied output: {e}"))
 }
 
-/// The bytes that type a block's command again and run it; an error for one that cannot be typed (empty, or with
-/// control characters that would do something else in the shell).
+/// The bytes that type a block's command again and run it, for a server that does not do it itself; an error for one
+/// that cannot be typed (empty, or with control characters that would do something else in the shell) or that is shown
+/// with a secret masked, which would run with stars in its place.
 pub fn rerun_bytes(command: &str) -> Result<Vec<u8>, String> {
     if command.trim().is_empty() || command.chars().any(char::is_control) {
         return Err("this command cannot be typed again".into());
+    }
+    if command.contains("****") {
+        return Err("This command holds a secret; type it again.".into());
     }
     Ok(format!("{command}\r").into_bytes())
 }
@@ -491,5 +495,6 @@ mod tests {
         assert_eq!(rerun_bytes("echo ok"), Ok(b"echo ok\r".to_vec()));
         assert!(rerun_bytes("echo a\nrm -rf x").is_err());
         assert!(rerun_bytes("   ").is_err());
+        assert!(rerun_bytes("deploy --token ****************").is_err());
     }
 }

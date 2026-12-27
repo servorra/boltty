@@ -110,7 +110,7 @@ BOLTTY_BIN=$(realpath "$binary")
 export BOLTTY_BIN
 if [[ ! -x $target/release/boltty-agent-gate ]]; then
   CARGO_TARGET_DIR=$target flock "${BOLTTY_BUILD_LOCK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-build.lock}" \
-    cargo build -q --offline --locked --release -j 8 -p boltty-server --bin boltty-agent-gate
+    cargo build -q --offline --locked --release -j 4 -p boltty-server --bin boltty-agent-gate
 fi
 # behaviour NAME PASS-TEXT COMMAND...: runs one behaviour gate; ok when it exits 0 and prints PASS-TEXT.
 behaviour() {

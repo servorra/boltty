@@ -395,10 +395,10 @@ impl MainWindow {
                 ));
                 Ok(())
             }
-            Item::RunAgain => self
-                .client
-                .input(pane, &context_menu::rerun_bytes(&block()?.command)?)
-                .map_err(|e| format!("running the command again: {}", e.message)),
+            Item::RunAgain => {
+                let block = block()?;
+                crate::pane::run_again(&self.client, pane, &block.id, &block.command)
+            }
             Item::AskAbout => {
                 let block = block()?;
                 entity.update(cx, |pane, cx| pane.ask_about_block(&block.id, cx));

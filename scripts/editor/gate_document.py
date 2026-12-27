@@ -15,7 +15,7 @@ Prints "PASS Dn name" or "FAIL Dn name: why" per check, then PASS (exit 0) or FA
   D6 binary     crates/boltty-edit/tests/document_open_with.rs d6_binary_and_utf8. Until Document::open_with, Open,
                 NonUtf8, Error::Binary and Error::ReadOnly exist, the file does not compile and D6 fails with the
                 compiler's first error.
-Each test runs in a process of its own (`--exact`), built with `cargo test --release -j 8` into the repository's
+Each test runs in a process of its own (`--exact`), built with `cargo test --release -j 4` into the repository's
 target/ under the build lock (BOLTTY_BUILD_LOCK, else <tmp>/boltty-build.lock). The corpora come from make_corpora.py.
 
 Planted faults (--fault NAME; each must fail the check named and no other):
@@ -98,9 +98,9 @@ def env():
 
 
 def cargo(*args, extra_env=None):
-    """cargo under the build lock, with at most 8 jobs."""
+    """cargo under the build lock, with at most 4 jobs."""
     return subprocess.run(
-        ["flock", LOCK, "cargo", *args, "-j", "8"],
+        ["flock", LOCK, "cargo", *args, "-j", "4"],
         cwd=REPO,
         env={**env(), **(extra_env or {})},
         capture_output=True,

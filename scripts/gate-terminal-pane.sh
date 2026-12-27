@@ -417,7 +417,7 @@ fi
 
 # ----------------------------------------------------------------------------------------------- step 6
 # The owner test client the old gates drive the session with, built once.
-if flock "$BUILD_LOCK" cargo build -q --offline -j 8 -p boltty-server --bin boltty-agent-gate; then
+if flock "$BUILD_LOCK" cargo build -q --offline -j 4 -p boltty-server --bin boltty-agent-gate; then
   export BOLTTY_AGENT_GATE=$CARGO_TARGET_DIR/debug/boltty-agent-gate
 else
   fail "build boltty-agent-gate"

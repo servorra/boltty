@@ -156,7 +156,7 @@ EXISTING = (
     ["python3", "-B", "scripts/settings/gate_themes.py"],
     ["python3", "-B", "scripts/window-chrome/gate_about.py"],
     ["python3", "-B", "scripts/themes/check_contrast.py"],
-    ["cargo", "test", "--offline", "-j", "8", "-p", "boltty-state", "themes"],
+    ["cargo", "test", "--offline", "-j", "4", "-p", "boltty-state", "themes"],
 )
 STATIC_FAULTS = {
     "sweep-line": "G1", "sweep-path": "G1", "file-back": "G2", "old-picture": "G3", "gate-config-key": "G8",

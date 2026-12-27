@@ -269,6 +269,8 @@ pub struct WindowSetup {
     pub worktree_folder: String,
     /// What the status line says at start: a replaced terminal font, ignored config keys.
     pub start_notice: Option<String>,
+    /// The part of it that says the session server runs another build.
+    pub build_notice: Option<String>,
     /// Whether the session server takes the appearance (and the first-start logo) with `run`: its hello says
     /// `logo_first`. An older server refuses arguments it does not know.
     pub run_extras: bool,
@@ -488,6 +490,11 @@ pub struct MainWindow {
     give_way: give_way::GiveWay,
     /// The Settings window over this one, open or closed, with the settings file's store.
     settings: SettingsWindow,
+    /// The settings file's problem the notice last said, and one seen once that is said if it stays.
+    settings_problem: Option<String>,
+    settings_problem_seen: Option<String>,
+    /// The line that says the session server runs another build, while it does.
+    build_notice: Option<String>,
     _status: Task<()>,
     /// The window's session server: whether it still answers, and the next one once it has gone.
     server: server_control::ServerLink,
@@ -833,6 +840,9 @@ impl MainWindow {
             colors_rev: 0,
             settings_rev: 0,
             notice: setup.start_notice.clone(),
+            settings_problem: settings.problem_notice(),
+            settings_problem_seen: None,
+            build_notice: setup.build_notice.clone(),
             masking_told: None,
             run_extras: setup.run_extras,
             appearance: setup.appearance,

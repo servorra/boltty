@@ -148,7 +148,11 @@ class Keyring:
         return "boolean true" in done.stdout
 
     def store(self, user: str, secret: str) -> None:
-        words = ["secret-tool", "store", "--label=gate", "url", f"boltty-ai:{user}@gate", "username", user]
+        self.store_key(user, "gate", secret)
+
+    def store_key(self, owner: str, address: str, secret: str) -> None:
+        """A key of the models at `address`, stored the way the window stores it."""
+        words = ["secret-tool", "store", "--label=gate", "url", f"boltty-ai:{owner}@{address}", "username", owner]
         done = subprocess.run(
             words, env=self.env, input=secret, capture_output=True, text=True, timeout=10, check=False
         )

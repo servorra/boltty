@@ -5,7 +5,7 @@ model and no network.
 Usage: gate_acp_client.py [--probe PATH] [--fault NAME] [--only A1|A2|...]
 
 The crate is driven through its `acp_probe` example (--probe, else $BOLTTY_ACP_PROBE, else
-target/release/examples/acp_probe; build it with `cargo build -j 8 --release -p boltty-acp --example acp_probe
+target/release/examples/acp_probe; build it with `cargo build -j 4 --release -p boltty-acp --example acp_probe
 --features faults`). The probe's contract, agreed with the crate's builder:
 
   acp_probe --agent JSON_ARRAY --cwd DIR --prompt TEXT [--answer OPTION_ID] [--answer-after-ms N]
@@ -124,7 +124,7 @@ def probe(work, scenario, *options, env=None):
     """Runs the probe on `scenario`; returns (its JSON output, the fake's log lines)."""
     if not PROBE.is_file():
         raise ProbeError(
-            f"no acp_probe at {PROBE} (cargo build -j 8 --release -p boltty-acp --example acp_probe)"
+            f"no acp_probe at {PROBE} (cargo build -j 4 --release -p boltty-acp --example acp_probe)"
         )
     log = work / "fake.log"
     cwd = work / "repo"

@@ -630,6 +630,7 @@ impl MainWindow {
         self.catch_up_lane.reset();
         self.catch_up_lane.prepare(&self.client);
         self.restart_clipboard(cx);
+        self.look_at_build(cx);
         // The server may be a new one, or one that took over and kept only part of the AI settings: send them again.
         if let Some(config) = self.settings.config() {
             let settings = config.ai.to_json();
@@ -640,6 +641,38 @@ impl MainWindow {
                 })
                 .detach();
         }
+    }
+
+    /// The line that the server runs another build goes once a new connection shows it runs the installed one: the
+    /// server was updated, here or from a terminal. A server that is still another build is named as it is now. The
+    /// planted fault `build-line-stays` leaves the line as the window opened with it.
+    fn look_at_build(&mut self, cx: &mut Context<Self>) {
+        if self.build_notice.is_none() || self.kit.record().faults().is("build-line-stays") {
+            return;
+        }
+        let client = self.client.clone();
+        cx.spawn(async move |this, cx| {
+            let looked = cx
+                .background_executor()
+                .spawn(async move { boltty_client::session::server_build(&client) })
+                .await;
+            let Some(now) = looked else { return };
+            let _ = this.update(cx, |this, cx| {
+                if this.build_notice == now {
+                    return;
+                }
+                let Some(was) = std::mem::replace(&mut this.build_notice, now.clone()) else {
+                    return;
+                };
+                let shown = this.notice.as_ref().is_some_and(|notice| notice.contains(&was));
+                this.take_from_notice(&was);
+                if shown && let Some(now) = now {
+                    this.notice = Some(this.notice.take().map_or(now.clone(), |other| format!("{other}. {now}")));
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// A new connection to the same server (an update in place, a restart that kept the shells, a broken connection)

@@ -1356,11 +1356,13 @@ def s14(suite: Sessions, expect: Expect) -> None:
     with suite.window({"session_names": "title_and_handle"}) as win:
         raw_call(win.owner, 3, "tab_rename", tab_id=win.pane_of(0), name="build 2")
         win.open_settings("Sessions")
-        rows = json.dumps(list(win.landmark_lines("settings-row").values()), ensure_ascii=False)
-        expect.that(
-            "1 session has no handle" in rows,
-            "Settings does not say 1 session has no handle",
-        )
+
+        def said() -> bool:
+            lines = win.landmark_lines("settings-row-description").values()
+            return any("1 session has no handle" in str(line.get("text")) for line in lines)
+
+        # The window asks the server for the count once a second.
+        expect.that(wait(said, 2), "Settings does not say 1 session has no handle")
 
 
 def s16(suite: Sessions, expect: Expect) -> None:
@@ -1731,6 +1733,7 @@ FAULTS: dict[str, list[str]] = {
     "detach-ends-shell": ["N8"],
     "terminals-fixed-64": ["N10"],
     "restore-walks-sessions": ["N12"],
+    "handles-uncounted": ["S14"],
     "connections-fixed": ["S17"],
     "scrollback-fixed": ["N11"],
     "pane-gets-titles": ["S11"],

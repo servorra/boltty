@@ -1398,10 +1398,22 @@ fn run_pane(
             }
             break;
         }
+        // A synchronized update whose end does not come shows when its time is up.
+        let mut held=tab.held_until();
+        if held.is_some_and(|until|Instant::now()>=until) {
+            tab.release_held_output();
+            held=None;
+        }
+        // A large output is told when its rest does not follow soon.
+        let mut untold=tab.untold_until().filter(|_|!crate::faults::planted("piece-waits-without-end"));
+        if untold.is_some_and(|until|Instant::now()>=until) {
+            tab.tell_window();
+            untold=None;
+        }
         let now=Instant::now();
         let stop_deadline=deadline.map(|d|if killed{d+Duration::from_millis(500)}else{d}).filter(|d|*d>now);
         let child_deadline=(child_event.is_none() && !status).then_some(now+Duration::from_secs(1));
-        let timeout=stop_deadline.into_iter().chain(child_deadline).min()
+        let timeout=stop_deadline.into_iter().chain(child_deadline).chain(held).chain(untold).min()
             .map(|d|d.saturating_duration_since(now).as_millis().saturating_add(1).min(i32::MAX as u128) as i32).unwrap_or(-1);
         let mut fds=[
             libc::pollfd{fd:if eof{-1}else{pty.file().as_raw_fd()},events:libc::POLLIN|if pending.is_empty(){0}else{libc::POLLOUT},revents:0},

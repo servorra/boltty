@@ -13,7 +13,7 @@ cd "$ROOT"
 mkdir -p -- "$CARGO_TARGET_DIR" "$(dirname -- "$BOLTTY_BUILD_LOCK")"
 (
     flock -x 9
-    cargo build --offline --locked --workspace --bins -j 8
+    cargo build --offline --locked --workspace --bins -j 4
 ) 9>"$BOLTTY_BUILD_LOCK"
 "$CARGO_TARGET_DIR/debug/boltty-compose-gate"
 # Fault must exit at the observed PTY comparison, before any regressions.

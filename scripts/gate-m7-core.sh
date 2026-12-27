@@ -10,6 +10,6 @@ case "${BOLTTY_GATE_FAULT:-}" in
 esac
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 if [[ ${BOLTTY_GATE_BINARIES_READY:-} != 1 ]]; then
-    flock "$BOLTTY_BUILD_LOCK" cargo build --offline --locked -p boltty-edit --bin editor-core-gate -j 8
+    flock "$BOLTTY_BUILD_LOCK" cargo build --offline --locked -p boltty-edit --bin editor-core-gate -j 4
 fi
 "$CARGO_TARGET_DIR/debug/editor-core-gate"

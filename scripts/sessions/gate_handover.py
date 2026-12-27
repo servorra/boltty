@@ -1619,7 +1619,7 @@ def h5(suite: Handover, expect: Expect) -> None:
     # target folder write the same output files for a workspace crate.
     env = dict(os.environ, CARGO_TARGET_DIR=str(REPO / "target"))
     lock = Path(os.environ.get("TMPDIR", "/tmp")) / "boltty-build.lock"
-    command = "cargo clean --offline -p boltty-core && cargo test --offline -j 8 -p boltty-core handover"
+    command = "cargo clean --offline -p boltty-core && cargo test --offline -j 4 -p boltty-core handover"
     done = subprocess.run(
         ["flock", str(lock), "sh", "-c", command],
         cwd=tree,

@@ -33,8 +33,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Params, ParamsIter};
 
-/// Maximum time before a synchronized update is aborted.
-const SYNC_UPDATE_TIMEOUT: Duration = Duration::from_millis(150);
+/// Maximum time before a synchronized update is aborted: by the caller, with [`Processor::stop_sync`] or
+/// [`Processor::stop_sync_watched`].
+pub const SYNC_UPDATE_TIMEOUT: Duration = Duration::from_millis(150);
 
 /// Maximum number of bytes read in one synchronized update (2MiB).
 const SYNC_BUFFER_SIZE: usize = 0x20_0000;
@@ -328,7 +329,16 @@ impl<T: Timeout> Processor<T> {
     where
         H: Handler,
     {
-        self.stop_sync_internal(handler, &mut (), None);
+        self.stop_sync_watched(handler, &mut ());
+    }
+
+    /// End a synchronized update, showing its items to `watcher` as [`Processor::advance_watched`] does.
+    pub fn stop_sync_watched<H, W>(&mut self, handler: &mut H, watcher: &mut W)
+    where
+        H: Handler,
+        W: Watcher<H> + ?Sized,
+    {
+        self.stop_sync_internal(handler, watcher, None);
     }
 
     /// End a synchronized update.

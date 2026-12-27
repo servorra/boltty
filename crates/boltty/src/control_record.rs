@@ -1075,6 +1075,18 @@ pub enum Faults {
     EditorPopupKeepsKeyboard,
     /// The editor draws no second time when its text area changed size, so its last lines stay blank.
     EditorSizeWaits,
+    /// The editor's git bars stand by line number, as if no line were folded.
+    BarsIgnoreFolds,
+    /// The editor's menus at the cursor open as if no line above it were folded.
+    FoldPopupCountsLines,
+    /// A settings file with a problem is said on standard error and in Settings only, not in the notice.
+    ConfigProblemSilent,
+    /// The line that the session server runs another build stays after the server was updated.
+    BuildLineStays,
+    /// Settings does not say how many sessions have no handle.
+    HandlesUncounted,
+    /// The editor does not ask for completions again when a letter typed meanwhile made the answer an old one.
+    CompletionAskedOnce,
     /// What the window reads while its connection is replaced leaves its failure on the status line.
     GapNoticeStays,
     /// A window that took its server for stopped does not notice that the same one answers again.
@@ -2105,6 +2117,12 @@ impl Faults {
             "escape-leaves-popup" => Self::EscapeLeavesPopup,
             "editor-popup-keeps-keyboard" => Self::EditorPopupKeepsKeyboard,
             "editor-size-waits" => Self::EditorSizeWaits,
+            "bars-ignore-folds" => Self::BarsIgnoreFolds,
+            "fold-popup-counts-lines" => Self::FoldPopupCountsLines,
+            "config-problem-silent" => Self::ConfigProblemSilent,
+            "build-line-stays" => Self::BuildLineStays,
+            "handles-uncounted" => Self::HandlesUncounted,
+            "completion-asked-once" => Self::CompletionAskedOnce,
             "gap-notice-stays" => Self::GapNoticeStays,
             "lost-stays-lost" => Self::LostStaysLost,
             "fake-release-counts" => Self::FakeReleaseCounts,

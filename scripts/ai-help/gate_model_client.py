@@ -8,7 +8,7 @@ refused-key status and the https-only refusal of M-keys) now name "Accounts & mo
 Usage: gate_model_client.py [--probe PATH] [--fault NAME] [--only M1|M2|...]
 
 The crate is driven through its `model_probe` example (--probe, else $BOLTTY_MODEL_PROBE, else
-target/release/examples/model_probe; build it with `cargo build -j 8 --release -p boltty-model --example model_probe
+target/release/examples/model_probe; build it with `cargo build -j 4 --release -p boltty-model --example model_probe
 --features faults`). The probe's contract, for the crate's builder:
 
   model_probe --protocol openai|anthropic --url URL --model ID [--name NAME] [--kind local|cloud] [--key KEY]
@@ -117,7 +117,7 @@ PROBE = Path(arg("--probe", os.environ.get("BOLTTY_MODEL_PROBE", REPO / "target/
 PROBE = PROBE.resolve()
 FAULT = arg("--fault")
 ONLY = arg("--only")
-BUILD = "cargo build -j 8 --release -p boltty-model --example model_probe --features faults"
+BUILD = "cargo build -j 4 --release -p boltty-model --example model_probe --features faults"
 
 PROPOSE_TEXT = (
     r"COMMAND: find ~ -type f -printf '%s %p\n' 2>/dev/null | sort -rn | head -n 5 | numfmt --field=1 --to=iec"

@@ -385,6 +385,14 @@ fn unknown_keys_notice(explicit: Option<&Path>) -> Option<String> {
     boltty_state::unknown_keys::file_notice(&path, &text)
 }
 
+/// The sentence naming the settings file's problem, when it has one.
+fn settings_problem(explicit: Option<&Path>) -> Option<String> {
+    let path = explicit
+        .map(Path::to_owned)
+        .or_else(boltty_state::platform::settings_path)?;
+    boltty_state::settings::Settings::open(path).ok()?.problem_notice()
+}
+
 /// The config as this window uses it: the file's settings where it sets them, else this window's own defaults
 /// where they differ from the old window's. The terminal's text follows the design rulebook (`JetBrains Mono` 16,
 /// line height 1.2) and the interface font is Inter, bundled with the window (the old window's Geist is not).
@@ -643,7 +651,9 @@ fn prepare(args: &Arguments, config: Config, cx: &mut App) -> Result<Prepared, S
     }
     // `Config::load` has already written the ignored keys' sentence to the error output.
     let ignored_keys = unknown_keys_notice(args.config.as_deref());
-    let start_notice: Vec<String> = font_notice.into_iter().chain(ignored_keys).collect();
+    // Nor is a bad value or a broken file only said there; `Config::load` wrote its problem too.
+    let problem = settings_problem(args.config.as_deref()).filter(|_| !faults.is("config-problem-silent"));
+    let start_notice: Vec<String> = problem.into_iter().chain(font_notice).chain(ignored_keys).collect();
     controls::set_interface_font(interface_font_family(&config, &is_set));
     let line_height = text.line_height;
     // A first guess at the grid in logical pixels; the pane sends the exact size once the window is laid out.
@@ -808,12 +818,12 @@ pub(crate) fn finish(
     // A session server that runs another executable (an older build its shells kept alive after an update) keeps that
     // build's behaviour: the notice says to restart it. The planted fault `build-notice-off` leaves it out. A host's
     // server is compared with nothing here.
-    if remote.is_none()
-        && !faults.build_notice_off()
-        && let Some(message) = boltty_client::session::server_build_notice(&client)
-    {
+    let build_notice = (remote.is_none() && !faults.build_notice_off())
+        .then(|| boltty_client::session::server_build_notice(&client))
+        .flatten();
+    if let Some(message) = &build_notice {
         eprintln!("boltty: {message}");
-        start_notice.push(message);
+        start_notice.push(message.clone());
     }
     let mut start_notice = (!start_notice.is_empty()).then(|| start_notice.join(". "));
     // The workspace needs a tab to show: the session's own when it has one, else a new one, which on a server that
@@ -882,6 +892,7 @@ pub(crate) fn finish(
         close_without_asking: config.close_without_asking.clone(),
         worktree_folder: config.worktree_folder.clone(),
         start_notice,
+        build_notice,
         run_extras: takes_extras,
         appearance: theme.appearance,
         // A new window opens with the panes the config asks for (one by default); a restored layout keeps its own.

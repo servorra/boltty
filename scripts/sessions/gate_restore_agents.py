@@ -1369,7 +1369,8 @@ FAULTS: dict[str, list[str]] = {
     "ended-agent-resumed": ["R16", "R19b", "R19c"],
     "agent-lost-on-update": ["R18"],
     "stopping-agent-forgotten": ["R19"],
-    "held-line-is-nothing": ["R20b", "R20c", "R20d"],
+    # Not R20d: its reboots follow within the 25 s in which a start counts as what was typed.
+    "held-line-is-nothing": ["R20b", "R20c"],
 }
 
 

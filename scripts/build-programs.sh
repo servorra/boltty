@@ -84,6 +84,6 @@ if $faults; then
     others=(--features "boltty-cli/control-faults,boltty-server/control-faults")
 fi
 if ! $static; then
-    cargo build -j 8 -p boltty "${window[@]}" "$@"
+    cargo build -j 4 -p boltty "${window[@]}" "$@"
 fi
-cargo build -j 8 -p boltty-cli --bin boltty-cli -p boltty-server --bin boltty-server "${others[@]}" "$@"
+cargo build -j 4 -p boltty-cli --bin boltty-cli -p boltty-server --bin boltty-server "${others[@]}" "$@"

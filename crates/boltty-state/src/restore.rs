@@ -1556,7 +1556,7 @@ impl Restore {
             return answer(Some(line), None);
         }
         if ran.agent.is_some() {
-            return answer(line.as_deref(), Some("agent"));
+            return answer(line.map(|line| self.engine.mask_message(&line)).as_deref(), Some("agent"));
         }
         let Some(line) = line else { return answer(None, Some("line_unknown")) };
         // Until the stored secrets are known nobody can say whether the line holds one.
@@ -1568,7 +1568,8 @@ impl Restore {
         // A prompt mark in shown text can make another line look like the running one; what the restore keeps decides.
         let known = masked != line || line.chars().any(char::is_control) || ran.command.as_ref() == Some(&line);
         let reason = refused(&line, &masked).or((!known).then_some("line_unknown")).or(full.then_some("list_full"));
-        answer(Some(&line), reason)
+        // Only a line that may go on the list leaves the server as it was typed.
+        answer(Some(if reason.is_some() { &masked } else { &line }), reason)
     }
 
     /// What starts again in a restored pane, or what it says instead. An agent's pane gets that agent's

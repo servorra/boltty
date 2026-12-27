@@ -288,7 +288,7 @@ def open_tabs(win, folders):
 
 def core_j1():
     ran = subprocess.run(
-        ["flock", LOCK, "cargo", "test", "--release", "-q", "-p", "boltty-state", "--test", "project_gate", "-j", "8"],
+        ["flock", LOCK, "cargo", "test", "--release", "-q", "-p", "boltty-state", "--test", "project_gate", "-j", "4"],
         cwd=REPO, env={**os.environ, "CARGO_TARGET_DIR": str(TARGET)}, capture_output=True, text=True,
     )
     output = ran.stdout + ran.stderr

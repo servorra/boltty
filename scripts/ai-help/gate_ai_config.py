@@ -11,7 +11,7 @@ texts that told the user to go to "Settings > AI help" for a key (K2's no-key te
 Usage: gate_ai_config.py [--app PATH] [--probe PATH] [--fault NAME] [--only C1|...|K5] [--keep]
 
 The config probe (--probe, else $BOLTTY_AI_CONFIG_PROBE, else target/release/examples/ai_config_probe; build it with
-`cargo build -j 8 --release -p boltty-state --example ai_config_probe --features faults`), for the step's builder:
+`cargo build -j 4 --release -p boltty-state --example ai_config_probe --features faults`), for the step's builder:
 
   ai_config_probe --file PATH         reads PATH the way Boltty reads its settings file (config.xml, or the JSON form
                                       for a .json file) and prints one JSON object:
@@ -94,7 +94,7 @@ PROBE = Path(
 FAULT = arg("--fault")
 ONLY = arg("--only")
 KEEP = "--keep" in ARGS
-BUILD = "cargo build -j 8 --release -p boltty-state --example ai_config_probe --features faults"
+BUILD = "cargo build -j 4 --release -p boltty-state --example ai_config_probe --features faults"
 API = 4
 KEY = kit.FIXTURE_KEY
 KEY_BYTES = KEY.encode()

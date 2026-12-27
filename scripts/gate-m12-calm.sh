@@ -17,7 +17,7 @@ run_step() {
     if "$@"; then echo "PASS: $name"; else local rc=$?; echo "FAIL: $name (exit $rc)" >&2; failed=1; fi
 }
 if ! flock "$BOLTTY_BUILD_LOCK" cargo build --offline --locked -p boltty \
-    --bin boltty-calm-gate --bin boltty-settings-gate --bin boltty-copy-hit --bin boltty-look-gate --bin boltty --bin boltty-agent-gate -j 8; then
+    --bin boltty-calm-gate --bin boltty-settings-gate --bin boltty-copy-hit --bin boltty-look-gate --bin boltty --bin boltty-agent-gate -j 4; then
     echo 'FAIL: M12 build' >&2; exit 1
 fi
 run_step 'idle scheduler' "$CARGO_TARGET_DIR/debug/boltty-look-gate" --idle-only

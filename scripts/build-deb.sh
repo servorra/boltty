@@ -26,13 +26,13 @@ mkdir -p "$cache"
 
 podman run --rm \
     -v "$work:/work:Z" -v "$cache:/target:Z" \
-    -e VERSION="$version" -e CARGO_TARGET_DIR=/target -e CARGO_BUILD_JOBS=8 -e CARGO_NET_OFFLINE=true \
+    -e VERSION="$version" -e CARGO_TARGET_DIR=/target -e CARGO_BUILD_JOBS=4 -e CARGO_NET_OFFLINE=true \
     "$image" bash -euo pipefail -c '
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq >/dev/null
 apt-get install -y -qq --no-install-recommends libsqlite3-dev pkg-config dpkg-dev binutils >/dev/null
 cd /tmp && tar -xzf /work/boltty-$VERSION.tar.gz && cd boltty-$VERSION
-cargo build --release --frozen --offline -j 8 -p boltty --bin boltty >&2
+cargo build --release --frozen --offline -j 4 -p boltty --bin boltty >&2
 pkg=/work/pkg
 install -Dm755 /target/release/boltty $pkg/usr/bin/boltty
 strip --strip-unneeded --remove-section=.comment --remove-section=.note $pkg/usr/bin/boltty

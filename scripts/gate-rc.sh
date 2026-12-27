@@ -11,7 +11,7 @@ fault=${BOLTTY_GATE_FAULT:-}
 if [[ -n $fault && $fault != rc ]]; then echo 'FAIL: unknown RC fault' >&2; exit 2; fi
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$PWD/target}
 export BOLTTY_BUILD_LOCK=${BOLTTY_BUILD_LOCK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-build.lock}
-export CARGO_BUILD_JOBS=8
+export CARGO_BUILD_JOBS=4
 export WGPU_BACKEND=vulkan
 # Boltty is built and packaged for Arch Linux only for now (Marc, 2026-11-29): the packaging
 # gate checks the Arch PKGBUILDs and leaves the Fedora RPM out.
@@ -21,7 +21,7 @@ mkdir -p "${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}" "$CARGO_TARGET_DIR" || exit 1
 scratch=$(mktemp -d "${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/rc-gate.XXXXXXXX") || exit 1
 trap 'rm -rf -- "$scratch"' EXIT
 failed=0
-if env -u BOLTTY_GATE_FAULT flock "$BOLTTY_BUILD_LOCK" cargo build --offline --locked --workspace --bins -j 8 >"$scratch/build.log" 2>&1; then
+if env -u BOLTTY_GATE_FAULT flock "$BOLTTY_BUILD_LOCK" cargo build --offline --locked --workspace --bins -j 4 >"$scratch/build.log" 2>&1; then
     echo 'PASS: preparation'
 else
     rc=$?

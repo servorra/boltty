@@ -335,12 +335,7 @@ impl TerminalPane {
                 } else {
                     command
                         .ok_or_else(|| "this command is no longer on screen".to_owned())
-                        .and_then(|command| context_menu::rerun_bytes(&command))
-                        .and_then(|bytes| {
-                            self.client
-                                .input(&self.tab, &bytes)
-                                .map_err(|e| format!("running the command again: {}", e.message))
-                        })
+                        .and_then(|command| run_again(&self.client, &self.tab, block, &command))
                 }
             }
             BlockAction::AskAgent => {
@@ -424,6 +419,18 @@ impl TerminalPane {
             )
             .map(|_| ())
             .map_err(|e| format!("asking an agent: {}", e.message))
+    }
+}
+
+/// Runs block `id` of pane `tab` again. The server types the command, since the window shows it masked; `shown` is what
+/// the window has, for a server older than that: it is typed from here, unless a secret in it is masked.
+pub fn run_again(client: &boltty_api::Client, tab: &str, id: &str, shown: &str) -> Result<(), String> {
+    match client.exchange(3, "run_again", &json!({"tab_id": tab, "block_id": id})) {
+        Ok(_) => Ok(()),
+        Err(e) if e.code == "unknown_operation" => client
+            .input(tab, &context_menu::rerun_bytes(shown)?)
+            .map_err(|e| format!("running the command again: {}", e.message)),
+        Err(e) => Err(format!("running the command again: {}", e.message)),
     }
 }
 

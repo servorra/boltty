@@ -14,7 +14,7 @@ The record contract is scripts/finish-agent-editor/CONTRACT.md. Expected results
   FA1 tool rows         The four agent-row controls, in order, have tool_kind search, read, edit, execute; each has a
                         non-empty icon box; the four icon_name values are all different. verb and target are
                         ("Searched", "Limiter"), ("Read", "src/routes.rs"), ("Edited", "src/limits.rs"), ("Ran",
-                        "cargo test -j 8"); target_family is "JetBrains Mono" (the terminal font). In the pixels:
+                        "cargo test -j 4"); target_family is "JetBrains Mono" (the terminal font). In the pixels:
                         the verb's box holds at least 6 pixels within 18 per channel of muted_foreground #a3a3a3 and
                         none within 18 of foreground #f7f7f7; the target's box holds at least 6 within 18 of
                         #f7f7f7. No side border: on each row's middle line, the pixels at its left and right edge
@@ -163,7 +163,7 @@ TOOLS = [
     *tool("t1", "search", "Limiter", "src/limits.rs\nsrc/routes.rs\n"),
     *tool("t2", "read", "src/routes.rs", "lines 1 to 12"),
     *tool("t3", "edit", "src/limits.rs", "600 to 120 requests a minute"),
-    *tool("t4", "execute", "cargo test -j 8", "test result: ok. 6 passed; 0 failed\n"),
+    *tool("t4", "execute", "cargo test -j 4", "test result: ok. 6 passed; 0 failed\n"),
     {"say": "Two changes: the check in search, and a lower limit."},
     {"diff": {"id": "e1", "title": "src/routes.rs", "path": "{cwd}/src/routes.rs", "status": "pending",
               "old": ROUTES.splitlines(),
@@ -177,7 +177,7 @@ TOOLS = [
     {"await_asks": True},
 ]
 ROWS = [("search", "Searched", "Limiter"), ("read", "Read", "src/routes.rs"), ("edit", "Edited", "src/limits.rs"),
-        ("execute", "Ran", "cargo test -j 8")]
+        ("execute", "Ran", "cargo test -j 4")]
 REVIEW_TEXT = "Coding agent proposed 2 edits in 2 files"
 # The review bar's position words: the edit to src/limits.rs is stale from the start (the working tree already holds
 # its new lines) and the one to src/routes.rs waits; the first hunk band's Reject then rejects the waiting one.

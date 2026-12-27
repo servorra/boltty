@@ -169,7 +169,7 @@ useradd -m b; cp -r /src /home/b/pkg; chown -R b /home/b/pkg
 namcap /home/b/pkg/PKGBUILD | grep " E: " && { echo "FAIL: namcap errors in PKGBUILD"; exit 1; }
 cd /home/b/pkg
 echo "b ALL=(ALL) NOPASSWD: /usr/bin/pacman" > /etc/sudoers.d/b
-sudo -u b env MAKEFLAGS=-j8 CARGO_BUILD_JOBS=8 makepkg -s --noconfirm --skipchecksums >/tmp/makepkg.log 2>&1 || { tail -n 20 /tmp/makepkg.log; echo "FAIL: makepkg failed"; exit 1; }
+sudo -u b env MAKEFLAGS=-j4 CARGO_BUILD_JOBS=4 makepkg -s --noconfirm --skipchecksums >/tmp/makepkg.log 2>&1 || { tail -n 20 /tmp/makepkg.log; echo "FAIL: makepkg failed"; exit 1; }
 built=$(find /home/b/pkg -maxdepth 1 -name "*.pkg.tar.zst" -printf "%f\n" | sort)
 [ "$(printf "%s\n" "$built" | wc -l)" = 3 ] || { echo "FAIL: makepkg did not build exactly three packages: $(echo $built)"; exit 1; }
 (cd /home/b/pkg && pacman -U --noconfirm $built >/dev/null)

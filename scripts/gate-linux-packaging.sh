@@ -50,7 +50,7 @@ export BOLTTY_BUILD_LOCK="$lock"
 export CARGO_TARGET_DIR="$build/target"
 [[ -n $arch_only ]] || : "${CARGO_HOME:?set CARGO_HOME}"
 export CARGO_NET_OFFLINE=true
-export CARGO_BUILD_JOBS=8
+export CARGO_BUILD_JOBS=4
 mkdir -p "$build"
 work=$(mktemp -d "$build/gate.XXXXXXXX")
 said_fail() {
@@ -262,7 +262,7 @@ PY
 fi
 timeout 1800 "$root/scripts/vendor-tarball.sh" "$tarball"
 timeout 1800 flock "$lock" rpmbuild -bb \
-    --define "_topdir $work/rpmbuild" --define '_smp_mflags -j8' \
+    --define "_topdir $work/rpmbuild" --define '_smp_mflags -j4' \
     packaging/fedora/boltty.spec
 mapfile -t rpms < <(find "$work/rpmbuild/RPMS" -type f -name '*.rpm' ! -name '*debuginfo*' ! -name '*debugsource*')
 [[ ${#rpms[@]} == 1 ]] || { echo 'Expected exactly one binary RPM' >&2; exit 1; }

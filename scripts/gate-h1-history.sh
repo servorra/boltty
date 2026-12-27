@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
 mkdir -p "$CARGO_TARGET_DIR"
-flock "${BOLTTY_BUILD_LOCK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-build.lock}" cargo build --offline -j 8 -p boltty-server --bin boltty-server -p boltty-cli --bin boltty-cli
+flock "${BOLTTY_BUILD_LOCK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-build.lock}" cargo build --offline -j 4 -p boltty-server --bin boltty-server -p boltty-cli --bin boltty-cli
 fail=0
 # Linux links the system SQLite; nothing bundled.
 if ldd "$CARGO_TARGET_DIR/debug/boltty-server" | grep -q 'libsqlite3\.so\.0 => /' &&

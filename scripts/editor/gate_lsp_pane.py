@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Gates K1 to K12: the language server client in the editor pane (editor-plan.md section 12, K), in a real window,
+"""Gates K1 to K14: the language server client in the editor pane (editor-plan.md section 12, K), in a real window,
 with the fake language server (fake_lsp_server.py) set as Rust's server through the config's `language_servers`.
 
-Usage: gate_lsp_pane.py [--app PATH] [--fault NAME] [--only K1|...|K12] [--keep]
+Usage: gate_lsp_pane.py [--app PATH] [--fault NAME] [--only K1|...|K14] [--keep]
 
 Runs boltty (built with the control-faults feature) on a private Xvfb, 2000 x 1000 logical px, one terminal pane,
 cursor blink off, with the window chrome gates' harness (chrome_harness.RealWindow: scratch HOME and XDG folders). The
@@ -83,11 +83,19 @@ didChange; positions below are the editor's, 1-based):
                   than the server's was started under the window.
   K12 rename      basic: as K4, but the rename field is clicked before "first" is typed: main.rs's line 3 is
       clicked     "    let one = proj::first();"; Ctrl+End, "zz" typed then: within 2 s the editor shows "zz".
+  K13 below a     basic: "al" typed at the end of main.rs, Enter, then F2, without a fold and with main folded: the
+      fold        completion list and the rename field open 0 to 8 px below the cursor's row, and with the fold within
+                  1 px of where they do without.
+  K14 typed on    slow (each answer 3 s after its request): "a" typed at the end of main.rs, 1 s later "l", then nothing.
+                  The answer to "a" is for an older text, so the server is asked once more, for column 2: within 9 s of
+                  the "a" editor-completion's items are exactly alpha_one and alpha_two, and 1 s later the server's log
+                  holds exactly two completion requests, at characters 1 and 2 of the last line.
 
 Planted faults (BOLTTY_CONTROL_FAULT; each must fail exactly its check):
   completion-unfiltered K1, hover-raw-markdown K2, diag-off-by-one K3, rename-writes-disk K4, missing-silent K5,
   notice-every-file K5, crash-blocks K6, slow-blocks K7, format-waits-forever K8, definition-peeks K9,
-  problems-stale K10, quickfix-runs-local K11, editor-popup-keeps-keyboard K11 (and K12 with --only K12)
+  problems-stale K10, quickfix-runs-local K11, editor-popup-keeps-keyboard K11 (and K12 with --only K12),
+  fold-popup-counts-lines K13, completion-asked-once K14
 
 Prints one "PASS Kn name" or "FAIL Kn name: why" line per check, then PASS (exit 0) or FAIL (exit 1). While the pane
 has no language server client, every check fails with what it did not find.
@@ -155,6 +163,8 @@ NAMES = {
     "K10": "problems",
     "K11": "quick-fix",
     "K12": "rename-clicked",
+    "K13": "below-a-fold",
+    "K14": "typed-on",
 }
 FAULTS = {
     "completion-unfiltered": "K1",
@@ -169,6 +179,8 @@ FAULTS = {
     "definition-peeks": "K9",
     "problems-stale": "K10",
     "quickfix-runs-local": "K11",
+    "fold-popup-counts-lines": "K13",
+    "completion-asked-once": "K14",
     "editor-popup-keeps-keyboard": "K11",
 }
 results = {}
@@ -715,6 +727,65 @@ def k12(s, wrong):
         wrong.append("typed after the rename: not in the editor")
 
 
+def k13(s, wrong):
+    def gap(name):
+        """From the bottom of the cursor's row to the top of the landmark `name`, in px."""
+        box = (wait(lambda: s.present(name), 3) or {}).get("box")
+        if box is None:
+            raise Fail(f"{name} did not open (folded {folded})")
+        area = s.text()
+        line = area["cursors"][-1][0] - area["first"]
+        # The rows drawn are fewer than the lines above a fold, so the cursor's row is found from the file's last.
+        row = area["row_tops"][-1] if line >= len(area["row_tops"]) or folded else area["row_tops"][line]
+        return round(box[1] - (area["box"][1] + row + area["line_height"]))
+
+    s.open("main.rs")
+    # Typed before the server is ready, "al" asks nobody for a list.
+    if not wait(lambda: s.bar().get("server") == "ready", 15):
+        raise Fail(f"the language server is {s.bar().get('server')!r}")
+    gaps = {}
+    for folded in (False, True):
+        if folded:
+            s.go_to(1, 1)
+            s.win.key("ctrl+shift+bracketleft")
+            if not wait(lambda: len(s.text().get("lines") or []) <= 2, 3):
+                raise Fail("main did not fold")
+        s.win.key("ctrl+End")
+        s.win.type("al")
+        completion = gap("editor-completion")
+        s.win.key("Return")
+        time.sleep(0.5)
+        s.win.key("F2")
+        gaps[folded] = (completion, gap("editor-rename"))
+        s.win.key("Escape", *["BackSpace"] * len("alpha_one"))
+        time.sleep(0.4)
+    for place, name in enumerate(("completion", "rename")):
+        if not 0 <= gaps[False][place] <= 8:
+            wrong.append(f"the {name} box opens {gaps[False][place]} px below the cursor's row without a fold")
+        if abs(gaps[True][place] - gaps[False][place]) > 1:
+            wrong.append(f"the {name} box is {gaps[True][place]} px below the row under a fold, {gaps[False][place]} without")
+
+
+def k14(s, wrong):
+    s.open("main.rs")
+    if not wait(lambda: s.bar().get("server") == "ready", 15):
+        raise Fail(f"the language server is {s.bar().get('server')!r}")
+    s.win.key("ctrl+End")
+    time.sleep(0.5)
+    before = time.monotonic()
+    s.win.type("a")
+    time.sleep(1)
+    s.win.type("l")
+    want = ["alpha_one", "alpha_two"]
+    items = wait(lambda: (s.present("editor-completion") or {}).get("items"), before + 9 - time.monotonic())
+    if items != want:
+        wrong.append(f"completion items {items} 9 s after the first letter, want {want}")
+    time.sleep(1)
+    asked = [m["params"]["position"] for m in s.log_in() if m.get("method") == "textDocument/completion"]
+    if [place["character"] for place in asked] != [1, 2] or len({place["line"] for place in asked}) != 1:
+        wrong.append(f"the server was asked at {asked}, want characters 1 and 2 of one line")
+
+
 KOTLIN = {"kotlin": {"command": ["no-such-lsp-xyz"], "root_markers": ["build.gradle.kts"]}}
 CHECKS = {
     "K1": lambda: run("K1", k1),
@@ -729,6 +800,8 @@ CHECKS = {
     "K10": lambda: run("K10", k10, scenario="fixable"),
     "K11": lambda: run("K11", k11),
     "K12": lambda: run("K12", k12),
+    "K13": lambda: run("K13", k13),
+    "K14": lambda: run("K14", k14, scenario="slow"),
 }
 
 

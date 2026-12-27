@@ -25,7 +25,7 @@ Gates 3, 8, 10, 12 and 15 run with tab_groups "none" (FLAT_GATES: since Y79 the 
 active one, so these gates, which count or click every row, would not see them all); the others group by project.
 
 Gates and their expected values:
-   1 standards       cargo fmt -p boltty -- --check and cargo clippy -j 8 -p boltty --all-targets --no-deps -- -D warnings exit 0;
+   1 standards       cargo fmt -p boltty -- --check and cargo clippy -j 4 -p boltty --all-targets --no-deps -- -D warnings exit 0;
                      the design gate's loose-numbers check finds 0 hits in crates/boltty/src.
    2 horizontal      default tab_style, 2 tabs: side-tabs [0,0,0,0]; 2 "tab" controls; gate-controls.py passes.
    3 vertical        3 tabs: side-tabs width 236 +-0.5; 3 list-row controls (group side-tabs), each 48 tall; no

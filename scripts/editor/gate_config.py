@@ -6,7 +6,7 @@ Usage: gate_config.py [--app PATH] [--only C1|C2] [--fault NAME] [--keep]
 
   C1  crates/boltty-state/tests/editor_config_gate.rs (its module comment holds the contract and the expected values:
       defaults, every key changed in JSON, the same in the XML form written and loaded again, and the exact errors),
-      each test in a process of its own, `cargo test --release -j 8` into the repository's target/ under the build
+      each test in a process of its own, `cargo test --release -j 4` into the repository's target/ under the build
       lock. C1 passes when all four tests pass.
   C2  a real window: boltty (--app, else $BOLTTY_BIN, else target/release/boltty, built with
       control-faults) in the side tabs harness at scale 1, PATH ~/bin:/usr/bin:/bin, with ~/bin/rust-analyzer a
@@ -99,7 +99,7 @@ def c1():
     if FAULT == "command-string-split":
         features = ["--features", "faults"]
         env["BOLTTY_CONTROL_FAULT"] = FAULT
-    base = ["cargo", "test", "--release", "-p", "boltty-state", "--test", "editor_config_gate", *features, "-j", "8"]
+    base = ["cargo", "test", "--release", "-p", "boltty-state", "--test", "editor_config_gate", *features, "-j", "4"]
     built = subprocess.run(["flock", LOCK, *base, "--no-run"], cwd=REPO, env=env, capture_output=True, text=True)
     if built.returncode:
         check("C1", False, f"the tests do not build: {first_error(built.stderr)}")

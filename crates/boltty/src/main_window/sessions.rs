@@ -68,10 +68,13 @@ impl MainWindow {
         self.kit.record().landmark_with_fields("session-client", 0, fields)
     }
 
-    /// Gives Settings the `pane_commands` value the server applies, for the row that shows it.
+    /// Gives Settings what its rows show of the server's sessions: the `pane_commands` value it applies and how many
+    /// sessions have no handle. The planted fault `handles-uncounted` leaves the count out.
     pub(super) fn share_session_state(&mut self) {
         let applied = Some(self.status.agent.pane_commands.0.clone()).filter(|applied| !applied.is_empty());
         self.settings.set_pane_commands_applied(applied);
+        let counted = !self.kit.record().faults().is("handles-uncounted");
+        self.settings.set_without_handle(if counted { self.status.agent.without_handle } else { 0 });
     }
 
     /// The id of tab `index` as a session: its first pane.

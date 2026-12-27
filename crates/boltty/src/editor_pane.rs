@@ -2776,6 +2776,9 @@ impl EditorView {
         record.set_landmark_fields("editor-text", slot, fields);
         let mut gutter_fields = serde_json::Map::new();
         gutter_fields.insert("git".into(), self.git_record());
+        let git_bars = self.git_bars(&drawn_numbers, line, t::EDITOR_CODE_TOP - part);
+        let bars_record: Vec<Value> = git_bars.iter().map(|bar| bar.record(scale)).collect();
+        gutter_fields.insert("git_bars".into(), Value::from(bars_record));
         // Widths in device px, as the record writes every box.
         gutter_fields.insert("git_bar".into(), json!(t::EDITOR_GIT_BAR_WIDTH * scale));
         gutter_fields.insert("numbers".into(), json!(t::EDITOR_NUMBERS_WIDTH * scale));
@@ -2926,7 +2929,7 @@ impl EditorView {
             .bottom_0()
             .left_0()
             .w(px(gutter_width))
-            .children(self.git_bar(top, rows, line))
+            .children(self.git_bar(&git_bars))
             .child(record.landmark("editor-gutter", slot))
             .child(record.landmark("editor-folds", slot));
         // A view laid out for the first time draws once more when it knows its size, so the record's positions (and

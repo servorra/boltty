@@ -177,8 +177,8 @@ run_gate() {
 summary() { grep '^FAIL' <<<"$1" | head -n 3 | tr '\n' ';' || true; }
 
 for path in "$binary:scripts/build-programs.sh --faults --release" \
-  "$probe:cargo build -j 8 --release -p boltty-acp --example acp_probe --features faults" \
-  "$model:cargo build -j 8 --release -p boltty-state --example agent_view_dump"; do
+  "$probe:cargo build -j 4 --release -p boltty-acp --example acp_probe --features faults" \
+  "$model:cargo build -j 4 --release -p boltty-state --example agent_view_dump"; do
   file=${path%%:*}
   if [[ -x $file ]]; then ok "binary $file"; else fail "no binary at $file (build it with \`${path#*:}\`)"; fi
 done

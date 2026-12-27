@@ -21,6 +21,8 @@ mod events;
 #[path = "masking.rs"]
 mod masking;
 pub use masking::set_request_owner;
+#[path = "shown_commands.rs"]
+mod shown_commands;
 #[path = "stored_secrets.rs"]
 pub mod stored_secrets;
 #[path = "status.rs"]
@@ -417,6 +419,8 @@ pub(crate) struct Tab {
     commands: Mutex<Commands>,
     process: Mutex<Option<Process>>,
     actions: Mutex<actions::ActionState>,
+    /// The commands the pane's last screen named, as it showed them.
+    shown_commands: Mutex<shown_commands::ShownCommands>,
     /// Saved history's actor: 'you' or the agent whose input came last.
     last_actor: Mutex<String>,
     /// The configured agent tool this terminal was opened for, named by the owner.
@@ -469,6 +473,7 @@ impl Tab {
             }),
             process: Mutex::new(None),
             actions: Mutex::new(actions::ActionState::default()),
+            shown_commands: Mutex::default(),
             last_actor: Mutex::new("you".into()),
             agent_tool: Mutex::new(None),
             tool_armed: AtomicBool::new(false),
@@ -588,10 +593,33 @@ impl Tab {
         self.save_history();
     }
     pub fn feed(&self, command: &str, bytes: &[u8]) {
+        self.take_output(bytes, !bytes.is_empty(), |terminal, mask| terminal.feed_masked(command, bytes, mask));
+    }
+    /// When output the terminal holds back for a synchronized update must show; None while it holds none.
+    pub fn held_until(&self) -> Option<Instant> {
+        self.terminal.lock().unwrap().held_until()
+    }
+    /// Until when the windows are not told of a large output whose rest may follow; None when they know all.
+    pub fn untold_until(&self) -> Option<Instant> {
+        self.terminal.lock().unwrap().untold_until()
+    }
+    /// Tells the windows of the output that waited for its rest.
+    pub fn tell_window(&self) {
+        self.terminal.lock().unwrap().untold = None;
+        self.notify_window();
+    }
+    /// Shows the output held back for a synchronized update that the program has not ended.
+    pub fn release_held_output(&self) {
+        self.take_output(&[], true, Terminal::release_held);
+    }
+    /// Has the terminal take output with `take`, which returns the replies the program is owed, then does what new
+    /// output brings with it. `bytes` is what just came from the program, and `shows` says whether anything did.
+    fn take_output(&self, bytes: &[u8], shows: bool, take: impl FnOnce(&mut Terminal, &crate::terminal::LineMask<'_>) -> Vec<Vec<u8>>) {
         *self.last_output.lock().unwrap() = Instant::now();
-        let (responses,starts,notices,reports)={
+        let (responses,starts,notices,reports,told)={
             let mut terminal=self.terminal.lock().unwrap();
-            let responses=terminal.feed_masked(command,bytes,&|lines,wraps,cursor| {
+            let before=terminal.woken_for();
+            let responses=take(&mut terminal,&|lines: &mut [String],wraps: &[bool],cursor| {
                 // While the policy is held a command is kept as typed: every later reader masks it.
                 self.safety.policy.held().is_some() || self.safety.policy.mask_lines(lines,wraps,cursor).is_ok()
             });
@@ -602,7 +630,7 @@ impl Tab {
             {
                 logs.marked(&self.id);
             }
-            (responses,terminal.take_command_starts(),terminal.take_notices(),terminal.take_reports())
+            (responses,terminal.take_command_starts(),terminal.take_notices(),terminal.take_reports(),terminal.told()!=before)
         };
         self.take_reports(bytes, reports);
         // A side shell's commands and notices are the user's alone: nothing of them is recorded or saved.
@@ -632,11 +660,13 @@ impl Tab {
         if !side {
             self.save_history();
         }
-        if !bytes.is_empty() {
+        if shows {
             *self.last_output.lock().unwrap()=Instant::now();
             if !side {
                 self.safety.readiness.activity(&self.id);
             }
+        }
+        if told {
             self.notify_window();
         }
         if !responses.is_empty()
@@ -662,6 +692,10 @@ impl Tab {
         crate::faults::plant_reports(bytes, &self.reports);
     }
     pub fn eof(&self, _: &str) {
+        // The program is gone, so the end of its update will not come.
+        if self.held_until().is_some() {
+            self.release_held_output();
+        }
         self.terminal.lock().unwrap().eof();
         if !self.side.load(Ordering::Acquire) {
             self.save_history();
@@ -1246,6 +1280,7 @@ impl Engine {
             "rows" => &["tab_id", "from", "count"],
             "scroll" => &["tab_id", "delta"],
             "input" => &["tab_id", "data"],
+            "run_again" => &["tab_id", "block_id"],
             "resize" => &["tab_id", "rows", "cols", "cell_width", "cell_height"],
             "reset" => &["tab_id", "clear"],
             "permission_get" | "terminal_cwd" | "terminal_info" | "close_info" => &["tab_id"],
@@ -1621,8 +1656,9 @@ impl Engine {
                 // after the lock is released, so the PTY feed runs while the masker works; nothing unmasked
                 // leaves this function. Placements clone only Arc headers, never their RGBA buffers.
                 let (text, screen) = terminal.display_window(whole, crate::faults::mask_screen_only());
-                let block_anchors = terminal.card_metadata();
+                let mut block_anchors = terminal.card_metadata();
                 drop(terminal);
+                self.mask_cards(&tab, &mut block_anchors);
                 let snapshot = screen.masked(&self.0.1.policy.display_text(text)?);
                 let mut pixels = Vec::new();
                 for image in &snapshot.images {
@@ -1751,10 +1787,12 @@ impl Engine {
                 if bytes.len() > 65536 {
                     return Err(error("resource_limit", "input exceeds 64 KiB"));
                 }
+                self.refuse_masked_command(&tab, &bytes)?;
                 self.client_typed(tab_id)?;
                 self.input(tab_id, &bytes)?;
                 Ok(json!({}))
             }
+            "run_again" => self.run_again(&tab, string(args, "block_id")?),
             "resize" => {
                 // The window's cell size in logical pixels, when it sends one: images sized in pixels or percent
                 // (iTerm2) are laid out in cells with it.

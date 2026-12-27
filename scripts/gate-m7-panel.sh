@@ -14,7 +14,7 @@ mkdir -p -- "$CARGO_TARGET_DIR" "$(dirname -- "$BOLTTY_BUILD_LOCK")"
 # Release the lock before the M4 Python gate captures its prebuilt executables.
 (
     flock -x 9
-    cargo build --offline --locked --workspace --bins -j 8
+    cargo build --offline --locked --workspace --bins -j 4
 ) 9>"$BOLTTY_BUILD_LOCK"
 "$CARGO_TARGET_DIR/debug/boltty-panel-gate"
 # A planted fault exits at the fixed save-byte comparison above, never here.

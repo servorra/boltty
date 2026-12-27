@@ -11,7 +11,7 @@ case ${BOLTTY_GATE_FAULT:-} in ''|look|store|settings|idle) ;; *) echo 'FAIL: un
 mkdir -p "$CARGO_TARGET_DIR/look"
 work=$(mktemp -d "$CARGO_TARGET_DIR/look/gate.XXXXXXXX")
 trap 'rc=$?; rm -rf -- "$work"; if (( rc != 0 )); then echo "FAIL: M11 look" >&2; fi' EXIT
-flock "$BOLTTY_BUILD_LOCK" cargo build --offline --locked -p boltty --bin boltty --bin boltty-look-gate -j 8
+flock "$BOLTTY_BUILD_LOCK" cargo build --offline --locked -p boltty --bin boltty --bin boltty-look-gate -j 4
 "$CARGO_TARGET_DIR/debug/boltty-look-gate" "$work/scene.rgba" > "$work/observations.json"
 if [[ ${1:-} == --dark-only ]]; then
     python3 scripts/gate-m11-look.py --dark-only < "$work/observations.json"

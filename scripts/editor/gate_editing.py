@@ -6,7 +6,7 @@ Usage: gate_editing.py [--only E1|E2|...] [--fault NAME] [--faults]
 Prints "PASS En name" or "FAIL En name: why" per check, then PASS (exit 0) or FAIL (exit 1). The checks are the
 tests in crates/boltty-editor/tests/editing_gate.rs, whose module comment fixes their expected values and the
 contract they set for the crate. Each runs in a process of its own (`--exact`), built with `cargo test --release
--j 8` into the repository's target/ under the build lock (BOLTTY_BUILD_LOCK, else <tmp>/boltty-build.lock). While
+-j 4` into the repository's target/ under the build lock (BOLTTY_BUILD_LOCK, else <tmp>/boltty-build.lock). While
 the crate does not exist, or does not compile against the tests, every check fails with cargo's first error.
 
 E6's expected values come from Python's re on the corpus's lines.rs (make_corpora.py), worked out here before the run

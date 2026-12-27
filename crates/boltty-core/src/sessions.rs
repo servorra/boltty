@@ -825,6 +825,18 @@ impl Engine {
         json!({"handles": handles})
     }
 
+    /// How many sessions have a title and no handle, so that only their ids find them; 0 unless `session_names` is
+    /// `title_and_handle`. A tab without a name is no session.
+    pub(super) fn without_handle(&self) -> usize {
+        let s = self.0.0.lock().unwrap();
+        if Self::sessions_settings(&s).session_names != SessionNames::TitleAndHandle {
+            return 0;
+        }
+        (0..s.workspace.groups.len())
+            .filter(|&index| s.workspace.groups[index].name.is_some() && s.clients.handle(&s.workspace, index).is_none())
+            .count()
+    }
+
     /// `tab_rename`'s rules for sessions: a name another tab has is refused (except under `title_and_handle`, where
     /// titles need not be unique), and under `plain` only plain names are taken. `handle` sets or clears the
     /// session's handle.

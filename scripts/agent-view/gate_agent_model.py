@@ -6,7 +6,7 @@ Usage: gate_agent_model.py [--model PATH] [--fault NAME] [--only V1|V2|...]
 
 The model is reached through a small adapter, an example of the boltty-state crate:
 
-    cargo build -j 8 --release -p boltty-state --example agent_view_dump
+    cargo build -j 4 --release -p boltty-state --example agent_view_dump
     target/release/examples/agent_view_dump [--post-ai]   (--model PATH names another)
 
 It reads a JSON array of `boltty_api::agent::Entry` (its serde wire form, `"kind"` tagged) on stdin, builds the view
@@ -90,7 +90,7 @@ FAULT = arg("--fault")
 ONLY = arg("--only")
 VIEW_FAULTS = ("view-tools-open", "view-diff-uncut", "view-raw-control-bytes", "view-postai-rows")
 FAULTS = (*VIEW_FAULTS, "engine-gpui")
-BUILD = "cargo build -j 8 --release -p boltty-state --example agent_view_dump"
+BUILD = "cargo build -j 4 --release -p boltty-state --example agent_view_dump"
 ENGINE_CHECK = REPO / "scripts/terminal-pane/check_engine_free.sh"
 NBSP = " "
 

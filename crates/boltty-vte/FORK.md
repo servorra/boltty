@@ -27,5 +27,7 @@ Wilm, Christian Duerr and the vte contributors. Licensed under Apache-2.0 or MIT
   sequence), each item after the handler has acted on it, also when a synchronized update ends. Boltty reads its
   shell marks and images this way in the same parse, instead of running a second parser over the same bytes.
   `advance` is unchanged (it watches nothing).
+- `src/ansi.rs`: `Processor::stop_sync_watched` ends a synchronized update for a caller that watches, and
+  `SYNC_UPDATE_TIMEOUT` is public, so Boltty's session server can show an update whose end never comes.
 - Renamed the package to `boltty-vte` and the library to `boltty_vte`; `publish = false`.
 - `examples/parselog.rs` and one doc example: `vte::` renamed to `boltty_vte::`.

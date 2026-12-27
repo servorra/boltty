@@ -1,5 +1,31 @@
 # Changelog
 
+## 2.7.1 - 2026-12-26
+
+### Security
+
+- A secret in a command line is masked wherever a window shows that command: **Copy command** put it on the clipboard as
+  typed since 2.2.0, and the side tab's line, the command line that stays on top while its output scrolls, and the help
+  panel's **Ask about this** showed it. A program allowed to drive the server from another instance could read it with
+  the screen. What went to agents, models, the history and the logs was masked.
+
+### Fixed
+
+- **Run again** runs a command that holds a secret as it was typed. The server does it, so the window never has the secret.
+- A pane no longer freezes when its program begins a synchronized update (`CSI ? 2026 h`) and never ends it, for example
+  because it crashed: what the program printed shows after 150 ms, as does everything after it.
+- A program that redraws its whole pane makes the window draw once for each redraw, not once more for a half-drawn one or
+  for a synchronized update that had not ended. Less processor time, and no flicker of half a screen.
+- Editor: the coloured git bars stand beside their lines. They were drawn 6 px too high, and below a folded block beside
+  lines that had not changed. A change that is folded away completely has no bar until it is unfolded.
+- Editor: the completion list and the other menus at the cursor open at the cursor below a folded block, not further down.
+- A settings file with a bad value, or one that ends in the middle, is said on the status line at once, with its line and
+  what Boltty goes on with. Until now only Settings and standard error said it.
+- "Session server is another build" goes from the status line once the server has been updated, also from a terminal.
+- Settings > Sessions says how many sessions have no handle when names are a title and a unique handle.
+- Editor: the completion list also comes when you type on before the language server has answered. Until now that word got
+  none.
+
 ## 2.7.0 - 2026-12-26
 
 ### Added

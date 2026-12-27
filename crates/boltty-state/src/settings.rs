@@ -5,6 +5,8 @@ use serde_json::Value;
 use std::{fs::{self, OpenOptions}, io::{Read, Write}, path::{Path, PathBuf}, sync::atomic::{AtomicU64, Ordering}};
 
 const MAX_BYTES: u64 = 1024 * 1024;
+/// The problem of a settings file that is gone.
+const REMOVED: &str = "settings file was removed; keeping last good settings";
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
 pub struct Settings {
@@ -16,6 +18,8 @@ pub struct Settings {
     document: Value,
     observed: Option<Vec<u8>>,
     last_error: Option<String>,
+    /// Whether that problem is only a value or two that fell back, the file's other settings being in use.
+    partly: bool,
 }
 impl Settings {
     /// Missing files represent defaults and are created only on the first edit. A file that does
@@ -24,10 +28,10 @@ impl Settings {
     pub fn open(path: impl Into<PathBuf>) -> Result<Self, String> {
         let path = path.into();
         let (observed, read_error) = match read_optional(&path) { Ok(bytes) => (bytes, None), Err(error) => (None, Some(error)) };
-        let mut settings = Self { config: defaults(&path), bytes: empty(&path), document: Value::Object(Default::default()), observed: observed.clone(), last_error: read_error, path };
+        let mut settings = Self { config: defaults(&path), bytes: empty(&path), document: Value::Object(Default::default()), observed: observed.clone(), last_error: read_error, partly: false, path };
         if let Some(bytes) = observed {
             match validate_soft(&settings.path, &bytes) {
-                Ok((config, document, soft)) => { settings.config = config; settings.document = document; settings.bytes = bytes; settings.last_error = soft; }
+                Ok((config, document, soft)) => { settings.config = config; settings.document = document; settings.bytes = bytes; settings.partly = soft.is_some(); settings.last_error = soft; }
                 Err(error) => settings.last_error = Some(error),
             }
         }
@@ -39,6 +43,17 @@ impl Settings {
     pub fn document(&self) -> &Value { &self.document }
     /// The file's current problem (with its line), while the last good settings stay in use.
     pub fn error(&self) -> Option<&str> { self.last_error.as_deref() }
+    /// The file's current problem as the window's notice says it, with what Boltty goes on with.
+    pub fn problem_notice(&self) -> Option<String> {
+        let error = self.last_error.as_deref()?;
+        Some(if self.partly {
+            format!("{error}. The file's other settings are in use")
+        } else if error == REMOVED {
+            error.to_owned()
+        } else {
+            format!("{error}. Boltty goes on with the settings it had, or with the defaults if it has just started")
+        })
+    }
     /// The sentence naming the keys the last good file holds that Boltty ignores.
     pub fn unknown_notice(&self) -> Option<String> {
         crate::unknown_keys::file_notice(&self.path, std::str::from_utf8(&self.bytes).ok()?)
@@ -51,19 +66,21 @@ impl Settings {
             Err(error) => {
                 if self.last_error.as_ref() == Some(&error) { return Ok(false); }
                 self.last_error = Some(error.clone());
+                self.partly = false;
                 return Err(error);
             }
         };
         if observed == self.observed { return Ok(false); }
         self.observed = observed.clone();
         let Some(bytes) = observed else {
-            let error = "settings file was removed; keeping last good settings".to_owned();
+            let error = REMOVED.to_owned();
             self.last_error = Some(error.clone());
+            self.partly = false;
             return Err(error);
         };
         match validate_soft(&self.path, &bytes) {
-            Ok((config, document, soft)) => { self.config = config; self.document = document; self.bytes = bytes; self.last_error = soft; Ok(true) }
-            Err(error) => { self.last_error = Some(error.clone()); Err(error) }
+            Ok((config, document, soft)) => { self.config = config; self.document = document; self.bytes = bytes; self.partly = soft.is_some(); self.last_error = soft; Ok(true) }
+            Err(error) => { self.last_error = Some(error.clone()); self.partly = false; Err(error) }
         }
     }
     pub fn set(&mut self, key: &str, value: Value) -> Result<&Config, String> {

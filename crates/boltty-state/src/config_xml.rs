@@ -46,7 +46,8 @@ fn unknown_value(raw: &str) -> Value {
 
 /// The settings of a config.xml text, in file order. Errors read "line N: ...".
 pub fn parse(text: &str) -> Result<Vec<Entry>, String> {
-    let doc = roxmltree::Document::parse(text).map_err(|e| format!("line {}: {}", e.pos().row, plain(&e.to_string())))?;
+    let doc = roxmltree::Document::parse(text)
+        .map_err(|e| cut_short(text, &e).unwrap_or_else(|| format!("line {}: {}", e.pos().row, plain(&e.to_string()))))?;
     let line = |node: roxmltree::Node| doc.text_pos_at(node.range().start).row;
     let root = doc.root_element();
     if root.tag_name().name() != "boltty" {
@@ -80,6 +81,34 @@ pub fn parse(text: &str) -> Result<Vec<Entry>, String> {
         out.push(Entry { key, value, line: line(node) });
     }
     Ok(out)
+}
+
+/// How many places a file that ends too early is tried at for its last whole setting.
+const CUT_TRIES: usize = 256;
+
+/// The error of a file that ends in the middle, as one does whose writing was broken off: the line its unfinished part
+/// begins on, the setting it ends in and the last whole one before it. None for any other file.
+fn cut_short(text: &str, error: &roxmltree::Error) -> Option<String> {
+    let text = text.trim_end();
+    let at_end = matches!(error, roxmltree::Error::UnclosedRootNode | roxmltree::Error::UnexpectedEndOfStream)
+        || error.pos().row as usize == text.lines().count();
+    if !at_end || text.ends_with("</boltty>") {
+        return None;
+    }
+    // The longest start of the file that is well-formed once <boltty> is closed after it.
+    let (end, last) = text.rmatch_indices('>').take(CUT_TRIES).find_map(|(at, _)| {
+        let whole = format!("{}</boltty>", &text[..=at]);
+        let doc = roxmltree::Document::parse(&whole).ok()?;
+        let last = doc.root_element().children().rfind(|node| node.is_element());
+        Some((at + 1, last.map(|node| node.tag_name().name().to_owned())))
+    })?;
+    let rest = text[end..].trim_start();
+    let line = text[..text.len() - rest.len()].matches('\n').count() + 1;
+    let name: String = rest.strip_prefix('<').unwrap_or_default().chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
+    let place = if name.is_empty() { "before </boltty>".to_owned() } else { format!("inside {name}") };
+    let read = last.map_or("no setting could be read".to_owned(), |key| format!("the last setting that could be read is {key}"));
+    Some(format!("line {line}: the file is not complete: it ends {place}, and {read}"))
 }
 
 /// roxmltree ends its messages with " at ROW:COL"; the line is given in front instead.
@@ -559,6 +588,23 @@ mod tests {
         assert_eq!(write(&back), text);
         let old = modernize(&serde_json::json!({"font_size_pt":12,"rails":false,"columns":90}));
         assert_eq!(old, serde_json::json!({"font_size":16.0,"tools_panel":"off","columns":90}));
+    }
+
+    #[test]
+    fn a_file_that_ends_too_early_says_so() {
+        let start = "<?xml version=\"1.0\"?>\n<boltty version=\"1\">\n";
+        let said = |rest: &str| parse(&format!("{start}{rest}")).unwrap_err();
+        let whole = "  <tools_panel>on</tools_panel>\n";
+        assert_eq!(said(&format!("{whole}  <command_input>edi")),
+            "line 4: the file is not complete: it ends inside command_input, and the last setting that could be read is tools_panel");
+        assert_eq!(said(&format!("{whole}  <command_input>editor</command_in")),
+            "line 4: the file is not complete: it ends inside command_input, and the last setting that could be read is tools_panel");
+        assert_eq!(said(whole),
+            "line 3: the file is not complete: it ends before </boltty>, and the last setting that could be read is tools_panel");
+        assert_eq!(said("  <agents>\n    <agent><name>Pi</name>\n"),
+            "line 3: the file is not complete: it ends inside agents, and no setting could be read");
+        // A wrong tag in a whole file is that tag's error.
+        assert!(!said("  <font_size>16</font_sizee>\n</boltty>\n").contains("not complete"));
     }
 
     #[test]

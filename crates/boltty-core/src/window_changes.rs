@@ -40,7 +40,7 @@ pub(super) fn wait_tab(tab:&Tab,after:u64,timeout:Duration)->(u64,bool,bool){
         let seen=signal.current();
         // A closed tab answers at once, so the window fetches and learns it is gone.
         if tab.closed.load(Ordering::Acquire){return (after.wrapping_add(1),true,false);}
-        let generation=tab.terminal.lock().unwrap().generation;
+        let generation=tab.terminal.lock().unwrap().told();
         if generation!=after{return (generation,true,finished());}
         if finished(){return (after,false,true);}
         let left=deadline.saturating_duration_since(Instant::now());

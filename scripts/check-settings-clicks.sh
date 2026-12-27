@@ -10,7 +10,7 @@ mkdir -p "$CARGO_TARGET_DIR"
 exec 9>"${BOLTTY_BUILD_LOCK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-build.lock}"
 flock 9
 if [[ ${BOLTTY_GATE_BINARIES_READY:-0} != 1 ]]; then
-  cargo build --offline -p boltty --bin boltty --bin boltty-agent-gate -j8
+  cargo build --offline -p boltty --bin boltty --bin boltty-agent-gate -j4
 fi
 work=$(mktemp -d "$CARGO_TARGET_DIR/settings-clicks.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT

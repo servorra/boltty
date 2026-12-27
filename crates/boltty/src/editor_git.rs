@@ -34,6 +34,26 @@ impl Head {
     }
 }
 
+/// One bar in the gutter: the mark's kind and recorded line, and its place in logical px below the gutter's top.
+pub(super) struct GitBar {
+    kind: ChangeKind,
+    line: usize,
+    top: f32,
+    height: f32,
+}
+
+impl GitBar {
+    /// The bar in editor-gutter's "git_bars" field, in device px.
+    pub(super) fn record(&self, scale: f32) -> Value {
+        json!({
+            "kind": kind_name(self.kind),
+            "line": self.line,
+            "top": (self.top * scale).round() as i64,
+            "height": (self.height * scale).round() as i64,
+        })
+    }
+}
+
 /// The record's name for a mark's kind.
 fn kind_name(kind: ChangeKind) -> &'static str {
     match kind {
@@ -96,40 +116,70 @@ impl EditorView {
             .collect()
     }
 
-    /// The gutter's 3 px bar for the lines on screen: green for added lines, blue for changed ones, a red wedge
-    /// where lines were removed. `top` is the first line shown, `rows` how many show, `line` a row's height.
-    pub(super) fn git_bar(&self, top: usize, rows: usize, line: f32) -> Vec<AnyElement> {
+    /// Where the gutter's 3 px bars stand: one per mark that has a drawn line, its place in logical px below the
+    /// gutter's top. `drawn` are the lines on screen from the top (folded ones left out), `line` a row's height and
+    /// `start` the first row's top. A change is as tall as its drawn lines; a removal is a short wedge across the
+    /// boundary between two lines. A mark whose lines are all folded away has none.
+    pub(super) fn git_bars(&self, drawn: &[usize], line: f32, start: f32) -> Vec<GitBar> {
         let Some(head) = &self.tab().git else {
             return Vec::new();
         };
-        let palette = &self.palette;
+        // The planted fault: bars placed by line number, as if nothing were folded.
+        let by_number = self.faults.is("bars-ignore-folds");
         head.hunks
             .iter()
             .filter_map(|(change, _)| {
-                let (first, lines) = match change.kind {
-                    ChangeKind::Deleted => (change.start, 0),
-                    _ => (change.start, change.count),
+                let deleted = change.kind == ChangeKind::Deleted;
+                let (row, rows) = if by_number {
+                    (
+                        change.start.checked_sub(*drawn.first()?)?,
+                        change.count,
+                    )
+                } else if deleted {
+                    // Above the line after the removal, or below the one before it when that line is not drawn.
+                    let below = drawn.iter().position(|&n| n == change.start);
+                    let above = || drawn.iter().position(|&n| n + 1 == change.start);
+                    (below.or_else(|| above().map(|row| row + 1))?, 0)
+                } else {
+                    let lines = change.start..change.start + change.count;
+                    let first = drawn.iter().position(|n| lines.contains(n))?;
+                    let rows = drawn[first..].iter().take_while(|&&n| lines.contains(&n));
+                    (first, rows.count())
                 };
-                if first + lines.max(1) <= top || first > top + rows {
-                    return None;
-                }
-                let y = (first as f32 - top as f32) * line;
-                let (colour_of, height, offset) = match change.kind {
-                    ChangeKind::Added => (palette.ansi[2], lines as f32 * line, 0.0),
-                    ChangeKind::Changed => (palette.ansi[4], lines as f32 * line, 0.0),
-                    // A removal is a short wedge across the boundary between two lines.
-                    ChangeKind::Deleted => (palette.ansi[1], line / 3.0, -line / 6.0),
+                let top = start + row as f32 * line;
+                let (top, height) = if deleted {
+                    (top - line / 6.0, line / 3.0)
+                } else {
+                    (top, rows as f32 * line)
                 };
-                Some(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .w(px(t::EDITOR_GIT_BAR_WIDTH))
-                        .top(px(y + offset))
-                        .h(px(height.max(1.0)))
-                        .bg(colour(colour_of))
-                        .into_any_element(),
-                )
+                Some(GitBar {
+                    kind: change.kind,
+                    line: mark_line(change),
+                    top,
+                    height: height.max(1.0),
+                })
+            })
+            .collect()
+    }
+
+    /// The bars drawn: green for added lines, blue for changed ones, red where lines were removed.
+    pub(super) fn git_bar(&self, bars: &[GitBar]) -> Vec<AnyElement> {
+        let palette = &self.palette;
+        bars.iter()
+            .map(|bar| {
+                let colour_of = match bar.kind {
+                    ChangeKind::Added => palette.ansi[2],
+                    ChangeKind::Changed => palette.ansi[4],
+                    ChangeKind::Deleted => palette.ansi[1],
+                };
+                div()
+                    .absolute()
+                    .left_0()
+                    .w(px(t::EDITOR_GIT_BAR_WIDTH))
+                    .top(px(bar.top))
+                    .h(px(bar.height))
+                    .bg(colour(colour_of))
+                    .into_any_element()
             })
             .collect()
     }

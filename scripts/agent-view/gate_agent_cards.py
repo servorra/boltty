@@ -78,7 +78,7 @@ Expected results, fixed before the run (seconds are the longest wait):
                       (agent "codex") in a tab of its own, hidden: a card "codex needs you" within 5 s; that tab made
                       active: the card gone within 1 s. Every other story starts its agents in tabs hidden behind tab
                       0, so their pane is never the focused one.
-  N12 programs        `cargo test --release -j 8 -p boltty-core --lib anchor_tests` and
+  N12 programs        `cargo test --release -j 4 -p boltty-core --lib anchor_tests` and
      unchanged        scripts/terminal-pane/gate_minor.py --app APP both pass.
 
 The fixture secret is the masker's GitHub token pattern, "ghp_" and 36 A's, made at run time so no file holds it.
@@ -787,7 +787,7 @@ def n12(wrong):
     env = {**os.environ}
     env.pop("BOLTTY_CONTROL_FAULT", None)
     tests = subprocess.run(
-        ["cargo", "test", "--release", "-j", "8", "-p", "boltty-core", "--lib", "anchor_tests"],
+        ["cargo", "test", "--release", "-j", "4", "-p", "boltty-core", "--lib", "anchor_tests"],
         cwd=REPO, env=env, capture_output=True, text=True, check=False,
     )
     if tests.returncode:

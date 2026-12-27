@@ -36,6 +36,8 @@ pub(super) struct AgentLook {
     pub(super) clipboard_pending: bool,
     /// Sessions a pane's command started, by their id: the pane they came from.
     pub(super) started_from: BTreeMap<String, String>,
+    /// How many sessions have a title and no handle (0 from a server that does not say).
+    pub(super) without_handle: u64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -98,7 +100,8 @@ pub(super) fn read_agent_look(look: &Value) -> AgentLook {
         .filter_map(|(id, pane)| Some((id.clone(), pane.as_str()?.to_owned())))
         .collect();
     let clipboard_pending = look["pane_commands"]["forward_clipboard_pending"] == true;
-    AgentLook { panes, questions, grants, pane_commands, clipboard_pending, started_from }
+    let without_handle = look["without_handle"].as_u64().unwrap_or(0);
+    AgentLook { panes, questions, grants, pane_commands, clipboard_pending, started_from, without_handle }
 }
 
 /// An option as its button reads: the first letter in capitals ("yes" is "Yes").

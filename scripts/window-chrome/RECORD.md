@@ -306,7 +306,8 @@ Landmarks keyed by the editor pane's slot, boxes and pixel fields in device px:
 
 - `editor-pane`, `editor-tabs` (the 40 px strip), `editor-tab` (index slot*100+tab, text the file's name; fields
   `path`, `unsaved`, `preview`, `active`), `editor-unsaved` (the active tab's 8 px dot, 0 x 0 while saved),
-  `editor-breadcrumb`, `editor-gutter` (fields `git_bar`, `numbers`, `fold`: widths), `editor-marks`, `editor-bar`
+  `editor-breadcrumb`, `editor-gutter` (fields `git_bar`, `numbers`, `fold`: widths; `git_bars`: each bar drawn, `kind`
+  and `line` as in `git`, `top` in device px below the landmark's own top, and `height`), `editor-marks`, `editor-bar`
   (text, and fields `position`, `indent`, `encoding`, `eol`, `language`, `notice`), `editor-find`, `editor-goto` (Go
   to line, Ctrl+G).
 - `editor-text`: fields `first`, `line_height`, `lines` (as drawn), `row_tops` (each row's top in device px below the

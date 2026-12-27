@@ -135,6 +135,11 @@ impl Policy {
         Masker::new_fixed_width(&env, &extra)
             .map_err(|_| error("masking_unavailable", "invalid masking policy"))
     }
+    /// How many secrets are known besides the environment's. They only ever become more, so text masked at one count
+    /// stays right for as long as the count does.
+    pub(super) fn known_secrets(&self) -> usize {
+        self.extra.lock().unwrap().len()
+    }
     pub fn add_literal(&self, label: &str, value: &str) -> Result<(), CoreError> {
         if self.invalid_environment {
             return Err(error("masking_unavailable", "invalid masking policy"));

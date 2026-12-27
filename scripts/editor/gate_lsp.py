@@ -8,7 +8,7 @@ Prints "PASS Ln name" or "FAIL Ln name: why" per check, then PASS (exit 0) or FA
 
 L1 to L11 are the tests in crates/boltty-lsp/tests/lsp_gate.rs, whose module comment fixes their expected values and
 the contract they set for the crate. Each runs in a process of its own (`--exact`), built with `cargo test --release
--j 8` into the repository's target/ under the build lock, with a work folder of its own holding a copy of the
+-j 4` into the repository's target/ under the build lock, with a work folder of its own holding a copy of the
 corpora's proj/ (make_corpora.py). While the crate does not exist, or the tests do not build against it, every check
 fails with cargo's first error. After a test passes, this runner checks what the fake server saw, from its log:
   L1   the first message in is initialize with rootUri the root's URI, one workspace folder,

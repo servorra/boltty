@@ -274,6 +274,10 @@ impl Terminal {
             history_lines,
             // A count for one notice; the next build starts at none.
             sealed_dropped: _,
+            // The next build gives a synchronized update still open its whole limit again.
+            held_since: _,
+            // The windows connect anew to the next build and are told its generation at once.
+            untold: _,
         } = self;
         let Size(rows, cols) = size;
         w.usize(*rows);
@@ -322,6 +326,7 @@ impl Terminal {
             terminal.term.set_modify_other_keys(ansi::ModifyOtherKeys::Reset);
         }
         terminal.processor = ansi::Processor::restore(r)?;
+        terminal.held_since = terminal.holds_output().then(std::time::Instant::now);
         if version < 3 {
             vte::Parser::restore(r)?;
         }

@@ -31,6 +31,7 @@ use gpui::{
 use serde_json::Value;
 
 mod actions;
+pub use actions::run_again;
 pub mod agent;
 pub mod ask;
 mod blocks;

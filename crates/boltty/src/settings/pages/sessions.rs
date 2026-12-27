@@ -272,6 +272,16 @@ fn detach_chord(text: &str) -> Result<Value, String> {
     chord(text, false)
 }
 
+/// The Session names row's description, with the `count` of sessions that have a title and no handle.
+fn names_description(count: u64) -> String {
+    let base = "What a name may be. Changing it renames nothing.";
+    match count {
+        0 => base.to_owned(),
+        1 => format!("{base} 1 session has no handle: only its id finds it."),
+        _ => format!("{base} {count} sessions have no handle: only their ids find them."),
+    }
+}
+
 /// The Sessions page's rows.
 pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
     let config = context.config;
@@ -286,7 +296,7 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
         Row::menu(
             "session_names",
             "Session names",
-            "What a name may be. Changing it renames nothing.",
+            names_description(if names == "title_and_handle" { context.without_handle } else { 0 }),
             names_text,
         )
         .stores(json!(names))

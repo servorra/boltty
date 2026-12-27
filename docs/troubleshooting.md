@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Start `boltty` from a terminal when you want to see what it prints. Lines on standard error begin with `boltty:`, `boltty-cli:` or `boltty-server:`. The status line shows the same notices the window collected at start (a missing font, ignored settings, an old session server), joined with ". ". Settings shows a problem with the settings file in a banner at the foot of the page.
+Start `boltty` from a terminal when you want to see what it prints. Lines on standard error begin with `boltty:`, `boltty-cli:` or `boltty-server:`. The status line shows the same notices the window collected at start (a problem in the settings file, a missing font, ignored settings, an old session server), joined with ". ". Settings shows a problem with the settings file in a banner at the foot of the page.
 
 Boltty does not write a log file, and it does not install a system service that is on. The user unit `boltty-server.service` is shipped off and names no log path. A session server that fails before its socket appears reports why to the program that started it: that launcher reads up to the last 2 KiB of the server's standard error, then the temporary file is gone. A server that is already running does not keep a file you can open.
 
@@ -16,11 +16,19 @@ The file is `$XDG_CONFIG_HOME/boltty/config.xml`, or `~/.config/boltty/config.xm
 
 Several keys are named the same way, up to three, then `and N more`. A name longer than 64 characters is cut. Remove the element, or fix the spelling. Saving from Settings keeps an unknown element as you wrote it. A field Boltty does not read inside an entry of `agents`, `ai_models` or `language_servers` is still an error.
 
-**A bad value or a file that does not parse.** The window still opens. Standard error says:
+**A bad value or a file that does not parse.** The window still opens. The status line says:
+
+`config.xml line 4: <the problem>. Boltty goes on with the settings it had, or with the defaults if it has just started`
+
+The same notice comes up when the file changes while the window is open, and goes once the file is right again. A file that ends in the middle is named as such, with the last setting that could be read:
+
+`config.xml line 6: the file is not complete: it ends inside command_input, and the last setting that could be read is tools_panel. ...`
+
+For a setting that falls back on its own, the notice ends with `The file's other settings are in use` instead. Standard error says at start:
 
 `boltty: config <path>: <the problem>; using the default settings`
 
-For XML the problem names the line, for example `line 4: opacity must be ...`. Settings' banner shows that problem (`line 4: ...`, without the file name). The file is left as it is until you change something in Settings. That change writes a well-formed file. Until then, a cold start uses the defaults. If the file is removed while Boltty is open, Settings says `settings file was removed; keeping last good settings`.
+Settings' banner shows the problem with its line too. The file is left as it is until you change something in Settings. That change writes a well-formed file. Until then, a cold start uses the defaults. If the file is removed while Boltty is open, Settings says `settings file was removed; keeping last good settings`.
 
 A file that does not parse also skips the first-start AI card, because answering it would overwrite the file. Fix the file, or change a setting in Settings, then start again if you still want the card.
 

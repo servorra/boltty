@@ -18,7 +18,7 @@ Prints "PASS Sn name" or "FAIL Sn name: why" per check, then PASS (exit 0) or FA
   S8 outline    syntax_parse_gate.rs s8_outline.
   S9 grow       syntax_editing_gate.rs s9_structural_selection.
 Each test file's module comment fixes its expected values and the calls it needs. Each test runs in a process of its
-own (`--exact`), built with `cargo test --release -j 8` into the repository's target/ under the build lock. A test
+own (`--exact`), built with `cargo test --release -j 4` into the repository's target/ under the build lock. A test
 file that does not build fails its checks with cargo's first error, and the other files still run. S3 and S5 measure
 time and run only while the load average is under 8; at 8 or more the gate waits up to 10 minutes and then fails them
 as not run. The corpora come from make_corpora.py.

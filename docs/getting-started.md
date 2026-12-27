@@ -54,7 +54,7 @@ Open Settings with `Ctrl+,`, the title bar's Settings button, the Boltty menu, o
 
 The file is `$XDG_CONFIG_HOME/boltty/config.xml`, or `~/.config/boltty/config.xml` when `XDG_CONFIG_HOME` is unset or empty. A missing file means the defaults. You do not have to edit it by hand. `boltty --config PATH` selects another file.
 
-An unknown key is ignored and named on the status line. A value Boltty cannot read does not stop the window: it uses the defaults (or the last good settings, once it has them) and Settings shows the problem. See [Configuration](config.md) and [Troubleshooting](troubleshooting.md#the-config-file).
+An unknown key is ignored and named on the status line. A value Boltty cannot read does not stop the window: it uses the defaults (or the last good settings, once it has them) and the status line and Settings show the problem. See [Configuration](config.md) and [Troubleshooting](troubleshooting.md#the-config-file).
 
 ## The session server
 

@@ -118,6 +118,15 @@ The input's chips when they do not fit (the design rulebook: a fact chip is neve
      within 2 s each chip is full, cut (its width within 8 px of the room left for it) or not drawn as the rule says.
      Then 1440 wide again and split right (Ctrl+Shift+D): in both panes the chips obey the rule (no cut chip under
      96 px, the order above) and the controls stay inside their pane.
+  N16 bad-setting-said. A settings file with a problem is said in the window itself, before Settings is opened: the
+     "notice" landmark holds the very words the window prints on standard error between "config <path>: " and "; using
+     the default settings", which name the line, the key and what the key takes. It comes up once in 10 s. Three
+     windows: (a) <scrollback_lines>-5</scrollback_lines>; (b) a file that ends in the middle of its command_input,
+     on line 6, after tools_panel: the notice, once, says that the file is "not complete", names "line 6" and
+     "tools_panel", the last setting that could be read, and says that Boltty goes on with the settings it had; (c) a
+     file with nothing wrong: no notice, and nothing about the config on standard error. In (c) the file is then given
+     (a)'s line while the window is open: the notice comes up once, within 5 s, and names scrollback_lines. A fourth
+     window, with a setting Boltty does not know, is the control: its notice is seen once.
 
 Prints one "PASS Nn name" or "FAIL Nn name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults
 (a boltty built with the control-faults feature, see control_record.rs), each failing its check:
@@ -132,6 +141,7 @@ Prints one "PASS Nn name" or "FAIL Nn name: why" line per check, then PASS (exit
 import fcntl
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -243,6 +253,7 @@ NAMES = {
     "N13": "missing-font",
     "N14": "shell-folder-only-shells",
     "N15": "chips-give-way",
+    "N16": "bad-setting-said",
 }
 
 results = {}
@@ -1415,6 +1426,90 @@ def missing_font():
     check("N13", not problems, "; ".join(problems))
 
 
+BAD_LINE = "  <scrollback_lines>-5</scrollback_lines>\n"
+CONFIG_SAID = re.compile(r"config [^\n]*?: (line \d+: [^\n]*); using the default settings")
+
+
+def notices_about(win, words, mark=0):
+    """How often the notice began to hold `words`, by the record since line `mark`."""
+    count, was = 0, False
+    for line in win.records()[mark:]:
+        if line.get("record") == "landmark" and line.get("name") == "notice":
+            now = any(line.get("box") or [0]) and words in str(line.get("text") or "")
+            count += now and not was
+            was = now
+    return count
+
+
+def bad_setting_said():
+    problems = []
+
+    def broken(work):
+        path = config_writer()(work)
+        text = path.read_text(encoding="utf-8")
+        path.write_text(text[: text.index("</command_input>")], encoding="utf-8")
+        return path
+
+    def said(label, wanted):
+        def step(win):
+            found = until(lambda: CONFIG_SAID.search(win.errors()), f"{label}: the error is printed", 5)[1]
+            if missing := [word for word in wanted if word not in found]:
+                problems.append(f"{label}: standard error says {found!r}, without {missing}")
+            wait_for(lambda: notices_about(win, found), 5)
+            time.sleep(10)
+            times = notices_about(win, found)
+            if times != 1:
+                notice = (win.landmark_lines("notice").get(0) or {}).get("text")
+                problems.append(f"{label}: the notice said {found!r} {times} times, want once (it says {notice!r})")
+
+        return step
+
+    def cut_short(win):
+        words = ("not complete", "line 6", "tools_panel", "goes on with the settings it had")
+        wait_for(lambda: notices_about(win, words[0]), 5)
+        time.sleep(10)
+        text = (win.landmark_lines("notice").get(0) or {}).get("text") or ""
+        if missing := [word for word in words if word not in text]:
+            problems.append(f"(b): the notice says {text!r}, without {missing}")
+        elif (times := notices_about(win, words[0])) != 1:
+            problems.append(f"(b): the notice came up {times} times, want once")
+
+    def later(win):
+        time.sleep(3)
+        text = (win.landmark_lines("notice").get(0) or {}).get("text") or ""
+        if CONFIG_SAID.search(win.errors()) or "config" in text:
+            problems.append(f"(c) with a good file the window says {text!r}, {win.errors()[-200:]!r}")
+        mark = len(win.records())
+        path = Path(win.config_path)
+        path.write_text(path.read_text(encoding="utf-8").replace("</boltty>", BAD_LINE + "</boltty>"), encoding="utf-8")
+        wait_for(lambda: notices_about(win, "scrollback_lines", mark), 5)
+        time.sleep(5)
+        times = notices_about(win, "scrollback_lines", mark)
+        if times != 1:
+            problems.append(f"(c) changed while open: the notice named scrollback_lines {times} times, want once")
+
+    def unknown(win):
+        named = 'Unknown setting "frobnicate"'
+        wait_for(lambda: notices_about(win, named), 5)
+        time.sleep(5)
+        if (times := notices_about(win, named)) != 1:
+            problems.append(f"control: the notice named the unknown setting {times} times, want once")
+
+    windows = (
+        ("control", config_writer(extra="  <frobnicate>1</frobnicate>\n"), unknown),
+        ("(a)", config_writer(extra=BAD_LINE), said("(a)", ("scrollback_lines", "100000"))),
+        ("(b)", broken, cut_short),
+        ("(c)", config_writer(), later),
+    )
+    for label, config, step in windows:
+        try:
+            if not with_window(config, step):
+                problems.append(f"{label}: the window did not start")
+        except Fail as error:
+            problems.append(f"{label}: {error}")
+    check("N16", not problems, "; ".join(problems))
+
+
 class ShellServer:
     """A private session server with no window, for N14: its own HOME and XDG folders, its runtime folder `run`
     (mode 700) holding an unused older scripts folder, and an owner connection."""
@@ -1599,6 +1694,8 @@ def main():
             ZeroDivisionError,
         ) as error:
             check("N13", False, f"stopped: {error!r}")
+    if not ONLY or ONLY == "N16":
+        bad_setting_said()
     if not ONLY or ONLY == "N12":
         try:
             program_notices()

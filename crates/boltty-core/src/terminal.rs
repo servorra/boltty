@@ -435,15 +435,25 @@ impl Observer {
         }
     }
 }
+/// Output smaller than this is told at once: a key's echo, a moved cursor. More of it may be the beginning of a redraw.
+const LARGE_PIECE: usize = 128;
+/// How long a larger output waits to be told, for the rest that may follow. A terminal hands over one write in pieces of
+/// any size, so no piece says that it is the last.
+const REST_WAIT: std::time::Duration = std::time::Duration::from_millis(4);
+
 pub(crate) struct Terminal {
     term: Term<Listener>,
     processor: ansi::Processor,
+    /// Since when the parser holds output back for a synchronized update that has not ended.
+    pub(crate) held_since: Option<Instant>,
     observer: Observer,
     /// The planted fault `observer-parse`: a second parser walks every byte again, as before the observer watched
     /// the terminal's own parse. It drives nothing.
     second_parse: Option<vte::Parser>,
     pub size: Size,
     pub generation: u64,
+    /// While the rest of a large output is waited for: the generation told before it, and until when it waits.
+    pub(crate) untold: Option<(u64, Instant)>,
     responses: Receiver<Vec<u8>>,
     clipboard: Arc<Mutex<ClipboardState>>,
     /// Bells the program rang, and how many of them had rung at the last input (a key answers a bell).
@@ -489,6 +499,7 @@ impl Terminal {
                 &Size(rows, cols),
                 Listener(tx.clone(), clipboard.clone(), bells.clone(), title.clone())),
             processor: ansi::Processor::new(),
+            held_since: None,
             second_parse: crate::faults::planted("observer-parse").then(vte::Parser::new),
             observer: Observer {
                 responses: Some(tx),
@@ -498,6 +509,7 @@ impl Terminal {
             },
             size: Size(rows, cols),
             generation: 0,
+            untold: None,
             responses,
             clipboard,
             bells,
@@ -614,9 +626,8 @@ impl Terminal {
         &mut self, command: &str, bytes: &[u8],
         mask: &LineMask<'_>,
     ) -> Vec<Vec<u8>> {
-        if !bytes.is_empty() {
-            self.generation += 1;
-        }
+        let was_held = self.held_since.is_some();
+        let held = self.processor.sync_bytes_count();
         self.observer.command_id = command.into();
         {
             let mut state = self.clipboard.lock().unwrap();
@@ -631,9 +642,94 @@ impl Terminal {
                 state.command = command.into();
             }
         }
-        // One parse: the observer watches the processor's, each item right after the grid has taken it, so an image
-        // command sees the cursor where it stands and a shell mark reads the screen as it is at the mark.
-        let Terminal { term, processor, observer, size, history_lines, second_parse, .. } = self;
+        let items = self.watched(mask, |processor, term, watch| processor.advance_watched(term, watch, bytes));
+        // An update that goes on keeps its time, also when the program begins it again without an end; one that began
+        // in these bytes, perhaps right after another's end, starts its own.
+        let goes_on = self.held_since.is_some() && self.processor.sync_bytes_count() == held + bytes.len();
+        if !self.holds_output() {
+            self.held_since = None;
+        } else if !goes_on {
+            self.held_since = Some(Instant::now());
+        }
+        // Output that is all held back changes nothing yet, and neither does the sequence that begins the holding. The
+        // planted `held-redraw-is-a-change` counts every piece.
+        let only_began = !was_held && self.holds_output();
+        if items > usize::from(only_began) || (crate::faults::planted("held-redraw-is-a-change") && !bytes.is_empty()) {
+            self.changed(bytes.len());
+        }
+        crate::parse_count::note(command, bytes.len(), "grid");
+        if let Some(parser) = &mut self.second_parse {
+            parser.advance(&mut Unwatched, bytes);
+            crate::parse_count::note(command, bytes.len(), "observer");
+        }
+        self.observer.kitty.prune(self.term.grid().evicted_lines());
+        self.responses.try_iter().collect()
+    }
+    /// Counts a change by a piece of output of `size` bytes. A large one is told after [`REST_WAIT`], together with all
+    /// that comes until then, so that a redraw is drawn once and whole. The planted `large-piece-told-at-once` never
+    /// waits, and `every-piece-waits` waits after small ones too.
+    fn changed(&mut self, size: usize) {
+        let told = self.told();
+        self.generation += 1;
+        let large = size >= LARGE_PIECE || crate::faults::planted("every-piece-waits");
+        let begins = large && !crate::faults::planted("large-piece-told-at-once");
+        // A wait that has run out does not go on: what came before this piece is told, and a large one begins another.
+        let running = self.untold.filter(|(_, until)| Instant::now() < *until);
+        self.untold = running.or_else(|| begins.then(|| (told, Instant::now() + REST_WAIT)));
+    }
+    /// The generation that waiting windows are told: the terminal's, but while the rest of a large output is waited
+    /// for, the one before it.
+    pub(crate) fn told(&self) -> u64 {
+        match self.untold {
+            Some((told, until)) if Instant::now() < until || crate::faults::planted("piece-waits-without-end") => told,
+            _ => self.generation,
+        }
+    }
+    /// The generation the windows were last woken for: one whose wait has run out since is not among them.
+    pub(crate) fn woken_for(&self) -> u64 {
+        self.untold.map_or(self.generation, |(told, _)| told)
+    }
+    /// Until when the rest of a large output is waited for, if it is.
+    pub(crate) fn untold_until(&self) -> Option<Instant> {
+        self.untold.map(|(_, until)| until)
+    }
+    /// Whether the parser holds output back for a synchronized update (`CSI ? 2026 h`) that has not ended.
+    pub(crate) fn holds_output(&self) -> bool {
+        self.processor.sync_timeout().sync_timeout().is_some()
+    }
+    /// When the output held back must show, whether or not its synchronized update has ended by then; None while
+    /// nothing is held. The planted `open-redraw-never-shown` has no such time.
+    pub(crate) fn held_until(&self) -> Option<Instant> {
+        self.held_since
+            .filter(|_| self.holds_output() && !crate::faults::planted("open-redraw-never-shown"))
+            .map(|since| since + ansi::SYNC_UPDATE_TIMEOUT)
+    }
+    /// Ends a synchronized update the program has not ended, and shows what it held back. Returns the replies the
+    /// program is owed. The planted `limit-loses-marks` does not look at the shell marks in it.
+    pub(crate) fn release_held(&mut self, mask: &LineMask<'_>) -> Vec<Vec<u8>> {
+        self.held_since = None;
+        if self.holds_output() {
+            self.generation += 1;
+            self.untold = None;
+            self.watched(mask, |processor, term, watch| {
+                if crate::faults::planted("limit-loses-marks") {
+                    processor.stop_sync(term);
+                } else {
+                    processor.stop_sync_watched(term, watch);
+                }
+            });
+            self.observer.kitty.prune(self.term.grid().evicted_lines());
+        }
+        self.responses.try_iter().collect()
+    }
+    /// Runs one parse and returns how many items it had. The observer watches the processor's, each item right after the grid has taken it, so an image
+    /// command sees the cursor where it stands and a shell mark reads the screen as it is at the mark.
+    fn watched(
+        &mut self,
+        mask: &LineMask<'_>,
+        parse: impl FnOnce(&mut ansi::Processor, &mut Term<Listener>, &mut Watch<'_, '_>),
+    ) -> usize {
+        let Terminal { term, processor, observer, size, history_lines, .. } = self;
         let mut watch = Watch {
             revision: term.grid().anchor_revision(),
             alternate: term.mode().contains(TermMode::ALT_SCREEN),
@@ -642,20 +738,15 @@ impl Terminal {
             history_lines: *history_lines,
             mask,
             late_marks: crate::faults::planted("marks-at-chunk-end").then(Vec::new),
+            items: 0,
         };
-        processor.advance_watched(term, &mut watch, bytes);
+        parse(processor, term, &mut watch);
         if let Some(marks) = watch.late_marks.take() {
             for marker in marks {
                 record_marker(term, watch.observer, watch.size, watch.history_lines, marker, mask);
             }
         }
-        crate::parse_count::note(command, bytes.len(), "grid");
-        if let Some(parser) = second_parse {
-            parser.advance(&mut Unwatched, bytes);
-            crate::parse_count::note(command, bytes.len(), "observer");
-        }
-        self.observer.kitty.prune(self.term.grid().evicted_lines());
-        self.responses.try_iter().collect()
+        watch.items
     }
     /// The window's Reset terminal and Reset and clear, as VTE's vte_terminal_reset.
     /// Reset turns off the modes a crashed program can leave on (mouse reporting,
@@ -1279,7 +1370,13 @@ impl Terminal {
         }
         (b, self.observer.evicted)
     }
-    /// Presentation metadata captured under the same lock as the snapshot.
+    /// The command line of block `id` as it was typed; None when the terminal no longer holds the block or knows no
+    /// command of it.
+    pub(crate) fn command_of(&self, id: &str) -> Option<&str> {
+        self.observer.blocks.iter().chain(self.observer.active.iter()).find(|block| block.block_id == id)?.command.as_deref()
+    }
+    /// Presentation metadata captured under the same lock as the snapshot. Its commands are as typed: the caller masks
+    /// them.
     pub(crate) fn card_metadata(&self) -> serde_json::Value {
         let top = self.viewport_line();
         let oldest = self.term.grid().evicted_lines();
@@ -1549,11 +1646,14 @@ struct Watch<'a, 'm> {
     /// The planted fault `marks-at-chunk-end`: shell marks are kept here and handled after the chunk, not where they
     /// occur.
     late_marks: Option<Vec<u8>>,
+    /// How many items the parse has had.
+    items: usize,
 }
 impl Watch<'_, '_> {
     /// After each item: a change inside one grid (a clear, a scroll that does not keep lines) moves lines under the
     /// anchors; a switch to or from the alternate screen leaves the normal screen's lines where they were.
     fn check(&mut self, term: &Term<Listener>) {
+        self.items += 1;
         let revision = term.grid().anchor_revision();
         let alternate = term.mode().contains(TermMode::ALT_SCREEN);
         if alternate == self.alternate && revision != self.revision {
@@ -1889,5 +1989,104 @@ mod title_tests {
         assert_eq!(terminal.title().as_deref(), Some("cargo-watch"));
         terminal.feed("", b"\x1b]2;make serve\x1b\\");
         assert_eq!(terminal.title().as_deref(), Some("make serve"));
+    }
+}
+
+#[cfg(test)]
+mod held_output_tests {
+    use super::{Terminal, ansi};
+    use std::time::Instant;
+
+    /// The terminal's text, blank rows left out.
+    fn shown(terminal: &Terminal) -> Vec<String> {
+        let rows = terminal.text_context().2;
+        rows.iter().map(|row| row.trim_end().to_owned()).filter(|row| !row.is_empty()).collect()
+    }
+
+    #[test]
+    fn an_update_without_an_end_shows_at_its_limit() {
+        let mut terminal = Terminal::new(5, 20);
+        terminal.feed("", b"before\r\n\x1b[?2026hheld");
+        assert_eq!(shown(&terminal), ["before"]);
+        let until = terminal.held_until().expect("output is held back");
+        assert!(until <= Instant::now() + ansi::SYNC_UPDATE_TIMEOUT);
+        // Beginning it again without an end gives it no more time.
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        terminal.feed("", b" more\x1b[?2026h and more");
+        assert_eq!(terminal.held_until(), Some(until));
+        terminal.release_held(&|_, _, _| true);
+        assert_eq!(shown(&terminal), ["before", "held more and more"]);
+        assert_eq!(terminal.held_until(), None);
+        // The end comes late, then ordinary output.
+        terminal.feed("", b"\x1b[?2026l\r\nafter");
+        assert_eq!(shown(&terminal), ["before", "held more and more", "after"]);
+    }
+
+    #[test]
+    fn an_update_right_after_another_has_its_own_time() {
+        let mut terminal = Terminal::new(5, 20);
+        terminal.feed("", b"\x1b[?2026hone");
+        let first = terminal.held_until().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        terminal.feed("", b"\x1b[?2026l\x1b[?2026h\r\ntwo");
+        assert_eq!(shown(&terminal), ["one"]);
+        assert!(terminal.held_until().unwrap() > first);
+        terminal.feed("", b"\x1b[?2026l");
+        assert_eq!(shown(&terminal), ["one", "two"]);
+        assert_eq!(terminal.held_until(), None);
+    }
+
+    #[test]
+    fn shell_marks_in_an_update_count_when_its_limit_ends_it() {
+        let mut terminal = Terminal::new(5, 20);
+        terminal.feed("", b"\x1b]133;A\x07$ \x1b]133;B\x07ls\r\n\x1b]133;C\x07\x1b[?2026hout\r\n\x1b]133;D;3\x07\x1b]133;A\x07$ \x1b]133;B\x07");
+        assert!(terminal.command_running());
+        terminal.release_held(&|_, _, _| true);
+        assert!(!terminal.command_running());
+        assert!(terminal.prompt_waiting());
+    }
+
+    #[test]
+    fn output_held_back_is_no_change() {
+        let mut terminal = Terminal::new(5, 20);
+        terminal.feed("", b"before");
+        let before = terminal.generation;
+        // The marks cut anywhere, one byte at a time.
+        for byte in b"\x1b[?2026h\x1b[Hone two" {
+            terminal.feed("", &[*byte]);
+        }
+        assert_eq!((terminal.generation, terminal.told()), (before, before));
+        for byte in b"\x1b[?2026l" {
+            terminal.feed("", &[*byte]);
+        }
+        assert_eq!((terminal.generation, terminal.told()), (before + 1, before + 1));
+        // What comes before the mark in the same piece shows at once.
+        terminal.feed("", b"!\x1b[?2026hheld");
+        assert_eq!(terminal.told(), before + 2);
+    }
+
+    #[test]
+    fn a_large_output_is_told_once_with_its_rest() {
+        let mut terminal = Terminal::new(5, 20);
+        let large = [b'x'; super::LARGE_PIECE];
+        terminal.feed("", &large);
+        assert_eq!((terminal.generation, terminal.told()), (1, 0));
+        // Small pieces belong to it as well.
+        terminal.feed("", b"\r\n");
+        terminal.feed("", b"rest");
+        assert_eq!((terminal.generation, terminal.told()), (3, 0));
+        std::thread::sleep(super::REST_WAIT);
+        assert_eq!(terminal.told(), 3);
+        // A small output of its own waits for nothing.
+        terminal.feed("", b"k");
+        assert_eq!((terminal.told(), terminal.untold_until()), (4, None));
+        terminal.feed("", &large);
+        assert_eq!(terminal.told(), 4);
+        std::thread::sleep(super::REST_WAIT);
+        assert_eq!(terminal.told(), 5);
+        // In a flood the next large piece begins a new wait, and the windows are woken for the one that ran out.
+        let woken_for = terminal.woken_for();
+        terminal.feed("", &large);
+        assert_eq!((woken_for, terminal.told(), terminal.generation), (4, 5, 6));
     }
 }

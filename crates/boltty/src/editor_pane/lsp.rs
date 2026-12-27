@@ -280,6 +280,8 @@ impl Drop for TabLsp {
 
 struct Completion {
     pending: Option<Pending<Vec<String>>>,
+    /// The buffer's change count when the server was asked.
+    asked: u64,
     items: Vec<String>,
     /// The character where the word being completed starts.
     start: usize,
@@ -537,11 +539,7 @@ impl EditorView {
         let at = tab.editor.primary().min(rope.len_chars());
         let byte = rope.char_to_byte(at);
         if is_word(c) {
-            let line_start = rope.line_to_char(rope.char_to_line(at));
-            let mut start = at;
-            while start > line_start && rope.get_char(start - 1).is_some_and(is_word) {
-                start -= 1;
-            }
+            let start = word_start(tab, at);
             match &mut self.lsp.completion {
                 Some(completion) if completion.start == start => {}
                 _ => {
@@ -552,6 +550,7 @@ impl EditorView {
                     }
                     self.lsp.completion = Some(Completion {
                         pending: Some(pending),
+                        asked: tab.editor.changes(),
                         items: Vec::new(),
                         start,
                         selected: 0,
@@ -648,8 +647,31 @@ impl EditorView {
         changed
     }
 
+    /// The completion's answer was dropped. When letters typed since made it one for an older text, the server is asked
+    /// again for the word as it is now; an answer refused for the text as it is stays refused. The planted fault
+    /// `completion-asked-once` leaves the word without its list.
+    fn ask_completion_again(&mut self) {
+        // The server has the text as it is now before it is asked about it.
+        self.lsp_changed();
+        let tab = &self.tabs[self.active];
+        let changes = tab.editor.changes();
+        let rope = tab.editor.document().rope();
+        let at = tab.editor.primary().min(rope.len_chars());
+        if let Some(client) = &tab.lsp.client
+            && let Some(completion) = &mut self.lsp.completion
+            && completion.asked != changes
+            && completion.start == word_start(tab, at)
+            && completion.start < at
+            && !self.faults.is("completion-asked-once")
+        {
+            completion.pending = Some(client.completion(&tab.lsp.path, rope.char_to_byte(at)));
+            completion.asked = changes;
+        }
+    }
+
     fn poll_answers(&mut self, cx: &mut Context<Self>) -> bool {
         let mut changed = false;
+        let mut dropped = false;
         if let Some(completion) = &mut self.lsp.completion
             && let Some(pending) = &completion.pending
         {
@@ -660,8 +682,14 @@ impl EditorView {
                     changed = true;
                 }
                 Answer::NoAnswer => {}
-                _ => completion.pending = None,
+                answer => {
+                    completion.pending = None;
+                    dropped = matches!(answer, Answer::Dropped);
+                }
             }
+        }
+        if dropped {
+            self.ask_completion_again();
         }
         if let Some(hover) = &mut self.lsp.hover
             && let Some(pending) = &hover.pending
@@ -922,15 +950,11 @@ impl EditorView {
                 if let Some(client) = &tab.lsp.client {
                     let rope = tab.editor.document().rope();
                     let at = tab.editor.primary().min(rope.len_chars());
-                    let line_start = rope.line_to_char(rope.char_to_line(at));
-                    let mut start = at;
-                    while start > line_start && rope.get_char(start - 1).is_some_and(is_word) {
-                        start -= 1;
-                    }
                     self.lsp.completion = Some(Completion {
                         pending: Some(client.completion(&tab.lsp.path, rope.char_to_byte(at))),
+                        asked: tab.editor.changes(),
                         items: Vec::new(),
-                        start,
+                        start: word_start(tab, at),
                         selected: 0,
                     });
                 }
@@ -2071,12 +2095,20 @@ impl EditorView {
         if line < tab.top {
             return None;
         }
+        // Counted in drawn lines, so folded ones take no room (the planted `fold-popup-counts-lines` counts them).
+        let row = if self.faults.is("fold-popup-counts-lines") {
+            line - tab.top
+        } else {
+            tab.folding
+                .visible_index(line)
+                .checked_sub(tab.folding.visible_index(tab.top))?
+        };
         let content = super::line_content(&tab.editor, line);
         let drawn = super::DrawnLine::new(&content);
         let column = drawn.column(at - rope.line_to_char(line));
         let x = f32::from(bounds.origin.x) + t::EDITOR_TEXT_INSET + column as f32 * layout.advance;
         let y =
-            f32::from(bounds.origin.y) + t::EDITOR_CODE_TOP + (line - tab.top) as f32 * layout.line;
+            f32::from(bounds.origin.y) + t::EDITOR_CODE_TOP + row as f32 * layout.line;
         if y > f32::from(bounds.origin.y + bounds.size.height) {
             return None;
         }
@@ -2120,6 +2152,17 @@ impl EditorView {
         self.changed(cx);
         true
     }
+}
+
+/// The character where the word that ends at `at` in the tab's text starts, on its line.
+fn word_start(tab: &super::Tab, at: usize) -> usize {
+    let rope = tab.editor.document().rope();
+    let line_start = rope.line_to_char(rope.char_to_line(at));
+    let mut start = at;
+    while start > line_start && rope.get_char(start - 1).is_some_and(is_word) {
+        start -= 1;
+    }
+    start
 }
 
 /// The completion items as shown: those that start with the word typed so far (all of them under the planted fault

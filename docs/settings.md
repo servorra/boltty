@@ -21,7 +21,7 @@ number. A **slider** drags across a range. A value out of range is refused: the
 field is marked, the row says why, and the file is not changed.
 
 When `config.xml` is malformed or holds a bad value, the window still opens with
-the last good settings and Settings shows the problem with its line. The file is
+the last good settings; the status line and Settings show the problem with its line. The file is
 left alone until you change something here. That change writes a well-formed file.
 
 Settings fits the window: 780 wide and at most 600 high when there is room, shrinking
@@ -284,7 +284,7 @@ terminal colour changes only itself.
 
 | Row | Key | Control |
 | --- | --- | --- |
-| Session names | `session_names` | Menu. "What a name may be. Changing it renames nothing." Title: any name, unique (`title`), Title and a unique handle (`title_and_handle`), or Plain: letters, digits, - _ . (`plain`) |
+| Session names | `session_names` | Menu. "What a name may be. Changing it renames nothing." Title: any name, unique (`title`), Title and a unique handle (`title_and_handle`), or Plain: letters, digits, - _ . (`plain`). With a handle, the row also says how many sessions have none ("1 session has no handle: only its id finds it."): those whose name does not fit a handle. Renaming one to letters, digits, - _ . gives it one |
 | Session lists show | `session_list` | Named or Every tab. "In boltty-cli ls and the pickers." |
 | Size with several clients | `shared_pane_size` | Last typed, Smallest or Largest. "Which client sets a pane's size." |
 | Terminals at most | `max_terminals` | Field, 8 to 256. "8 to 256. Lowering it closes nothing." |

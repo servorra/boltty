@@ -79,7 +79,7 @@ scripts/build-programs.sh --release
 ./target/release/boltty
 ```
 
-That script builds `boltty`, then `boltty-cli` and `boltty-server`, with at most 8 jobs. The workspace is Rust edition 2024. If `CARGO_TARGET_DIR` is set, the binaries are under that directory instead of `./target`. A source build does not install the desktop file, icons, man pages, unit file or licence files. You still need the libraries in [Dependencies](#dependencies) to run the window.
+That script builds `boltty`, then `boltty-cli` and `boltty-server`, with at most 4 jobs. The workspace is Rust edition 2024. If `CARGO_TARGET_DIR` is set, the binaries are under that directory instead of `./target`. A source build does not install the desktop file, icons, man pages, unit file or licence files. You still need the libraries in [Dependencies](#dependencies) to run the window.
 
 Keep the three binaries side by side. When the window starts a server of its own, it uses the `boltty-server` next to itself. If that file is missing, the message names the path and says it is not installed. An enabled user unit is the exception: see [The session server unit](#the-session-server-unit).
 

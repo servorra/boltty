@@ -475,6 +475,8 @@ fn save_tab(w: &mut Writer, tab: &Tab, carried: Option<(&Arc<Command>, &Released
         reader_cache: _,
         side: _,
         reports,
+        // Masked anew by the next build.
+        shown_commands: _,
     } = tab;
     w.str(id);
     w.bool(allowed.load(Ordering::Acquire));
@@ -557,6 +559,7 @@ fn restore_tab(
         tool_armed: AtomicBool::new(false),
         pane_signal: Arc::new(window_changes::WindowSignal::new()),
         reader_cache: Mutex::new(None),
+        shown_commands: Mutex::default(),
         side: AtomicBool::new(false),
         reports: Mutex::default(),
     };

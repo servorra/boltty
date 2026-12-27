@@ -65,15 +65,18 @@ Inside an entry of `ai_models` or `language_servers` it is still an error.
 
 **A bad file does not stop Boltty.** When `config.xml` is not well-formed, or a
 setting holds a bad value, the window opens with the last good settings (the defaults
-at a cold start). The error names the line (`line 4: ...`). The file is left as it is
-until you change something in Settings. That change writes a well-formed file from
+at a cold start). A notice on the status line says so at once, also when the file
+changes while the window is open, and names the line (`config.xml line 4: ...`). For a
+file that ends in the middle, as one does whose writing was broken off, it says that
+the file is not complete and which setting could be read last. The file is left as it
+is until you change something in Settings. That change writes a well-formed file from
 the last good settings plus the change.
 
-A few keys fall back on their own when their value is bad, and the rest of the file
-is kept: `new_window_panes`, `tab_groups`, `tools_panel_side`, every `editor_*` key,
-every `lsp_*` key, and `language_servers`. `corner_roundness` is different: a value
-that is not one of the four is not an error. The window uses `default`, keeps the
-other settings, and names the value in a notice
+A few keys fall back on their own when their value is bad, and the rest of the file is
+kept (the notice says that too): `new_window_panes`, `tab_groups`, `tools_panel_side`,
+every `editor_*` key, every `lsp_*` key, and `language_servers`. `corner_roundness` is
+different: a value that is not one of the four is not an error. The window uses
+`default`, keeps the other settings, and names the value in a notice
 (`corner_roundness: unknown value "huge", using Default (square, subtle, default or round)`).
 `editor_project_servers` is not a setting. The file names it in an error of its own
 (`editor_project_servers is not a setting: Boltty never takes server commands from a

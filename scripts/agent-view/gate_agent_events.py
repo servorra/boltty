@@ -44,7 +44,7 @@ The fixture secret is the masker's GitHub token pattern, "ghp_" and 36 A's, made
 
 Expected results, fixed before the run (seconds are the longest wait):
   E1 needs-you-acp   agent_start {name "claude"} on "ask-run", prompt "Run the test": within 5 s agent_events
-                     holds exactly one needs_you, with that tab_id, agent "claude", text "cargo test -j 8 -p
+                     holds exactly one needs_you, with that tab_id, agent "claude", text "cargo test -j 4 -p
                      boltty status_line", permission_id equal to the transcript's waiting permission's id, and
                      options [{"id": "allow_once", "name": "Allow once"}, {"id": "allow_always", "name": "Always
                      allow cargo test"}, {"id": "reject_once", "name": "Deny"}].
@@ -225,7 +225,7 @@ def e1(server):
     wrong = []
     want = {
         "agent": "claude",
-        "text": "cargo test -j 8 -p boltty status_line",
+        "text": "cargo test -j 4 -p boltty status_line",
         "permission_id": waiting and waiting.get("id"),
         "options": ASK_RUN_OPTIONS,
     }

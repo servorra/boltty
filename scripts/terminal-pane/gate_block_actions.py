@@ -72,11 +72,26 @@ Expected results, fixed before the run:
   A7 keyboard      after `echo a7-keys`: Ctrl+Shift+F6 shows the newest block's actions with keyboard focus on one of
                    them; Right moves the focus to the action right of it; moving to "Copy command" and Enter puts
                    "echo a7-keys" on the clipboard; Escape hides the actions [S].
+  A8 sticky-masked after `seq 200; : ghp_` and 36 A's, so that the command has scrolled off the top: the line above the
+                   output (landmark sticky-line) reads exactly "seq 200; : " and 40 "*".
+  A9 run-again-as-typed  after `sh ~/note-args ghp_` and 36 A's, a script that writes down its arguments and prints "noted":
+                   Run again gives, within 5 s, a second line in its file, and both are exactly the token. Neither the
+                   server's answer the window draws from (v3 snapshot) nor the window's own record holds the token.
+  A10 secret-known-later  after `: plum-orchard-lantern-meadow; echo a10-done`, words no pattern knows: v3 snapshot names
+                   that command as typed. The words are then stored in a private keyring as a model's key, the server is
+                   told of the model (v4 ai_models_set) and `echo a10-next` runs: within 5 s snapshot names the first
+                   command as ": " and 27 "*" and "; echo a10-done", and Copy command puts exactly that on the clipboard.
+  A11 stars-never-run  a window from before v3 run_again types a command again as the screen named it, and a shell takes the
+                   stars for a file pattern. After A9's command, v3 input with that masked command and Enter in one piece
+                   is refused with the code masked_command and the script notes nothing more within 2 s; so it is when the
+                   command was typed with a blank in front and is sent without it, as such a window's menu does. The text
+                   sent one byte at a time, as a person types, goes through: within 5 s the script notes a second line.
 
 Prints one "PASS An name" or "FAIL An name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults
-(a boltty built with the control-faults feature, see control_record.rs), each failing its check: actions-stay A1,
-actions-over-text A2, copy-unmasked A3, run-again-dead A4, ask-agent-in-post-ai A5, ask-agent-not-sent A6,
-card-keys-dead A7.
+(a boltty built with the control-faults feature, see control_record.rs and faults.rs), each failing its checks:
+actions-stay A1, actions-over-text A2, copy-unmasked and card-command-raw A3 A8 A9 A10, run-again-dead A4 A9,
+ask-agent-in-post-ai A5, ask-agent-not-sent A6, card-keys-dead A7, run-again-masked A9, card-mask-kept A10,
+masked-command-typed A11. --only takes one check or several with commas; a name that is no check is an error.
 """
 
 import base64
@@ -94,8 +109,10 @@ REPO = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "side-tabs"))
 sys.path.insert(0, str(HERE.parent / "window-chrome"))
+sys.path.insert(0, str(HERE.parent / "sessions"))
 from chrome_harness import Fail, until
 from pane_api import blocks, click_output, screen, to_shell, wait_for
+from private_keyring import Keyring
 from side_window import SideWindow
 
 ARGS = sys.argv[1:]
@@ -110,7 +127,7 @@ APP = Path(
 ).resolve()
 FAULT = arg("--fault")
 KEEP = "--keep" in ARGS
-ONLY = arg("--only")
+ONLY = [number for number in (arg("--only") or "").split(",") if number]
 
 FIXED_PATH = "/usr/bin:/bin"
 QUIET_ACTIONS = ["Copy output", "Copy command", "Run again", "Ask agent", "Ask about this", "⋯"]  # [T][D][A]
@@ -138,6 +155,10 @@ NAMES = {
     "A5": "ask-agent-gate",
     "A6": "ask-agent-send",
     "A7": "keyboard",
+    "A8": "sticky-masked",
+    "A9": "run-again-as-typed",
+    "A10": "secret-known-later",
+    "A11": "stars-never-run",
 }
 
 results = {}
@@ -490,6 +511,118 @@ def copy_masked(win):
     check("A3", not problems, "; ".join(problems))
 
 
+def sticky_masked(win):
+    pane = ready(win)
+    run(win, pane, f"seq 200; : {TOKEN}")
+    want = "seq 200; : " + "*" * len(TOKEN)
+
+    def text():
+        return (win.landmark_lines("sticky-line").get(0) or {}).get("text")
+
+    wait_for(text, LIVE_SECONDS)
+    said = text()
+    check("A8", said == want, f"the line above the output reads {said!r} (want {want!r})")
+
+
+def shown_commands(win, pane):
+    """The commands the server names to the window with the pane's screen."""
+    anchors = win.owner.call(3, "snapshot", tab_id=pane)["block_anchors"]
+    return [(block.get("command") or "").strip() for block in anchors["blocks"]]
+
+
+def noting_script(win):
+    """Puts ~/note-args there, which writes down its arguments and prints "noted"; gives what reads its lines."""
+    noted = win.work / "home/noted"
+    (win.work / "home/note-args").write_text(f'printf "%s\\n" "$*" >> {noted}\necho noted\n', encoding="utf-8")
+    return lambda: noted.read_text(encoding="utf-8").splitlines() if noted.exists() else []
+
+
+def run_again_as_typed(win):
+    pane = ready(win)
+    lines = noting_script(win)
+    run(win, pane, f"sh ~/note-args {TOKEN}")
+    if lines() != [TOKEN]:
+        check("A9", False, f"the script noted {lines()} the first time, want the token once")
+        return
+    hover(win, pane, "noted")
+    if not wait_for(lambda: "Run again" in action_controls(win), HOVER_SECONDS):
+        check("A9", False, "no 'Run again' action on hover")
+        return
+    click_action(win, "Run again")
+    wait_for(lambda: len(lines()) > 1, RUN_SECONDS)
+    time.sleep(0.5)
+    problems = [] if lines() == [TOKEN, TOKEN] else [f"the script noted {lines()}, want the token twice"]
+    if any(TOKEN in command for command in shown_commands(win, pane)):
+        problems.append("the server names the token to the window")
+    if TOKEN in win.record_path.read_text(encoding="utf-8", errors="replace"):
+        problems.append("the window's record holds the token")
+    check("A9", not problems, "; ".join(problems))
+
+
+def stars_never_run(win):
+    pane = ready(win)
+    lines = noting_script(win)
+    masked = f"note-args {'*' * len(TOKEN)}"
+    problems = []
+    # The path is written in two ways, so that the second case is not refused for the command of the first.
+    for case, typed, line in (
+        ("as typed", f"sh ~/note-args {TOKEN}", f"sh ~/{masked}"),
+        ("without its blank", f" sh ~/./note-args {TOKEN}", f"sh ~/./{masked}"),
+    ):
+        before = len(lines())
+        run(win, pane, typed)
+        if lines()[before:] != [TOKEN] or line not in shown_commands(win, pane):
+            check("A11", False, f"{case}: the script noted {lines()}, the server names {shown_commands(win, pane)}")
+            return
+        try:
+            to_shell(win, pane, f"{line}\r".encode())
+            problems.append(f"{case}: the masked command and Enter were taken")
+        except Fail as refusal:
+            if "masked_command" not in str(refusal):
+                problems.append(f"{case}: refused with {refusal}, want the code masked_command")
+        time.sleep(2)
+        if lines()[before:] != [TOKEN]:
+            problems.append(f"{case}: the stars ran, the script noted {lines()[before:]}")
+    count = len(lines())
+    for byte in f"sh ~/{masked}\r".encode():
+        to_shell(win, pane, bytes([byte]))
+    if not wait_for(lambda: len(lines()) == count + 1, RUN_SECONDS):
+        problems.append(f"typed byte by byte the command did not run: the script noted {lines()}")
+    check("A11", not problems, "; ".join(problems))
+
+
+def secret_known_later(keyring):
+    def step(win):
+        pane = ready(win)
+        words, host = "plum-orchard-lantern-meadow", "127.0.0.1:9"
+        typed, masked = f": {words}; echo a10-done", f": {'*' * len(words)}; echo a10-done"
+        run(win, pane, typed)
+        # Without this the check would pass on a command that was masked from the start.
+        if typed not in shown_commands(win, pane):
+            check("A10", False, f"before the words are a secret the server names {shown_commands(win, pane)}")
+            return
+        url = f"http://{host}/v1"
+        keyring.store_key(host, url, words)
+        model = {"name": "gate-model", "kind": "local", "server": "lmstudio", "protocol": "openai", "url": url}
+        win.owner.call(4, "ai_models_set", ai_models=[{**model, "model": "gate"}], ai_default="gate-model")
+        run(win, pane, "echo a10-next")
+        problems = []
+        if not wait_for(lambda: masked in shown_commands(win, pane), RUN_SECONDS):
+            problems.append(f"the server names {shown_commands(win, pane)}, want {masked!r} among them")
+        hover(win, pane, "a10-done")
+        if wait_for(lambda: "Copy command" in action_controls(win), HOVER_SECONDS):
+            click_action(win, "Copy command")
+            time.sleep(0.5)
+            got = read_clipboard(win, pane)
+            if got != masked:
+                problems.append(f"Copy command: clipboard {got!r} (want {masked!r})")
+        else:
+            problems.append("no 'Copy command' action on hover")
+        check("A10", not problems, "; ".join(problems))
+
+    return step
+
+
 def run_again(win):
     pane = ready(win)
     command = "echo a4-$((20+3))"
@@ -662,7 +795,7 @@ def config_writer(style="quiet", post_ai=False):
     return write
 
 
-def run_window(number, step, config):
+def run_window(number, step, config, environment=None):
     work = Path(tempfile.mkdtemp(prefix="boltty-block-actions-"))
     try:
         try:
@@ -671,7 +804,7 @@ def run_window(number, step, config):
                 APP,
                 {},
                 fault=FAULT,
-                extra_env={"SHELL": "/bin/bash", "PATH": FIXED_PATH},
+                extra_env={"SHELL": "/bin/bash", "PATH": FIXED_PATH, **(environment or {})},
                 keep=KEEP,
                 config_file=config,
             )
@@ -694,6 +827,9 @@ def run_window(number, step, config):
 
 
 def main():
+    if unknown := [number for number in ONLY if number not in NAMES]:
+        print(f"no such check: {', '.join(unknown)}; the checks are {', '.join(NAMES)}", file=sys.stderr)
+        return 2
     steps = (
         ("A1", hover_quiet, config_writer("quiet")),
         ("A2", hover_cards, config_writer("cards")),
@@ -701,16 +837,27 @@ def main():
         ("A4", run_again, config_writer()),
         ("A6", ask_agent_send, config_writer()),
         ("A7", keyboard, config_writer()),
+        ("A8", sticky_masked, config_writer()),
+        ("A9", run_again_as_typed, config_writer()),
+        ("A11", stars_never_run, config_writer()),
     )
     for number, step, config in steps:
-        if not ONLY or number == ONLY:
+        if not ONLY or number in ONLY:
             run_window(number, step, config)
-    if not ONLY or ONLY == "A5":
+    if not ONLY or "A5" in ONLY:
         run_window("A5", ask_agent_gate(False), config_writer())
         run_window("A5", ask_agent_gate(True), config_writer(post_ai=True))
         if "A5" not in results:
             check("A5", not POST_AI_PROBLEMS, "; ".join(POST_AI_PROBLEMS))
-    wanted = [n for n in NAMES if not ONLY or n == ONLY]
+    if not ONLY or "A10" in ONLY:
+        with tempfile.TemporaryDirectory(prefix="ba-") as folder:
+            keyring = Keyring(Path(folder) / "keyring", "open")
+            try:
+                bus = {"DBUS_SESSION_BUS_ADDRESS": keyring.address}
+                run_window("A10", secret_known_later(keyring), config_writer(), bus)
+            finally:
+                keyring.close()
+    wanted = [n for n in NAMES if not ONLY or n in ONLY]
     passed = all(results.get(n) for n in wanted)
     print("PASS" if passed else "FAIL")
     return 0 if passed else 1

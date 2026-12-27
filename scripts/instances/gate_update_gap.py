@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gate: what a window says and does in the moment its session server is replaced, and after it (G1 to G4).
+"""Gate: what a window says and does in the moment its session server is replaced, and after it (G1 to G6).
 
 Usage:
   gate_update_gap.py --bin DIR [--app WINDOW] [--only G1,G3] [--fault NAME] [--keep]
@@ -19,10 +19,16 @@ Checks, expected results fixed before the run:
                      2 s after it goes on (SIGCONT) the notice is gone, the window still runs with its pane, and a tab
                      renamed on the server has its new name in the side tabs.
   G4  gone           the server is killed: within 20 s the window says LOST, and still does 5 s later.
+  G5  same-build     the server runs a file that has since been replaced beside the window's program, so the window, opened
+                     then, says "Session server is another ... build". `boltty-cli update-server` makes the server run the
+                     new file: the line goes within 2 s, without a key or a click.
+  G6  other-build    the same with a server from a folder of its own, whose new file is not the one beside the window's
+                     program: the line is there before the update and still 4 s after it.
 
 Planted faults (BOLTTY_CONTROL_FAULT, in the window), each failing the check named:
   gap-notice-stays   G2 ("reading the workspace: Connection closed" stays after a reconnect)
   lost-stays-lost    G3 (LOST stays although the same server answers again)
+  build-line-stays   G5 (the line about another build is worked out only when the window opens)
 
 Prints "PASS Gn name" or "FAIL Gn name: why", then "gate-update-gap: PASS" (exit 0) or "gate-update-gap: FAIL ..."
 (exit 1).
@@ -32,6 +38,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import signal
 import sys
 import threading
@@ -199,11 +206,57 @@ def check_g4(scene: Alone) -> None:
     same("the notice 5 s later", scene.notices(), [LOST])
 
 
+class Upgraded(Scene):
+    """A server whose file was replaced after it started, and a window opened after that; `beside`: the server's file is
+    the one beside the window's program."""
+
+    def __init__(self, sb: Sandbox, beside: bool) -> None:
+        self.sb = sb
+        sb.write_config(CONFIG)
+        self.sock = sb.socket_path("main")
+        window = kit.private_dir(sb.work / "window")
+        folder = window if beside else kit.private_dir(sb.work / "server")
+        for place, program in ((window, sb.bins.boltty), (window, sb.bins.server), (folder, sb.bins.server)):
+            shutil.copy2(program, place / program.name)
+        self.program = folder / sb.bins.server.name
+        sb.start_server(binary=self.program)
+        install(self.program, sb.bins.server)
+        self.windows = []
+        self.a = self.open(window / sb.bins.boltty.name)
+
+    def line(self) -> bool:
+        texts = [str(line.get("text")) for line in self.a.lines_of("notice")]
+        return any(text.startswith("Session server is another") for text in texts)
+
+
+def upgraded(beside: bool) -> Callable[[Path, Bins, argparse.Namespace], None]:
+    def run(work: Path, bins: Bins, ns: argparse.Namespace) -> None:
+        with Sandbox(work, bins, ns.fault, keep=ns.keep) as sb:
+            scene = None
+            try:
+                scene = Upgraded(sb, beside)
+                until(scene.line, "the window does not say that its server is another build", 10)
+                got = sb.cli("update-server")
+                same("update-server", (got.returncode, got.stderr), (0, ""))
+                if beside:
+                    until(lambda: not scene.line(), "the line about another build stays", 2)
+                else:
+                    time.sleep(4)
+                    same("the line about another build is there", scene.line(), True)
+            finally:
+                if scene:
+                    scene.close()
+
+    return run
+
+
 CHECKS = [
     ("G1", "asked-in-gap", with_window(check_g1, hold=True)),
     ("G2", "sized-in-gap", with_window(check_g2, hold=True)),
     ("G3", "away", with_window(check_g3, hold=False)),
     ("G4", "gone", with_window(check_g4, hold=False)),
+    ("G5", "same-build", upgraded(beside=True)),
+    ("G6", "other-build", upgraded(beside=False)),
 ]
 
 

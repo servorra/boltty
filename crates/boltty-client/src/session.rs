@@ -190,6 +190,12 @@ pub fn prepare_window_configured(socket: &Path, layout: Option<&Path>, config: O
 /// build kept alive by its shells) gets that server's fixes and bugs, not the installed ones.
 /// Returns a status line for the window, or None when the server runs the installed file.
 pub fn server_build_notice(client: &Client) -> Option<String> {
+    server_build(client).flatten()
+}
+
+/// As [`server_build_notice`], with None when the two files could not be compared, for a window that already shows the
+/// line and takes it back only when the server is known to run the installed file.
+pub fn server_build(client: &Client) -> Option<Option<String>> {
     let hello = client.exchange(3, "hello", &json!({})).ok()?;
     // The planted fault compares with this program's own file, which no server runs.
     let ours = if crate::faults::Faults::from_environment().is("notice-own-file") {
@@ -198,19 +204,19 @@ pub fn server_build_notice(client: &Client) -> Option<String> {
         platform::file_identity(&crate::programs::server().ok()?)?
     };
     let build = &hello["build"];
-    if build["executable"].as_str() == Some(ours.as_str()) { return None; }
+    if build["executable"].as_str() == Some(ours.as_str()) { return Some(None); }
     let version = build["version"].as_str();
     let named = version.map_or_else(|| "an older build".to_owned(), |v| format!("another v{v} build"));
     // A server of 2.1 or later hands its shells over to the installed build when it restarts; an older one cannot,
     // and its restart is refused, so it is reset, which ends its shells.
-    Some(if version.is_some_and(keeps_shells_on_restart) {
+    Some(Some(if version.is_some_and(keeps_shells_on_restart) {
         format!(
             "Session server is {named}. Restart it to update (boltty-cli server restart or the palette); its shells \
              keep running."
         )
     } else {
         format!("Session server is {named}. Reset it to update (boltty-cli server reset or the palette); that ends its shells.")
-    })
+    }))
 }
 
 /// Whether a server of `version` (`MAJOR.MINOR.PATCH`, maybe with `-dev.N`) can keep its shells across a restart:
