@@ -20,5 +20,7 @@ boltty-mask = { path = "../boltty-mask" }
 boltty-api = { path = "../boltty-api" }
 serde_json = { version = "=1.0.157", features = ["preserve_order"] }
 roxmltree = "=0.20.0"
+# Where a letter with its accents ends, for the caret in a one-line field (MIT OR Apache-2.0).
+unicode-segmentation = "=1.13.3"
 tree-sitter = "=0.27.2"
 tree-sitter-bash = "=0.25.1"

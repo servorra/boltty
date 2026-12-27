@@ -12,11 +12,16 @@ use std::collections::{BTreeSet, HashMap};
 use boltty_state::{
     accounts::{self, Owner, Provider, PROVIDERS},
     ai_config::{AiConfig, AiModel},
+    field_paste::SECRET,
+    line_field::LineField,
     prompt_stack::{self, Mode},
 };
 use serde_json::{Map, Value, json};
 
-use crate::settings::{ButtonAction, Dot, PageContext, Row, text};
+use crate::{
+    settings::{ButtonAction, Dot, PageContext, Row, text},
+    text_field::{Look, Tell, TextField, Told},
+};
 
 /// The text a key field keeps under: one per provider.
 pub const KEY_FIELDS: [&str; 4] = ["account.key.anthropic", "account.key.openai", "account.key.xai", "account.key.google"];
@@ -42,8 +47,6 @@ pub const ENDPOINT_TOKEN_FIELDS: [&str; accounts::ENDPOINTS_MAX] = [
     "account.etoken.14",
     "account.etoken.15",
 ];
-/// The text the sign-in dialog's paste field keeps under.
-pub const PASTE_FIELD: &str = "account.paste";
 /// The most models Boltty's lists hold: each has a context window, a prompt and its mode under these keys, by its place
 /// in `ai_models`. (Fixed names, since a field's key is a static string.)
 pub const MODEL_WINDOW_FIELDS: [&str; 32] = [
@@ -412,6 +415,8 @@ pub struct AccountsPage {
     pub sign_out_provider: &'static str,
     /// The pasted code or address of an Anthropic sign-in, its focus, and whether Enter asked for it to be used.
     pub paste_focus: Option<gpui::FocusHandle>,
+    /// The code or address pasted there.
+    pub paste_line: TextField,
     pub submit_paste: bool,
     pub paste_error: Option<String>,
     /// The models whose prompt box is open, by name.
@@ -427,6 +432,17 @@ pub struct AccountsPage {
     pub changed_at: HashMap<String, std::time::Instant>,
     /// While the control record is on: the address the browser would have been sent to (`signin-url`).
     pub signin_url: Option<String>,
+}
+
+impl AccountsPage {
+    /// What was done to the pasted code: a refused paste is the dialog's error, until the text changes.
+    pub fn paste_told(&mut self, told: Told) {
+        match told {
+            Told::Changed => self.paste_error = None,
+            Told::Moved => {}
+            Told::Refused(why) => self.paste_error = Some(why),
+        }
+    }
 }
 
 impl Default for AccountsPage {
@@ -460,6 +476,7 @@ impl Default for AccountsPage {
             confirm_sign_out: false,
             sign_out_provider: "openai",
             paste_focus: None,
+            paste_line: TextField::new(LineField::new(SECRET)),
             submit_paste: false,
             paste_error: None,
             prompt_open: BTreeSet::new(),
@@ -1826,14 +1843,19 @@ pub fn dialog(
     body = body.children((!text.is_empty()).then(|| div().child(text.clone())));
     // Anthropic's paste field, for a browser on another computer.
     if paste_field && let Some(handle) = page.paste_focus.clone() {
-        let typed = page.typed.get(PASTE_FIELD).cloned().unwrap_or_default();
-        let focused = handle.is_focused(window);
-        let inside = crate::settings::field_text(&typed, false, focused, colors, window);
         let click_handle = handle.clone();
-        let field = Control::new(Kind::Field, PASTE_ID, "Paste the code or the address you land on")
-            .focus(handle)
-            .field_text(typed)
-            .content(inside)
+        let look = Look {
+            caret: (t::hairline(window.scale_factor()), t::CARET_HEIGHT),
+            ..Look::new("signin", SCREEN, Some(PASTE_ID), colors, kit.record())
+        }
+        .typed_with(Some(handle.clone()));
+        let told_host = std::rc::Rc::clone(host);
+        let tell: Tell = std::rc::Rc::new(move |told, window, cx| told_host(Request::Pasted(told), window, cx));
+        let field = Control::new(Kind::Field, PASTE_ID, "Paste the code or the address you land on").focus(handle);
+        let field = page
+            .paste_line
+            .clone()
+            .into_control(field, look, tell)
             .group(Group::horizontal("account-dialog"))
             .on_click(move |window, cx| window.focus(&click_handle, cx));
         body = body

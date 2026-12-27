@@ -343,7 +343,7 @@ impl PaneInput {
                 }
             }
             Key::Up | Key::Down => self.recall_step(chord.key == Key::Down, shift, history),
-            Key::PageUp | Key::PageDown | Key::F(_) | Key::Tab => {}
+            Key::PageUp | Key::PageDown | Key::F(_) | Key::Tab | Key::Insert => {}
             Key::Char(_) if alt => {}
             Key::Char(_) => {
                 if let Some(text) =

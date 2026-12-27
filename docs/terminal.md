@@ -830,7 +830,8 @@ When only the session server ended and a program or agent outlived it, no second
 A pane whose folder is gone opens in your home folder, starts nothing, and says so under the restored line:
 `~/work/old is gone: this pane opened in your home folder.` and `Not started here: cargo watch -x check`. A saved
 output that could not be read, or is larger than 1 MiB, is left out with a notice naming its pane; its tab still comes
-back. A state file that cannot be read gives the notice "The saved tabs could not be read. Boltty started fresh." If the
+back. A damaged state file gives the notice "The saved tabs could not be read. Boltty started fresh." It is kept, with the
+saved output, in a folder `damaged-<unix time>` beside the new files, and so is output that was left out. If the
 server stopped during a restore, the next start brings back tabs and output and starts no program: "Tabs and output are
 back; no program was started. The server stopped while restoring last time."
 
@@ -839,6 +840,18 @@ readable by you alone (the folder 0700, each file 0600). The layout is saved a s
 **Save every** seconds (30 by default) for panes with new output, when the last window or terminal leaves, and when
 the server stops. A closed pane's saved output is removed at once, and so is output you clear. Turning Restore layout
 off removes every saved file; Saved lines per pane at 0 removes the saved output.
+
+Boltty's state folder (`$XDG_STATE_HOME/boltty`) and the restore folders in it must be yours, real folders, and writable
+by nobody else. When one is not, nothing in it is read, saved or removed. The status line says so and gives the command
+that fixes it, for example `Tabs and output are not saved for a restart: <path> is writable by its group or other users;
+fix it with: chmod go-w <path>`. Boltty looks again every second, so saving goes on once the folder is right, without a
+restart. If the session server started while the folder was refused, the saved tabs come back then, in the open window
+beside the tabs you opened meanwhile. Until then `boltty-cli update-server` is refused, because the new server would save
+over them. A group that only you are in may write to these folders, as a umask of `002` lets it.
+
+The same holds when the files cannot be read or written, for example because the disk is full: the notice gives the
+system's reason, the saved files stay as they are, and Boltty tries again every few seconds. The files of the last run are
+replaced only once all new ones could be written.
 
 Output is masked before it is written: the secrets Boltty recognises (the same rules as for agents) never reach the
 disk. A secret Boltty does not recognise is saved as it was printed, like any other text, so keep Saved lines per pane

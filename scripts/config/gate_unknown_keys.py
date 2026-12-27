@@ -572,6 +572,9 @@ def real_errors():
 
 
 def main():
+    if ONLY and ONLY not in NAMES:
+        print(f"no such check: {ONLY}; the checks are {', '.join(NAMES)}", file=sys.stderr)
+        return 2
     if FAULT and FAULT not in FAULTS:
         print(
             f"unknown fault {FAULT!r}; the faults are {', '.join(FAULTS)}",

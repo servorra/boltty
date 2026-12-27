@@ -18,7 +18,6 @@ use std::{
 use boltty_editor::Language;
 use boltty_lsp::{Answer, Client, CodeAction, FileEdit, Location, Pending, ServerConfig};
 use boltty_state::editor_config::{EditorSettings, LanguageServer};
-use boltty_state::field_paste::{LINE, paste};
 use gpui::{
     AnyElement, Context, FontWeight, HighlightStyle, IntoElement, ParentElement, Styled,
     StyledText, Task, Window, anchored, deferred, div, point, px,
@@ -28,10 +27,10 @@ use serde_json::json;
 use super::{EditorView, SCREEN, escaped, language_name};
 use crate::control_record::RoundedSurface;
 use crate::{
-    clipboard_text,
     control_look::paint,
     controls::{Control, Group, Kind},
     icons::Icon,
+    text_field::{Look, TextField},
     tokens as t,
 };
 
@@ -301,9 +300,7 @@ struct Signature {
 }
 
 struct Rename {
-    text: String,
-    /// Ctrl+A in the field: the next text typed replaces it.
-    all: bool,
+    text: TextField,
     at: usize,
     pending: Option<Pending<Vec<FileEdit>>>,
 }
@@ -876,19 +873,11 @@ impl EditorView {
         if let Some(rename) = &mut self.lsp.rename {
             match chord {
                 "escape" => self.lsp.rename = None,
-                "backspace" => {
-                    rename.text.pop();
-                    rename.all = false;
-                }
-                "ctrl+a" => rename.all = true,
-                "ctrl+v" | "ctrl+shift+v" if rename.pending.is_none() => {
-                    self.notice = paste(&mut rename.text, &mut rename.all, &clipboard_text::read(cx), &LINE).err();
-                }
                 "enter" if rename.pending.is_none() => {
                     let tab = &self.tabs[self.active];
                     if let Some(client) = &tab.lsp.client {
                         rename.pending =
-                            Some(client.rename(&tab.lsp.path, rename.at, &rename.text));
+                            Some(client.rename(&tab.lsp.path, rename.at, &rename.text.text()));
                     }
                 }
                 _ => {
@@ -1059,22 +1048,40 @@ impl EditorView {
         open
     }
 
-    /// Text typed while the rename field is open goes into it; true when it did.
+    /// A key while the rename field is open: the field's own keys and text go into it, though the code has the keyboard.
+    /// True when it took the key; Enter, Escape and the rest are [`Self::lsp_key`]'s.
+    pub(super) fn rename_typed(&mut self, event: &gpui::KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        let Some(rename) = &self.lsp.rename else {
+            return false;
+        };
+        if matches!(event.keystroke.key.as_str(), "enter" | "escape" | "tab") {
+            return false;
+        }
+        // Nothing is typed into a name that is on its way to the server.
+        if rename.pending.is_some() {
+            return event.keystroke.key_char.is_some();
+        }
+        let Some(told) = rename.text.clone().key(event, cx) else {
+            return false;
+        };
+        self.field_told(told, cx);
+        true
+    }
+
+    /// Text that comes for the code while the rename field is open goes into the field; true when it did.
     pub(super) fn lsp_takes_text(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
         if self.lsp.swallow.take().is_some_and(|key| key == text) {
             return true;
         }
-        let Some(rename) = &mut self.lsp.rename else {
+        let Some(rename) = &self.lsp.rename else {
             return false;
         };
         if rename.pending.is_some() {
             return true;
         }
-        if std::mem::take(&mut rename.all) {
-            rename.text.clear();
+        if let Some(told) = rename.text.clone().act(None, Some(text), cx) {
+            self.field_told(told, cx);
         }
-        rename.text.push_str(text);
-        cx.notify();
         true
     }
 
@@ -1122,9 +1129,10 @@ impl EditorView {
         while rope.get_char(end).is_some_and(is_word) {
             end += 1;
         }
+        let text = TextField::default();
+        text.set(&rope.slice(start..end).to_string());
         self.lsp.rename = Some(Rename {
-            text: rope.slice(start..end).to_string(),
-            all: false,
+            text,
             at: rope.char_to_byte(at),
             pending: None,
         });
@@ -1943,24 +1951,10 @@ impl EditorView {
         }
         // Rename.
         if let Some(rename) = &self.lsp.rename {
-            let caret_colour = paint(self.colors.foreground, 1.0);
-            let field = Control::new(Kind::Field, ids + RENAME_ID, "Rename")
-                .group(RENAME_GROUP)
-                .field_text(rename.text.clone())
-                .content(
-                    div()
-                        .flex()
-                        .items_center()
-                        .text_color(caret_colour)
-                        .child(escaped(&rename.text))
-                        .child(
-                            div()
-                                .flex_none()
-                                .w(px(t::CARET_WIDTH))
-                                .h(px(t::CARET_HEIGHT))
-                                .bg(caret_colour),
-                        ),
-                );
+            // Typed in while the code has the keyboard.
+            let look = Look::new("ed-rename", SCREEN, Some(ids + RENAME_ID), &self.colors, record).typed_with(Some(self.focus.clone()));
+            let field = Control::new(Kind::Field, ids + RENAME_ID, "Rename").group(RENAME_GROUP);
+            let field = rename.text.clone().into_control(field, look, Self::field_tell(cx, |_| ()));
             let body = card(
                 div()
                     .relative()

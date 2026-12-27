@@ -20,6 +20,8 @@ pub enum Breaks {
     Space,
     /// Kept: a text area.
     Keep,
+    /// Kept, and so is every other control character: the field says itself what is wrong with them.
+    Raw,
     /// The paste is refused with these words: joined lines would be another command, or another key.
     Refuse(&'static str),
 }
@@ -32,6 +34,14 @@ pub enum Limit {
 }
 
 impl Limit {
+    /// Whether `text` without `gone`, a part of it, has room for `more`.
+    pub(crate) fn holds(self, text: &str, gone: &str, more: &str) -> bool {
+        match self {
+            Limit::Bytes(most) => text.len() - gone.len() + more.len() <= most,
+            Limit::Characters(most) => text.chars().count() - gone.chars().count() + more.chars().count() <= most,
+        }
+    }
+
     fn refusal(self) -> String {
         let (most, unit) = match self {
             Limit::Bytes(most) => (most, "bytes"),
@@ -52,6 +62,8 @@ pub struct Rule {
 
 /// A name, a filter, a search or a path.
 pub const LINE: Rule = Rule { breaks: Breaks::Drop, trim: false, limit: Limit::Bytes(FIELD_LIMIT) };
+/// A name that is refused, never changed: what is wrong with it stays to be seen.
+pub const RAW: Rule = Rule { breaks: Breaks::Raw, ..LINE };
 /// A question in words.
 pub const QUESTION: Rule = Rule { breaks: Breaks::Space, ..LINE };
 /// A command line, or a program's password read, that holds one line.
@@ -87,12 +99,24 @@ pub fn paste(field: &mut String, selected: &mut bool, text: &str, rule: &Rule) -
 }
 
 fn insert(field: &mut String, selected: &mut bool, text: &str, rule: &Rule) -> Result<bool, String> {
+    let clean = cleaned(if *selected { "" } else { field }, text, rule)?;
+    if clean.is_empty() {
+        return Ok(false);
+    }
+    if std::mem::take(selected) {
+        field.clear();
+    }
+    field.push_str(&clean);
+    Ok(true)
+}
+
+/// What of the clipboard's `text` goes into a field that keeps `held` beside it, "" when nothing does.
+pub(crate) fn cleaned(held: &str, text: &str, rule: &Rule) -> Result<String, String> {
     let text = if rule.trim { text.trim() } else { text };
     let text = if rule.breaks == Breaks::Keep { text } else { text.trim_end_matches(is_break) };
     let held = match rule.limit {
-        _ if *selected => 0,
-        Limit::Bytes(_) => field.len(),
-        Limit::Characters(_) => field.chars().count(),
+        Limit::Bytes(_) => held.len(),
+        Limit::Characters(_) => held.chars().count(),
     };
     let mut clean = String::new();
     let mut size = held;
@@ -102,10 +126,11 @@ fn insert(field: &mut String, selected: &mut bool, text: &str, rule: &Rule) -> R
         let second_half = after_return && c == '\n';
         after_return = c == '\r';
         let kept = match c {
+            c if rule.breaks == Breaks::Raw => Some(c),
             _ if second_half => None,
             c if rule.breaks == Breaks::Drop && planted("paste-keeps-controls") => Some(c),
             c if is_break(c) => match rule.breaks {
-                Breaks::Drop => None,
+                Breaks::Drop | Breaks::Raw => None,
                 Breaks::Space => Some(' '),
                 Breaks::Keep => Some('\n'),
                 Breaks::Refuse(_) if planted("paste-joins-lines") => None,
@@ -132,14 +157,7 @@ fn insert(field: &mut String, selected: &mut bool, text: &str, rule: &Rule) -> R
         }
         clean.push(kept);
     }
-    if clean.is_empty() {
-        return Ok(false);
-    }
-    if std::mem::take(selected) {
-        field.clear();
-    }
-    field.push_str(&clean);
-    Ok(true)
+    Ok(clean)
 }
 
 fn is_break(c: char) -> bool {

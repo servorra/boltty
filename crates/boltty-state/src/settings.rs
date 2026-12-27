@@ -54,6 +54,14 @@ impl Settings {
             format!("{error}. Boltty goes on with the settings it had, or with the defaults if it has just started")
         })
     }
+    /// The sentence saying that others can change the settings, which name commands Boltty runs: they can write to the
+    /// file or to its folder. The settings stay in use.
+    pub fn open_notice(&self) -> Option<String> {
+        let folder = self.path.parent().map(|folder| if folder.as_os_str().is_empty() { Path::new(".") } else { folder });
+        let open = folder.into_iter().chain([self.path.as_path()]).filter_map(boltty_core::platform::open_to_others);
+        let open: Vec<String> = open.collect();
+        (!open.is_empty()).then(|| format!("Others can change your settings: {}", open.join("; ")))
+    }
     /// The sentence naming the keys the last good file holds that Boltty ignores.
     pub fn unknown_notice(&self) -> Option<String> {
         crate::unknown_keys::file_notice(&self.path, std::str::from_utf8(&self.bytes).ok()?)

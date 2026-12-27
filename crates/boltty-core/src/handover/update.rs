@@ -249,6 +249,14 @@ fn prepare(engine: &Engine, args: &Value, honour_path: bool) -> std::result::Res
         return Err(refused(format!("No {name} at {}. Nothing changed.", exe.display())));
     }
     let end_shells = args.get("end_shells").and_then(Value::as_bool).unwrap_or(false);
+    // An update that ends the shells starts afresh and leaves the saved tabs alone. The planted fault
+    // `update-drops-held-tabs` lets the other go ahead too.
+    if !end_shells
+        && let Some(why) = engine.tabs_held()
+        && !crate::faults::planted("update-drops-held-tabs")
+    {
+        return Err(refused(format!("Saved tabs wait for their folder, and an update would lose them. Nothing changed. {why}")));
+    }
     let keep = KEEP_SHELLS.load(Ordering::Acquire) || crate::faults::planted("handover-setting-ignored");
     if !keep && !end_shells {
         let (shells, busy) = engine.shell_counts();

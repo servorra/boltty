@@ -4,7 +4,6 @@
 
 use std::path::PathBuf;
 
-use boltty_state::field_paste::{LINE, paste};
 use gpui::{
     AnyElement, Context, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
     Styled, Window, anchored, deferred, div, point, px,
@@ -13,10 +12,10 @@ use gpui::{
 use super::MainWindow;
 use crate::control_record::RoundedSurface;
 use crate::{
-    clipboard_text::pasted_by,
     control_look::paint,
     controls::{Control, Group, Kind},
     popover::keeps_mouse,
+    text_field::{Look, TextField},
     tokens as t,
 };
 
@@ -29,9 +28,9 @@ const PROMPT_WIDTH: f32 = 520.0;
 const PROMPT_TOP: f32 = 48.0;
 const OPEN_FILE_GROUP: Group = Group::vertical("open-file");
 
-/// The prompt while it is open: the path typed so far and the field's keyboard handle.
+/// The prompt while it is open: the path's field and its keyboard handle.
 pub(super) struct OpenFilePrompt {
-    text: String,
+    path: TextField,
     focus: FocusHandle,
 }
 
@@ -55,56 +54,53 @@ fn path_of(typed: &str) -> PathBuf {
     }
 }
 
+thread_local! {
+    /// The field of the last prompt, for the planted fault `field-keeps-old-caret`.
+    static LAST: std::cell::RefCell<TextField> = std::cell::RefCell::default();
+}
+
 impl MainWindow {
     /// Ctrl+Shift+O: the prompt opens, with the keyboard.
     pub(super) fn open_file_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        self.open_file = Some(OpenFilePrompt {
-            text: String::new(),
-            focus,
-        });
+        let path = if self.kit.record().faults().is("field-keeps-old-caret") {
+            LAST.with_borrow(TextField::clone)
+        } else {
+            TextField::default()
+        };
+        self.open_file = Some(OpenFilePrompt { path, focus });
         cx.notify();
     }
 
-    /// A key while the prompt is open: typed text, Backspace, Enter to open, Escape to close. True when taken.
+    /// A key while the prompt is open: Enter to open, Escape to close, the rest is the field's. Always taken.
     pub(super) fn open_file_key(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(prompt) = &mut self.open_file else {
+        let Some(prompt) = &self.open_file else {
             return false;
         };
-        let keystroke = &event.keystroke;
-        if let Some(text) = pasted_by(keystroke, cx) {
-            let outcome = paste(&mut prompt.text, &mut false, &text, &LINE);
-            self.paste_outcome(outcome, cx);
-            return true;
-        }
-        let modifiers = &keystroke.modifiers;
-        match keystroke.key.as_str() {
+        match event.keystroke.key.as_str() {
             "escape" => {
                 self.open_file = None;
                 self.focus_last_pane(window, cx);
             }
             "enter" => {
-                let path = path_of(&prompt.text);
+                let path = path_of(&prompt.path.text());
                 self.open_file = None;
                 self.focus_last_pane(window, cx);
                 if !path.as_os_str().is_empty() {
                     self.open_editor(&path.to_string_lossy(), window, cx);
                 }
             }
-            "backspace" => {
-                prompt.text.pop();
+            _ => {
+                if let Some(told) = prompt.path.clone().key(event, cx) {
+                    self.field_told(told, cx);
+                }
             }
-            _ if modifiers.control || modifiers.alt || modifiers.platform => return true,
-            _ => match keystroke.key_char.as_deref() {
-                Some(text) if !text.chars().any(char::is_control) => prompt.text.push_str(text),
-                _ => {}
-            },
         }
         cx.notify();
         true
@@ -134,28 +130,12 @@ impl MainWindow {
             record.landmark_absent("open-file", 0);
             return None;
         };
-        let caret = paint(self.colors.foreground, 1.0);
+        let look = Look::new("open", SCREEN, Some(OPEN_FILE_ID), &self.colors, record).typed_with(Some(prompt.focus.clone()));
+        let tell = Self::field_tell(cx, |_, _, _| ());
         let field = Control::new(Kind::Field, OPEN_FILE_ID, "Open file")
             .group(OPEN_FILE_GROUP)
-            .field_text(prompt.text.clone())
-            .focus(prompt.focus.clone())
-            .content(
-                div()
-                    .flex()
-                    .items_center()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_color(caret)
-                    .child(super::escape(&prompt.text))
-                    .child(
-                        div()
-                            .flex_none()
-                            .w(px(t::CARET_WIDTH))
-                            .h(px(t::CARET_HEIGHT))
-                            .bg(caret),
-                    ),
-            );
+            .focus(prompt.focus.clone());
+        let field = prompt.path.clone().into_control(field, look, tell);
         let width = f32::from(window.viewport_size().width);
         let left = ((width - PROMPT_WIDTH) / 2.0).max(0.0);
         let body = keeps_mouse(div())

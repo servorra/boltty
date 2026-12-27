@@ -27,7 +27,7 @@ use boltty_client::{
     askpass::{self, Kind as AskKind, Prompt},
     remote::{self, ConnectError, Failure},
 };
-use boltty_state::themes::Colors;
+use boltty_state::{field_paste::LINE, line_field::LineField, themes::Colors};
 use gpui::{
     AnyElement, ClipboardItem, Context, FocusHandle, FontWeight, InteractiveElement, IntoElement,
     KeyDownEvent, ParentElement, Render, Styled, Task, WeakEntity, Window, div, px,
@@ -40,6 +40,7 @@ use crate::{
     control_record::RoundedSurface,
     controls::{Control, Group, Kind, Kit, interface_font},
     main_window::{MainWindow, Remote},
+    text_field::{Look, Tell, TextField, Told},
     tokens as t,
 };
 
@@ -51,8 +52,6 @@ const BUTTONS: Group = Group::horizontal("remote-dialog-buttons");
 /// Control ids, from here.
 const IDS: u32 = 9700;
 const CARD_WIDTH: f32 = 460.0;
-/// What the hidden answer shows for each character typed.
-const MASK: char = '\u{2022}';
 
 /// What the window shows.
 enum State {
@@ -61,7 +60,9 @@ enum State {
     /// ssh asks: its question, the answer typed so far and whether it is shown.
     Asking {
         prompt: Prompt,
-        typed: String,
+        typed: TextField,
+        /// Why the last paste was refused.
+        refused: Option<String>,
         shown: bool,
     },
     /// The attempt failed.
@@ -253,7 +254,8 @@ impl ConnectView {
                     this.reply = Some(reply);
                     this.state = State::Asking {
                         prompt,
-                        typed: String::new(),
+                        typed: TextField::new(LineField::new(LINE).secret()),
+                        refused: None,
                         shown: false,
                     };
                     this.focus_wanted = true;
@@ -416,7 +418,11 @@ impl ConnectView {
         let answer = match (&prompt.kind, yes) {
             (_, false) => None,
             (AskKind::HostKey, true) => Some("yes".to_owned()),
-            (_, true) => Some(std::mem::take(typed)),
+            (_, true) => {
+                let answer = typed.text();
+                typed.set("");
+                Some(answer)
+            }
         };
         let cancelled = answer.is_none();
         if let Some(reply) = self.reply.take() {
@@ -434,6 +440,17 @@ impl ConnectView {
         if matches!(&self.state, State::Failed(failure) if failure.retry) {
             self.start(window, cx);
         }
+    }
+
+    /// What was done to the answer: a refused paste is said under it, until the next change.
+    fn answer_told(&mut self, told: Told, cx: &mut Context<Self>) {
+        if let State::Asking { refused, .. } = &mut self.state {
+            *refused = match told {
+                Told::Refused(why) => Some(why),
+                Told::Changed | Told::Moved => None,
+            };
+        }
+        cx.notify();
     }
 
     /// Keys: in a question, typed characters go to the answer, Enter answers (cancels a host key) and Esc cancels;
@@ -467,24 +484,10 @@ impl ConnectView {
                 let yes = prompt.kind != AskKind::HostKey;
                 self.answer(yes, cx);
             }
-            (State::Asking { prompt, typed, .. }, _) if prompt.kind != AskKind::HostKey => {
-                let mods = &keystroke.modifiers;
-                crate::clipboard_text::copy_secret_fault(crate::main_window::chord_of(keystroke), typed, self.kit.record().faults(), cx);
-                if key == "backspace" {
-                    typed.pop();
-                } else if mods.control && key == "v" {
-                    if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                        typed.extend(text.chars().filter(|c| !c.is_control()));
-                    }
-                } else if !mods.control
-                    && !mods.alt
-                    && let Some(text) = &keystroke.key_char
-                {
-                    typed.extend(text.chars().filter(|c| !c.is_control()));
-                } else if key == "tab" {
-                    self.kit.focus_first(screen, BUTTONS, window, cx);
+            (State::Asking { prompt, typed, .. }, _) if prompt.kind != AskKind::HostKey && key != "tab" => {
+                if let Some(told) = typed.clone().key(event, cx) {
+                    self.answer_told(told, cx);
                 }
-                cx.notify();
             }
             (State::Asking { .. }, "tab") => self.kit.focus_first(screen, BUTTONS, window, cx),
             (State::Connecting, "escape" | "enter") => self.leave(cx),
@@ -597,6 +600,7 @@ impl ConnectView {
                 prompt,
                 typed,
                 shown,
+                refused,
             } => {
                 screen = SSH_SCREEN;
                 let title = format!("ssh to {host} asks:");
@@ -629,25 +633,18 @@ impl ConnectView {
                     // The record never holds the answer: hidden, it shows the mask; shown, its length in the mask.
                     // The planted fault `answer-shown` draws and records the answer as typed.
                     let bare = self.kit.record().faults().is("answer-shown");
-                    let mask = MASK.to_string().repeat(typed.chars().count());
-                    let drawn: String = if *shown || bare {
-                        typed.clone()
-                    } else {
-                        mask.clone()
-                    };
-                    let recorded: String = if bare { typed.clone() } else { mask };
-                    let field = Control::new(Kind::Field, IDS + 10, "Answer")
-                        .field_text(recorded)
-                        .focus(self.field.clone())
-                        .content(
-                            div()
-                                .flex()
-                                .items_center()
-                                .w_full()
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .child(drawn),
-                        );
+                    let look = Look {
+                        hidden: !(*shown || bare),
+                        record_hidden: Some(!bare),
+                        ..Look::new("ssh", screen, Some(IDS + 10), &colors, &record)
+                    }
+                    .typed_with(Some(self.field.clone()));
+                    let this = cx.entity().downgrade();
+                    let tell: Tell = std::rc::Rc::new(move |told, _, cx| {
+                        let _ = this.update(cx, |this, cx| this.answer_told(told, cx));
+                    });
+                    let field = Control::new(Kind::Field, IDS + 10, "Answer").focus(self.field.clone());
+                    let field = typed.clone().into_control(field, look, tell);
                     let entity = cx.entity();
                     let toggle =
                         Control::new(Kind::Button, IDS + 11, if *shown { "Hide" } else { "Show" })
@@ -671,6 +668,10 @@ impl ConnectView {
                             )
                             .child(self.kit.build(screen, toggle, window, cx)),
                     );
+                    if let Some(why) = refused {
+                        fields.insert("refused".into(), json!(why));
+                        card = card.child(div().text_color(paint(colors.err, 1.0)).child(why.clone()));
+                    }
                     let note = if prompt.kind == AskKind::Passphrase {
                         "The key is on this computer. The passphrase is not stored; your ssh agent can keep the key \
                          unlocked if you want that."

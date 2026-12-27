@@ -55,14 +55,43 @@ Checks (expected values fixed before the build; texts from the approved restore 
       that may go on, its program still running, never shows the beginning of the value: at the cursor; filling the
       row up to the pane's edge; wrapped over it; above a prompt mark that the program printed itself, also when
       that is the pane's first process or the shell runs a built-in command
+  V18 a folder of the saved tabs that others can write to (mode 0777; the state folder's boltty, then the socket's own):
+      (a) at the start: every saved file is there after 3 s with the same bytes, and one notice holds "chmod go-w
+      <that folder>"; after that chmod and 3 s more, a reboot brings both tabs back with their text;
+      (b) on a running server: the notice comes within 8 s of new output and stays the only one for 11 s; after the
+      chmod, with no new output, the text printed meanwhile is in its pane's file within 7 s, and a tab opened
+      meanwhile is in state.json; after a reboot all three tabs are back;
+      (c) at the start, and a tab opened and used before the chmod: the saved files keep their bytes for 8 s;
+      within 8 s of the chmod both old tabs are back beside the new one, each with its text; a reboot 8 s after the
+      chmod brings back all three, each with its text;
+      (d) at the start, a tab opened, a new build at the server's path: update_server answers update_refused with
+      "chmod go-w <that folder>" (and with --cli, `update-server` exits 1 with it on standard error); the open pane and
+      the saved files stay as they were. After the chmod, the old tabs back, update_server goes ahead and all three
+      panes are there
+  V19 saved tabs that cannot be used at the start for another reason. One tab is opened and used at once, and for 8 s no
+      saved file is written, moved or removed:
+      (a) the disk is full (a file system of 1 MiB of its own, mounted for the check, with no byte left, then with two
+      free blocks of 4 KiB: enough for one file of a new save, not for all of them): one notice
+      says so ("No space left on device" or "disk is full"); within 8 s of there being room again both old tabs are
+      back beside the new one, each with its text, on the same server; a reboot brings back all three;
+      (b) state.json may not be read (mode 0000): one notice names the file, with "Permission denied" or a chmod; once
+      it is 0600 again, as in (a);
+      (c) state.json is damaged: cut in half, then with a version nobody knows. V11's notice comes once, and one more
+      names a path that holds the damaged file. The bytes of every file saved before are still in a file (0600) under
+      the state folder's boltty, also after a reboot, which brings the new tab back; within 3 s of
+      restore_scrollback_lines 0 only those of state.json are, and within 3 s of restore_layout off none
 
 Planted faults (BOLTTY_CONTROL_FAULT on the server) and the checks each must fail, all others passing:
   restored-pane-in-home V1, restored-line-missing V2 V2b, restored-not-dimmed V2, unmasked-save V3,
   rows-masked-one-by-one V3, world-readable V4, files-kept V5, any-command-run V6, state-line-typed V6,
-  resume-guessed V7, started-before-client V8, written-on-output V9, files-left V10, raw-bytes-shown V11,
+  resume-guessed V7, started-before-client V8, written-on-output V9, files-left V10 V19, raw-bytes-shown V11,
   all-or-nothing V11, programs-restarted V12, socket-ignored V13, handover-as-restart V14; in the window:
   restore-row-not-written V15, restore-layout-in-general V15; saved-time-after-text V16,
-  last-line-undecided V17, open-text-finished V17, any-mark-finishes V17
+  last-line-undecided V17, open-text-finished V17, any-mark-finishes V17; open-state-files-removed V18,
+  open-state-folder-unsaid V18 V19, unsaved-output-forgotten V18 (text a save could not write counts as written),
+  update-drops-held-tabs V18; failed-restore-goes-on V19 (a start that cannot read or write goes on as if nothing was
+  saved), saved-files-swapped-singly V19 (a new save replaces the old files one by one), damaged-state-dropped V19,
+  held-tabs-wait-for-restart V18 V19 (they come back only at the next start)
 
 Prints "PASS Vn name" or "FAIL Vn name: why" per check, then "gate-restore: PASS" (exit 0) or "gate-restore: FAIL
 Vn ..." (exit 1).
@@ -76,6 +105,7 @@ import contextlib
 import datetime
 import json
 import os
+import pwd
 import re
 import shutil
 import signal
@@ -95,7 +125,7 @@ sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 from boltty_gate_app import pin_binaries
 from gate_processes import end_processes_under
-from gate_sessions_p1 import Sessions
+from gate_sessions_p1 import Sessions, error_of, raw_call
 from pane_gate_kit import Conn, Expect, Fail, need, take_lock, until, wait
 
 GATE = "gate-restore"
@@ -191,10 +221,32 @@ class Server:
         self.process: subprocess.Popen | None = None
         self.owner: Conn | None = None
         self.pid = 0
+        # The state folder as this program sees it, and the process that holds its file system when it has its own.
+        self.state_seen = self.state
+        self.disk: subprocess.Popen | None = None
+        if options.get("small_disk"):
+            self.mount_small_disk()
+
+    def mount_small_disk(self) -> None:
+        """Gives the state folder a file system of 1 MiB, in a user and mount namespace that a process of its own
+        holds, so that it outlives the server and needs no root. That process has the user's own HOME, so the reboot,
+        which ends whatever names the run's folder, spares it; `close` ends it."""
+        mount = 'mount -t tmpfs -o size=1m,mode=0700 none "$1" && echo mounted && exec sleep 3600'
+        own_namespace = ["unshare", "--user", "--mount", "--map-current-user", "--keep-caps"]
+        self.disk = subprocess.Popen(
+            [*own_namespace, "sh", "-c", mount, "sh", str(self.state)],
+            env={"PATH": "/usr/bin:/bin", "HOME": pwd.getpwuid(os.getuid()).pw_dir},
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        assert self.disk.stdout
+        need(self.disk.stdout.readline() == "mounted\n", "no file system of its own for the state folder")
+        self.state_seen = Path(f"/proc/{self.disk.pid}/root{self.state}")
 
     @property
     def restore_folder(self) -> Path:
-        return self.state / "boltty/restore" / socket_id(str(self.sock))
+        return self.state_seen / "boltty/restore" / socket_id(str(self.sock))
 
     def write_settings(self, settings: dict[str, Any]) -> None:
         self.config.write_text(json.dumps(settings), encoding="utf-8")
@@ -227,6 +279,9 @@ class Server:
         if self.umask is not None:
             # The umask is set by a shell that then becomes the server (no preexec_fn while threads run).
             arguments = ["sh", "-c", f'umask {self.umask:03o}; exec "$@"', "sh", *arguments]
+        if self.disk:
+            enter = ["nsenter", "--user", "--mount", "--preserve-credentials", "--target", str(self.disk.pid)]
+            arguments = [*enter, "env", "-C", str(self.home), *arguments]
         self.process = subprocess.Popen(
             arguments,
             env=self.env(),
@@ -284,7 +339,12 @@ class Server:
             self.process.wait(15)
 
     def close(self) -> None:
-        self.kill()
+        try:
+            self.kill()
+        finally:
+            if self.disk:
+                self.disk.kill()
+                self.disk.wait(10)
 
     # ------------------------------------------------------------ panes
 
@@ -1206,6 +1266,248 @@ def v17(suite: Suite, expect: Expect) -> None:
         expect.that(f"{before}{start}" not in files[name], f"open, {name}: the beginning of the secret is in the file")
 
 
+def folder_notices(h: Server, folder: Path) -> int:
+    """How many notices give the command that closes `folder` to others."""
+    return sum(f"chmod go-w {folder}" in notice for notice in h.notices())
+
+
+def open_at_start(h: Server, expect: Expect, folder: Path) -> None:
+    good_two(h)
+    h.kill()
+    before = {name: (h.restore_folder / name).read_bytes() for name in h.files()}
+    need(len(h.scrollbacks()) == 2 and "state.json" in before, f"saved before the start: {sorted(before)}")
+    folder.chmod(0o777)
+    h.start()
+    time.sleep(3)
+    after = {name: (h.restore_folder / name).read_bytes() for name in h.files()}
+    lost = [name for name, data in before.items() if after.get(name) != data]
+    expect.equal("(a) saved files gone or changed", sorted(lost), [])
+    expect.equal("(a) notices with the chmod line", folder_notices(h, folder), 1)
+    folder.chmod(0o755)
+    time.sleep(3)
+    h.reboot()
+    time.sleep(1.5)
+    panes = h.panes()
+    if expect.equal("(a) tabs back after the chmod and a reboot", len(panes), 2):
+        for place, pane in enumerate(panes):
+            back = wait(lambda pane=pane: any("kept-" in line for line in h.text(pane)), 10)
+            expect.that(back, f"(a) tab {place}: its text is not back")
+
+
+def open_while_running(h: Server, expect: Expect, folder: Path) -> None:
+    tabs = good_two(h)
+    folder.chmod(0o777)
+    type_and_wait(h, tabs[0], "echo meanwhile-$((40+2))", "meanwhile-42")
+    added = h.shell(h.home)
+    expect.that(wait(lambda: folder_notices(h, folder), 8), "(b) no notice with the chmod line in 8 s")
+    time.sleep(11)
+    expect.equal("(b) notices with the chmod line", folder_notices(h, folder), 1)
+    folder.chmod(0o755)
+    file = h.restore_folder / f"{tabs[0]}.scrollback"
+    expect.that(wait(lambda: b"meanwhile-42" in file.read_bytes(), 7), "(b) the text printed meanwhile was not saved")
+    state = h.restore_folder / "state.json"
+    expect.that(wait(lambda: added in json.loads(state.read_bytes())["terminals"], 7), "(b) the new tab was not saved")
+    h.reboot()
+    time.sleep(1.5)
+    expect.equal("(b) tabs back after a reboot", len(h.panes()), 3)
+
+
+def panes_showing(h: Server, words: list[str]) -> list[int]:
+    """In how many panes each of `words` is a line of the text."""
+    texts = [{line.strip() for line in h.text(pane)} for pane in h.panes()]
+    return [sum(word in lines for lines in texts) for word in words]
+
+
+def marks(h: Server) -> dict[str, tuple[int, int, int]]:
+    """Each saved file's inode, time of its last write and size: another file, or a write, changes them."""
+    stats = {name: (h.restore_folder / name).stat() for name in h.files()}
+    return {name: (stat.st_ino, stat.st_mtime_ns, stat.st_size) for name, stat in stats.items()}
+
+
+def held_back(
+    h: Server,
+    expect: Expect,
+    label: str,
+    spoil: Callable[[], None],
+    mend: Callable[[], None],
+    said: Callable[[str], bool],
+) -> None:
+    """The saved tabs cannot be used at the start, for what `spoil` does, until `mend`; meanwhile a tab is opened."""
+    tabs = good_two(h)
+    h.kill()
+    before = marks(h)
+    need(len(h.scrollbacks()) == 2 and "state.json" in before, f"saved before the start: {sorted(before)}")
+    spoil()
+    h.start()
+    pid = h.pid
+    # The new server counts its panes from the start again, so this one may bear an old pane's id.
+    type_and_wait(h, h.shell(h.home), "echo new-tab-$((40+2))", "new-tab-42")
+    time.sleep(8)
+    after = marks(h)
+    lost = sorted(name for name, mark in before.items() if after.get(name) != mark)
+    expect.equal(f"{label} saved files gone or written", lost, [])
+    notices = h.notices()
+    expect.that(sum(map(said, notices)) == 1, f"{label} want one notice with the reason, got {notices}")
+    mend()
+    words = [*(f"kept-{tab}-1" for tab in tabs), "new-tab-42"]
+    end = time.monotonic() + 8
+    wait(lambda: panes_showing(h, words) == [1, 1, 1], 8)
+    expect.equal(f"{label} panes showing {words} without a restart", panes_showing(h, words), [1, 1, 1])
+    expect.that(h.pid == pid and running(pid), f"{label} the server is not the same one")
+    time.sleep(max(0.0, end - time.monotonic()))
+    h.reboot()
+    wait(lambda: panes_showing(h, words) == [1, 1, 1], 10)
+    expect.equal(f"{label} panes showing {words} after the reboot", panes_showing(h, words), [1, 1, 1])
+
+
+def used_before_chmod(h: Server, expect: Expect, folder: Path) -> None:
+    close = f"chmod go-w {folder}"
+    spoil, mend = (lambda: folder.chmod(0o777)), (lambda: folder.chmod(0o755))
+    held_back(h, expect, "(c)", spoil, mend, lambda notice: close in notice)
+
+
+def update_while_held(suite: Suite, h: Server, expect: Expect) -> None:
+    good_two(h)
+    h.kill()
+    before = {name: (h.restore_folder / name).read_bytes() for name in h.files()}
+    folder = h.state / "boltty"
+    folder.chmod(0o777)
+    h.start()
+    pane = h.shell(h.home)
+    # A new build at the server's path (a fresh copy, a new inode), as a package upgrade leaves it.
+    staged = h.program.with_name(".staged")
+    shutil.copy2(h.program, staged)
+    os.replace(staged, h.program)
+    assert h.owner
+    close = f"chmod go-w {folder}"
+    code, message = error_of(raw_call(h.owner, 3, "update_server")) or ("", "the update went ahead")
+    if not expect.that(code == "update_refused" and close in message, f"(d) update_server: {code!r} {message!r}"):
+        return
+    if suite.cli:
+        command = [str(suite.cli), "update-server", "--socket", str(h.sock)]
+        done = subprocess.run(command, env=h.env(), capture_output=True, text=True, timeout=60, check=False)
+        told = done.returncode == 1 and close in done.stderr
+        expect.that(told, f"(d) update-server: exit {done.returncode}, {done.stderr[-300:]!r}")
+    expect.equal("(d) panes after the refusal", h.panes(), [pane])
+    h.live(pane)
+    after = {name: (h.restore_folder / name).read_bytes() for name in h.files()}
+    expect.equal("(d) saved files gone or changed", sorted(n for n, data in before.items() if after.get(n) != data), [])
+    folder.chmod(0o755)
+    until(lambda: len(h.panes()) == 3, "(d) the old tabs back after the chmod", 8)
+    time.sleep(2)
+    reply = raw_call(h.owner, 3, "update_server")
+    need(reply.get("ok") is True and reply["result"].get("updating") is True, f"(d) after the chmod: {reply}")
+    time.sleep(3)
+    h.owner = Conn(h.sock)
+    h.owner.call(3, "auth", token=Path(str(h.sock) + ".owner").read_text().strip())
+    expect.equal("(d) panes after the update", len(h.panes()), 3)
+
+
+def v18(suite: Suite, expect: Expect) -> None:
+    with suite.server({"restore_save_seconds": 5}) as h:
+        try:
+            update_while_held(suite, h, expect)
+        except Fail as error:
+            expect.problems.append(f"update_while_held: {error}")
+    for story in (open_at_start, open_while_running, used_before_chmod):
+        for place in ("boltty", "the socket's"):
+            with suite.server({"restore_save_seconds": 5}) as h:
+                try:
+                    story(h, expect, h.state / "boltty" if place == "boltty" else h.restore_folder)
+                except Fail as error:
+                    expect.problems.append(f"{story.__name__}, {place} folder: {error}")
+
+
+def disk_full(suite: Suite, expect: Expect) -> None:
+    for blocks in (0, 2):
+        fill_disk(suite, expect, blocks)
+
+
+def fill_disk(suite: Suite, expect: Expect, blocks: int) -> None:
+    with suite.server({"restore_save_seconds": 5}, small_disk=True) as h:
+        ballast = h.state_seen / "ballast"
+
+        def fill() -> None:
+            with ballast.open("wb", buffering=0) as file, contextlib.suppress(OSError):
+                while file.write(b"\0" * 4096):
+                    pass
+            os.truncate(ballast, ballast.stat().st_size - blocks * 4096)
+            left = os.statvfs(h.state_seen).f_bavail
+            need(left == blocks, f"the small file system has {left} blocks left, want {blocks}")
+
+        def said(notice: str) -> bool:
+            return bool(re.search(r"no space left on device|disk is full", notice, re.IGNORECASE))
+
+        held_back(h, expect, f"(a) {blocks} blocks left:", fill, ballast.unlink, said)
+
+
+def state_unreadable(suite: Suite, expect: Expect) -> None:
+    with suite.server({"restore_save_seconds": 5}) as h:
+        state = h.restore_folder / "state.json"
+
+        def said(notice: str) -> bool:
+            return str(state) in notice and bool(re.search(r"permission denied|chmod", notice, re.IGNORECASE))
+
+        held_back(h, expect, "(b)", lambda: state.chmod(0), lambda: state.chmod(0o600), said)
+
+
+def state_damaged(suite: Suite, expect: Expect) -> None:
+    def cut_short(data: bytes) -> bytes:
+        return data[: len(data) // 2]
+
+    def unknown_version(data: bytes) -> bytes:
+        return json.dumps({**json.loads(data), "version": 99}).encode()
+
+    for label, damage in (("(c) cut in half:", cut_short), ("(c) version 99:", unknown_version)):
+        with suite.server({"restore_save_seconds": 5}) as h:
+            good_two(h)
+            h.kill()
+            state = h.restore_folder / "state.json"
+            damaged = damage(state.read_bytes())
+            state.write_bytes(damaged)
+            saved_before = {name: (h.restore_folder / name).read_bytes() for name in h.files()}
+
+            def kept(h: Server = h, wanted: dict[str, bytes] = saved_before) -> list[str]:
+                """The files of before whose bytes are in a file under the state folder now."""
+                files = [path for path in (h.state / "boltty").rglob("*") if path.is_file()]
+                private = {path.read_bytes() for path in files if path.stat().st_mode & 0o777 == 0o600}
+                return sorted(name for name, data in wanted.items() if data in private)
+
+            h.start()
+            type_and_wait(h, h.shell(h.home), "echo new-tab-$((40+2))", "new-tab-42")
+            time.sleep(8)
+            expect.equal(f"{label} files of before still kept", kept(), sorted(saved_before))
+            expect.equal(f"{label} V11's notice", h.notices().count(FRESH), 1)
+
+            def names_it(notice: str, damaged: bytes = damaged) -> bool:
+                """Whether the notice names the damaged file, or a folder that holds it."""
+                paths = [Path(word.strip("\"'\u201c\u201d.,;:()")) for word in notice.split() if "/" in word]
+                found = [file for path in paths for file in (path, *path.rglob("*")) if file.is_file()]
+                return any(file.read_bytes() == damaged for file in found)
+
+            named = sum(map(names_it, h.notices()))
+            expect.that(named == 1, f"{label} {named} notices name where the damaged file is, want 1: {h.notices()}")
+            h.reboot()
+            wait(lambda h=h: panes_showing(h, ["new-tab-42"]) == [1], 10)
+            shown = panes_showing(h, ["new-tab-42"])
+            expect.equal(f"{label} panes showing the new tab's text after the reboot", shown, [1])
+            expect.equal(f"{label} files of before kept after the reboot", kept(), sorted(saved_before))
+            h.write_settings({"restore_save_seconds": 5, "restore_scrollback_lines": 0})
+            wait(lambda kept=kept: kept() == ["state.json"], 3)
+            expect.equal(f"{label} files of before kept with no saved lines", kept(), ["state.json"])
+            h.write_settings({"restore_layout": False})
+            wait(lambda kept=kept: not kept(), 3)
+            expect.equal(f"{label} files of before kept with restore_layout off", kept(), [])
+
+
+def v19(suite: Suite, expect: Expect) -> None:
+    for story in (disk_full, state_unreadable, state_damaged):
+        try:
+            story(suite, expect)
+        except Fail as error:
+            expect.problems.append(f"{story.__name__}: {error}")
+
+
 CHECKS: dict[str, tuple[str, Callable[[Suite, Expect], None]]] = {
     "V1": ("layout-back", v1),
     "V2": ("text-back", v2),
@@ -1225,6 +1527,8 @@ CHECKS: dict[str, tuple[str, Callable[[Suite, Expect], None]]] = {
     "V15": ("settings-group", v15),
     "V16": ("output-during-a-save", v16),
     "V17": ("last-line-whole", v17),
+    "V18": ("folder-open-to-others", v18),
+    "V19": ("saved-tabs-unusable", v19),
 }
 # Each planted fault (BOLTTY_CONTROL_FAULT) and the checks it must fail; every other check passes under it.
 FAULTS: dict[str, list[str]] = {
@@ -1240,7 +1544,7 @@ FAULTS: dict[str, list[str]] = {
     "resume-guessed": ["V7"],
     "started-before-client": ["V8"],
     "written-on-output": ["V9"],
-    "files-left": ["V10"],
+    "files-left": ["V10", "V19"],
     "raw-bytes-shown": ["V11"],
     "all-or-nothing": ["V11"],
     "programs-restarted": ["V12"],
@@ -1252,6 +1556,14 @@ FAULTS: dict[str, list[str]] = {
     "last-line-undecided": ["V17"],
     "open-text-finished": ["V17"],
     "any-mark-finishes": ["V17"],
+    "open-state-files-removed": ["V18"],
+    "open-state-folder-unsaid": ["V18", "V19"],
+    "unsaved-output-forgotten": ["V18"],
+    "update-drops-held-tabs": ["V18"],
+    "failed-restore-goes-on": ["V19"],
+    "saved-files-swapped-singly": ["V19"],
+    "damaged-state-dropped": ["V19"],
+    "held-tabs-wait-for-restart": ["V18", "V19"],
 }
 
 

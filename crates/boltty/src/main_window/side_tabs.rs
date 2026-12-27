@@ -30,7 +30,6 @@ use std::{
 use boltty_state::config::{AgentTool, LineStyle, TabGroups};
 use boltty_state::{
     blocks::home_short,
-    field_paste::{LINE, paste},
     pane_input,
 };
 use gpui::{
@@ -44,7 +43,6 @@ use super::side_view::{ItemId, SectionId, SideItemView, SideLinesView, SideSecti
 use super::{MainWindow, NEW_TAB_ID, SCREEN};
 use crate::control_record::RoundedSurface;
 use crate::{
-    clipboard_text::pasted_by,
     control_look::{paint, with_alpha},
     controls::{Control, Group, Kind, interface_font},
     icons::Icon,
@@ -89,9 +87,7 @@ thread_local! {
 pub(super) struct SideTabs {
     /// Folded into the rail of icons.
     pub(super) folded: bool,
-    pub(super) filter: String,
-    /// Ctrl+A selected all of the filter's text: the next key replaces it, Backspace clears it.
-    filter_selected: bool,
+    pub(super) filter: crate::text_field::TextField,
     field: FocusHandle,
     /// Each pane's count of output screens when its tab was last the active one.
     seen: HashMap<String, u64>,
@@ -114,7 +110,7 @@ pub(super) struct SideTabs {
     /// The first project each pane was seen in (for the planted fault `tab-stuck-in-group`).
     first_project: HashMap<String, PathBuf>,
     /// What is typed in the open project switcher's filter.
-    pub(super) switch_filter: String,
+    pub(super) switch_filter: crate::text_field::TextField,
     /// The projects open in the list, by key; the others are folded to their header. Kept in the state folder, so
     /// a restart opens the same ones (Marc, R6 A).
     pub(super) open: BTreeSet<Option<PathBuf>>,
@@ -554,8 +550,7 @@ impl SideTabs {
     pub(super) fn new(field: FocusHandle) -> Self {
         SideTabs {
             folded: false,
-            filter: String::new(),
-            filter_selected: false,
+            filter: crate::text_field::TextField::default(),
             field,
             seen: HashMap::new(),
             finished_seen: HashMap::new(),
@@ -568,7 +563,7 @@ impl SideTabs {
             activations: HashMap::new(),
             activation: 0,
             first_project: HashMap::new(),
-            switch_filter: String::new(),
+            switch_filter: crate::text_field::TextField::default(),
             open: BTreeSet::new(),
             known: BTreeSet::new(),
             folds_at_start: read_folds(None).into_keys().collect(),
@@ -1594,44 +1589,19 @@ impl MainWindow {
         if !self.vertical() || !self.side.field.is_focused(window) {
             return false;
         }
-        if modifiers.control
-            && !modifiers.alt
-            && !modifiers.shift
-            && !modifiers.platform
-            && keystroke.key == "a"
-        {
-            self.side.filter_selected = !self.side.filter.is_empty();
-            cx.notify();
-            return true;
-        }
-        if let Some(text) = pasted_by(keystroke, cx) {
-            let outcome = paste(&mut self.side.filter, &mut self.side.filter_selected, &text, &LINE);
-            self.paste_outcome(outcome, cx);
-            return true;
-        }
-        if modifiers.control || modifiers.alt || modifiers.platform {
-            return false;
-        }
-        let selected = std::mem::take(&mut self.side.filter_selected);
+        let filter = self.side.filter.clone();
+        let plain = !modifiers.control && !modifiers.alt && !modifiers.platform;
         match keystroke.key.as_str() {
-            "escape" if !self.side.filter.is_empty() => self.side.filter.clear(),
-            "backspace" => {
-                if selected {
-                    self.side.filter.clear();
-                } else {
-                    self.side.filter.pop();
-                }
-            }
+            "escape" if plain && !filter.is_empty() => filter.set(""),
             // Enter goes to the first match, opens its project and clears the field.
-            "enter" if !self.side.filter.is_empty() => {
+            "enter" if plain && !filter.is_empty() => {
                 let sections = self.project_sections(cx);
                 let rows = self.side_rows(&sections, cx);
-                let filter = self.side.filter.clone();
                 let first = self
-                    .side_plan(&sections, &rows, &filter)
+                    .side_plan(&sections, &rows, &filter.text())
                     .iter()
                     .find_map(|shown| shown.drawn.first().copied());
-                self.side.filter.clear();
+                filter.set("");
                 if let Some(tab) = first {
                     let key = self.tab_project(tab);
                     if self.grouped() && self.side.open.insert(key) {
@@ -1643,15 +1613,12 @@ impl MainWindow {
                 }
             }
             "escape" | "tab" | "enter" => return false,
-            _ => match keystroke.key_char.as_deref() {
-                Some(text) if !text.is_empty() => {
-                    if selected {
-                        self.side.filter.clear();
-                    }
-                    self.side.filter.push_str(&escape(text));
-                }
-                _ => return false,
-            },
+            _ => {
+                let Some(told) = filter.key(event, cx) else {
+                    return false;
+                };
+                self.field_told(told, cx);
+            }
         }
         cx.notify();
         true
@@ -2470,7 +2437,7 @@ impl MainWindow {
         self.post_ai.hash(&mut hasher);
         self.tab_groups.hash(&mut hasher);
         self.side_folded().hash(&mut hasher);
-        self.side.filter.hash(&mut hasher);
+        self.side.filter.text().hash(&mut hasher);
         self.side.open.hash(&mut hasher);
         self.side.known.len().hash(&mut hasher);
         self.side.unread_shown.hash(&mut hasher);
@@ -2486,7 +2453,7 @@ impl MainWindow {
     /// Rebuilds the cached sections, rows, plan, tab order, and content keys when a data source changed.
     fn refresh_side_data(&mut self, data_sig: u64, cx: &App) {
         let (sections, rows) = self.side_data(cx);
-        let filter = self.side.filter.clone();
+        let filter = self.side.filter.text();
         let plan = self.side_plan(&sections, &rows, &filter);
         let order = self.list_order(&sections, &plan);
         let has_moving_drawn_badge = plan
@@ -2565,7 +2532,7 @@ impl MainWindow {
         // Also fold structural/view inputs that affect the plan or workspace layout.
         self.side.workspace_hash.hash(&mut content);
         self.side_folded().hash(&mut content);
-        self.side.filter.hash(&mut content);
+        self.side.filter.text().hash(&mut content);
         self.side.open.hash(&mut content);
         self.tab_groups.hash(&mut content);
         self.renaming().hash(&mut content);
@@ -2719,7 +2686,7 @@ impl MainWindow {
                 .as_ref()
                 .map_or(0, |cached| cached.content_key);
             content_key.hash(&mut hasher);
-            self.side.filter_selected.hash(&mut hasher);
+            self.side.filter.seen().hash(&mut hasher);
             self.side.ctrl_held.hash(&mut hasher);
             self.side.switcher.is_some().hash(&mut hasher);
             self.side.most_rows.hash(&mut hasher);
@@ -2855,10 +2822,9 @@ impl MainWindow {
         let side = &self.side;
         let _ = write!(
             out,
-            "|{} {:?} {} {} {:?} {} {} {} {} {:?} {:?}",
+            "|{} {:?} {} {:?} {} {} {} {} {:?} {:?}",
             side.folded,
-            side.filter,
-            side.filter_selected,
+            side.filter.seen(),
             side.ctrl_held,
             side.open,
             side.switcher.is_some(),
@@ -3476,8 +3442,7 @@ impl MainWindow {
         let misses_state = faults.is("side-cache-key-misses-state");
         let shared_row_key = faults.is("side-row-key-shared");
         let badge_frozen = faults.is("badge-frozen");
-        let filter = self.side.filter.clone();
-        let filtering = !filter.is_empty();
+        let filtering = !self.side.filter.is_empty();
         let folded = self.side_folded();
         let grouped = self.grouped();
         let tree = grouped && !folded;
@@ -3847,8 +3812,7 @@ impl MainWindow {
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
             folded.hash(&mut hasher);
             grouped.hash(&mut hasher);
-            self.side.filter.hash(&mut hasher);
-            self.side.filter_selected.hash(&mut hasher);
+            self.side.filter.seen().hash(&mut hasher);
             self.side.field.is_focused(window).hash(&mut hasher);
             inner.to_bits().hash(&mut hasher);
             scale.to_bits().hash(&mut hasher);
@@ -5049,39 +5013,13 @@ impl MainWindow {
         if self.side_folded() {
             head = head.justify_center();
         } else {
-            let filter = self.side.filter.clone();
-            let typing = self.side.field.is_focused(window);
-            let colors = &self.colors;
-            let text = if filter.is_empty() {
-                div()
-                    .text_color(paint(colors.muted_foreground, 1.0))
-                    .child(FILTER_PLACEHOLDER)
-            } else {
-                div()
-                    .text_color(paint(colors.foreground, 1.0))
-                    .child(filter.clone())
+            let look = crate::text_field::Look {
+                caret: (t::hairline(window.scale_factor()), t::CARET_HEIGHT),
+                placeholder: Some((FILTER_PLACEHOLDER.into(), self.colors.muted_foreground)),
+                ..crate::text_field::Look::new("filter", SCREEN, Some(FILTER_ID), &self.colors, self.kit.record())
             }
-            .min_w_0()
-            .overflow_hidden()
-            .whitespace_nowrap()
-            .text_ellipsis();
-            let caret = typing.then(|| {
-                div()
-                    .flex_none()
-                    .w(px(t::hairline(window.scale_factor())))
-                    .h(px(t::CARET_HEIGHT))
-                    .bg(paint(colors.foreground, 1.0))
-            });
-            let mut line = div()
-                .flex()
-                .items_center()
-                .w_full()
-                .text_size(px(t::TEXT_UI));
-            line = if filter.is_empty() {
-                line.children(caret).child(text)
-            } else {
-                line.child(text).children(caret)
-            };
+            .typed_with(Some(self.side.field.clone()));
+            let tell = Self::field_tell(cx, |_, _, _| ());
             let field = Control::new(Kind::Field, FILTER_ID, FILTER_PLACEHOLDER)
                 .icon(Icon::Search)
                 .focus(self.side.field.clone())
@@ -5091,9 +5029,8 @@ impl MainWindow {
                     inner
                         - (t::SPACE_4 + t::ICON_BUTTON_HEIGHT_BAR)
                             * if self.grouped() { 3.0 } else { 2.0 },
-                )
-                .field_text(filter)
-                .content(line);
+                );
+            let field = self.side.filter.clone().into_control(field, look, tell);
             head = head.child(self.kit.build(SCREEN, field, window, cx));
             // The line style picker (line_style_menu.rs), grouped per project only, where the list is a tree.
             if self.grouped() {

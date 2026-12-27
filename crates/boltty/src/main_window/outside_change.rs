@@ -83,7 +83,7 @@ impl MainWindow {
         cx.notify();
         let faults = self.kit.record().faults();
         if faults.is("filter-cleared-on-change") {
-            self.side.filter.clear();
+            self.side.filter.set("");
         }
         if faults.is("open-file-closed-on-change") && self.open_file.take().is_some() {
             self.focus_active_pane(window, cx);

@@ -1081,6 +1081,9 @@ pub enum Faults {
     FoldPopupCountsLines,
     /// A settings file with a problem is said on standard error and in Settings only, not in the notice.
     ConfigProblemSilent,
+    OpenStateFolderUnsaid,
+    OpenSettingsFolderUnsaid,
+    PrivateGroupSaid,
     /// The line that the session server runs another build stays after the server was updated.
     BuildLineStays,
     /// Settings does not say how many sessions have no handle.
@@ -1095,6 +1098,14 @@ pub enum Faults {
     FakeReleaseCounts,
     /// A window whose last tab went ends at once, with the unsaved files of its editors.
     ExitLosesEditor,
+    /// A long text in a field is not scrolled to its caret.
+    FieldCaretOffScreen,
+    /// What a field takes reaches the pane as well.
+    FieldLeaksToPane,
+    /// The pointer stays an arrow over a text field.
+    FieldCursorArrow,
+    /// Open file opens with the text, caret and selection it was closed with.
+    FieldKeepsOldCaret,
     /// Text an input method hands over whole reaches no field.
     WholeTextLost,
     /// A pane whose connection was lost never opens it again (the client then gives an interrupted read up, too).
@@ -2120,6 +2131,10 @@ impl Faults {
             "bars-ignore-folds" => Self::BarsIgnoreFolds,
             "fold-popup-counts-lines" => Self::FoldPopupCountsLines,
             "config-problem-silent" => Self::ConfigProblemSilent,
+            // The session server plants it: the window only takes the name.
+            "open-state-folder-unsaid" => Self::OpenStateFolderUnsaid,
+            "open-settings-folder-unsaid" => Self::OpenSettingsFolderUnsaid,
+            "private-group-said" => Self::PrivateGroupSaid,
             "build-line-stays" => Self::BuildLineStays,
             "handles-uncounted" => Self::HandlesUncounted,
             "completion-asked-once" => Self::CompletionAskedOnce,
@@ -2127,6 +2142,10 @@ impl Faults {
             "lost-stays-lost" => Self::LostStaysLost,
             "fake-release-counts" => Self::FakeReleaseCounts,
             "exit-loses-editor" => Self::ExitLosesEditor,
+            "field-leaks-to-pane" => Self::FieldLeaksToPane,
+            "field-caret-off-screen" => Self::FieldCaretOffScreen,
+            "field-cursor-arrow" => Self::FieldCursorArrow,
+            "field-keeps-old-caret" => Self::FieldKeepsOldCaret,
             "whole-text-lost" => Self::WholeTextLost,
             "pane-link-stays-lost" => Self::PaneLinkStaysLost,
             "palette-no-ask" => Self::PaletteNoAsk,
@@ -5177,6 +5196,13 @@ impl ControlRecord {
             .into_any_element()
     }
 
+    /// A part of a control whose box the caller measured while painting this frame.
+    pub fn measured_part(&self, screen: &'static str, id: u32, part: Part, bounds: Bounds<Pixels>, scale: f32) {
+        if let Some(writer) = &self.0 {
+            writer.borrow_mut().frame.parts.insert((screen, id, part), device_box_of(bounds, scale));
+        }
+    }
+
     /// A landmark whose box the caller measured while painting this frame, its line carrying `fields`.
     pub fn measured_landmark(
         &self,
@@ -6326,6 +6352,10 @@ impl Writer {
                 });
                 if let Some(text) = &spec.field_text {
                     line["field_text"] = json!(text);
+                    // Where a field's caret is drawn, in device px, while it is typed in.
+                    if let Some(caret) = frame.parts.get(&(screen, spec.id, Part::Named("field_caret_box"))) {
+                        line["field_caret_x"] = json!(caret[0]);
+                    }
                 }
                 line["cursor"] = json!(spec.cursor);
                 if let Some(tooltip) = &spec.tooltip {

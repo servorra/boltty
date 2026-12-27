@@ -740,6 +740,9 @@ def run_window(number, shell, step):
 
 
 def main():
+    if ONLY and ONLY not in NAMES:
+        print(f"no such check: {ONLY}; the checks are {', '.join(NAMES)}", file=sys.stderr)
+        return 2
     checks = (
         ("R1", BASH, python_line),
         ("R2", BASH, python_block),

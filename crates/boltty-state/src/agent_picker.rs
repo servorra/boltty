@@ -2,8 +2,6 @@
 //! is not installed is listed greyed, never hidden), narrowed by what is typed, and where the new pane opens. The
 //! window draws it and starts the picked tool; this holds what is listed and what the keys do to it.
 
-use crate::field_paste;
-
 /// One configured agent tool as the picker lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentChoice {
@@ -45,19 +43,9 @@ impl AgentPicker {
         self.new_tab = !self.new_tab;
     }
 
-    /// Adds typed text to the query. Control characters are not part of a name and are left out.
-    pub fn type_text(&mut self, text: &str) {
-        self.query.extend(text.chars().filter(|c| !c.is_control()));
-    }
-
-    /// The clipboard's text after the query; see [`field_paste::paste`].
-    pub fn paste(&mut self, text: &str) -> Result<bool, String> {
-        field_paste::paste(&mut self.query, &mut false, text, &field_paste::LINE)
-    }
-
-    /// Removes the query's last character; false when there was none.
-    pub fn backspace(&mut self) -> bool {
-        self.query.pop().is_some()
+    /// What is typed in the picker's field now.
+    pub fn set_query(&mut self, query: &str) {
+        query.clone_into(&mut self.query);
     }
 
     /// The choices whose name holds the query, case folded, in the config's order.
@@ -126,23 +114,18 @@ mod tests {
     }
 
     #[test]
-    fn typing_narrows_the_list_case_folded_and_backspace_widens_it() {
+    fn a_query_narrows_the_list_case_folded() {
         let mut picker = picker();
-        picker.type_text("C");
+        picker.set_query("C");
         // "c" is in Codex and Claude Code; Aider has none.
         assert_eq!(names(&picker), ["Codex", "Claude Code"]);
         assert_eq!(picker.first_row(), Some(0));
-        picker.type_text("LA\u{8}");
-        assert_eq!(picker.query(), "CLA");
+        picker.set_query("CLA");
         assert_eq!(names(&picker), ["Claude Code"]);
-        picker.type_text("x");
+        picker.set_query("CLAx");
         assert!(names(&picker).is_empty());
         assert_eq!(picker.first_row(), None);
-        assert!(picker.backspace());
-        assert!(picker.backspace());
-        assert!(picker.backspace());
-        assert!(picker.backspace());
-        assert!(!picker.backspace(), "nothing left to remove");
+        picker.set_query("");
         assert_eq!(names(&picker), ["Aider", "Codex", "Claude Code"]);
     }
 

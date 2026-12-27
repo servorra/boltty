@@ -1,5 +1,47 @@
 # Changelog
 
+## 2.7.2 - 2026-12-27
+
+### Security
+
+- The status line says when others can write to the settings file or its folder, with the command that fixes it, because
+  the settings name commands Boltty runs. Nobody was told since 2.1.
+
+### Added
+
+- The window's one-line fields edit like normal ones: a caret with the arrows, Home, End and by word, selection with
+  Shift and the mouse, copy, cut and paste at the caret, undo and redo, and a long text scrolls. This covers the palette,
+  the pickers, the filters and finds, Settings' one-line fields, the editor's fields, a tab's name, the New worktree
+  dialog, the help question, the side shell's bar and ssh's question.
+- API keys, tokens and answers to ssh are never copied, also while they are shown.
+
+### Changed
+
+- Settings > Agents shows one card for each agent, with its name and its three commands together.
+- Home and End move the caret in a field that has text. In an empty field over a list they go to the first and last row,
+  as before; Ctrl+Home and Ctrl+End always do. The history panel and the editor's outline have these keys now too.
+- Left and Right in the agent picker choose between a split and a new tab only while its field is empty.
+- Ctrl+C in the side shell's bar copies the selection; with nothing selected it interrupts, as before.
+- While the compose box's find is open, the arrows, Home, End and undo are the find's; they moved in the draft.
+- Delete in a tab's name removes the letter after the caret, not the one before it.
+
+### Fixed
+
+- A quick click from one of Settings' fields to another could lose what was typed in the first.
+- Left, Right, Home and End in the editor's rename field moved the cursor in the code under it.
+- The session server needs less processor time for coding agents that are idle.
+- Light themes: the chosen button of a switcher is lighter than the switcher and has an edge. In Graphite it was a little
+  darker than the switcher and hard to see.
+- Saved tabs and output stay when the state folder is refused because others can write to it. The session server deleted
+  the saved output at its next start and said so nowhere. Now the status line says what is wrong and gives the command that
+  fixes it. Once the folder is right the saved tabs come back and saving goes on, without a restart.
+- A full or read-only disk at the start of the session server no longer costs the saved tabs and output: they stay, the
+  status line gives the reason, and they come back once there is room. A damaged state file is kept aside with its output
+  instead of being replaced.
+- Output that could not be written is saved at the next try, not only once its pane prints again.
+- A pane that has printed more than 8 MiB takes up to half the memory for its kept output: the session server reserved
+  up to twice what it keeps.
+
 ## 2.7.1 - 2026-12-26
 
 ### Security

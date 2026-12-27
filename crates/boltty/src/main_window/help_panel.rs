@@ -12,7 +12,7 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use boltty_state::field_paste::{QUESTION, paste};
+use boltty_state::{field_paste::QUESTION, line_field::LineField};
 use boltty_state::keys::Key;
 use boltty_state::themes::Colors;
 use gpui::{
@@ -24,10 +24,10 @@ use serde_json::{Value, json};
 use super::{MainWindow, SCREEN, chord_of, help_window::HELP_SCREEN, paint};
 use crate::control_record::{ControlRecord, RoundedSurface};
 use crate::{
-    clipboard_text::{self, is_paste},
     controls::{Control, Group, Kind, Kit, interface_font},
     icons::Icon,
     pane::ask::Outcome,
+    text_field::{LINE_HEIGHT, Look, Snapshot, TextField},
     tokens as t,
 };
 
@@ -98,11 +98,20 @@ struct Attached {
     exit: Option<i64>,
 }
 
+/// The question's field.
+struct Composer(TextField);
+
+impl Default for Composer {
+    fn default() -> Self {
+        Self(TextField::new(LineField::new(QUESTION)))
+    }
+}
+
 /// The panel's state in the window.
 #[derive(Default)]
 pub(super) struct HelpPanel {
     pub(super) open: bool,
-    composer: String,
+    composer: Composer,
     pub(super) field: Option<FocusHandle>,
     attached: Option<Attached>,
     /// Each pane's conversation as last fetched from the session server (shared with the panel's look, so a look that
@@ -548,7 +557,8 @@ impl MainWindow {
             .attached
             .take()
             .filter(|attached| attached.pane == pane);
-        let typed = std::mem::take(&mut self.help.composer).trim().to_owned();
+        let typed = self.help.composer.0.text().trim().to_owned();
+        self.help.composer.0.set("");
         let question = match (&attached, typed.is_empty()) {
             (_, false) => typed,
             (Some(block), true) if block.exit.unwrap_or(0) != 0 => WHY_FAILED.to_owned(),
@@ -583,7 +593,7 @@ impl MainWindow {
         cx.notify();
     }
 
-    /// A key while the composer has the keyboard: typed text, Backspace, Enter sends, Esc gives the keyboard back.
+    /// A key while the composer has the keyboard: Enter sends, Esc gives the keyboard back, the rest is the field's.
     fn help_typed(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(field) = self.help.field.clone() else {
             return;
@@ -591,25 +601,11 @@ impl MainWindow {
         if !field.is_focused(window) {
             return;
         }
-        // A key the key table never names types its character when it has one.
-        let Some(chord) = chord_of(&event.keystroke) else {
-            let modifiers = &event.keystroke.modifiers;
-            match event.keystroke.key_char.clone().filter(|_| !modifiers.control && !modifiers.alt) {
-                Some(text) => self.help.composer.push_str(&text),
-                None => return,
-            }
-            cx.stop_propagation();
-            cx.notify();
-            return;
-        };
-        let plain = !chord.mods.ctrl && !chord.mods.alt;
-        match chord.key {
-            _ if is_paste(chord) => {
-                let outcome = paste(&mut self.help.composer, &mut false, &clipboard_text::read(cx), &QUESTION);
-                self.paste_outcome(outcome, cx);
-            }
-            Key::Enter if plain && !chord.mods.shift => self.help_send(window, cx),
-            Key::Escape => {
+        let chord = chord_of(&event.keystroke);
+        let plain = chord.is_some_and(|chord| !chord.mods.ctrl && !chord.mods.alt && !chord.mods.shift);
+        match chord.map(|chord| chord.key) {
+            Some(Key::Enter) if plain => self.help_send(window, cx),
+            Some(Key::Escape) => {
                 if let Some(id) = self.focused_pane(window, cx)
                     && let Some((pane, ..)) = self.panes.get(&id)
                 {
@@ -617,13 +613,13 @@ impl MainWindow {
                     window.focus(&handle, cx);
                 }
             }
-            Key::Backspace => {
-                self.help.composer.pop();
+            _ => {
+                let field = self.help.composer.0.clone();
+                let Some(told) = field.key(event, cx) else {
+                    return;
+                };
+                self.field_told(told, cx);
             }
-            _ => match event.keystroke.key_char.clone().filter(|_| plain) {
-                Some(text) => self.help.composer.push_str(&text),
-                None => return,
-            },
         }
         cx.stop_propagation();
         cx.notify();
@@ -739,7 +735,7 @@ impl MainWindow {
                 .as_ref()
                 .filter(|attached| Some(&attached.pane) == pane.as_ref())
                 .map(|attached| attached.command.clone()),
-            composer: self.help.composer.clone(),
+            composer: self.help.composer.0.snapshot(),
             viewing,
             model,
             context_lines: ai.number("ai_context_lines").unwrap_or(50),
@@ -887,7 +883,7 @@ pub(super) struct HelpLook {
     cache: Option<Value>,
     /// The command of the block attached to the next question.
     attached: Option<String>,
-    composer: String,
+    composer: Snapshot,
     /// The compaction whose replaced messages are shown: its id, and its summary and messages once fetched.
     viewing: Option<(Value, Option<Replaced>)>,
     model: String,
@@ -1360,21 +1356,21 @@ impl HelpLook {
 
         // The composer: a field that takes the panel's questions.
         let focused = field.is_focused(window);
-        let shown = if self.composer.is_empty() {
-            "Ask a follow-up".to_owned()
-        } else {
-            self.composer.clone()
-        };
-        let composer_field = Control::new(Kind::Field, COMPOSER_ID, self.composer.clone())
-            .focus(field)
-            .field_text(self.composer.clone())
-            .content(
-                div()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .child(shown),
-            );
+        let Snapshot { field: question, seen } = self.composer.clone();
+        // As large as text the panel sets no size for.
+        let size = f32::from(window.rem_size());
+        let look = Look {
+            text: size,
+            line: (size * LINE_HEIGHT).round(),
+            placeholder: Some(("Ask a follow-up".into(), colors.foreground)),
+            ..Look::new("help", screen, Some(COMPOSER_ID), colors, &record)
+        }
+        .typed_with(Some(field.clone()));
+        let composer_field = question.into_control(
+            Control::new(Kind::Field, COMPOSER_ID, seen.text).focus(field),
+            look,
+            MainWindow::field_tell_of(main.downgrade(), |_, _, _| ()),
+        );
         let mut composer_fields = serde_json::Map::new();
         composer_fields.insert("focused".into(), json!(focused));
         let typer = main.clone();

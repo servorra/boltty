@@ -24,6 +24,10 @@ use gpui::{ClipboardItem, Context, Keystroke, Task, Window};
 use serde_json::{Value, json};
 
 use super::TerminalPane;
+use crate::{
+    main_window::chord_of,
+    text_field::{Snapshot, TextField, Told},
+};
 
 /// How often an open box asks again what its pane runs.
 const POLL: Duration = Duration::from_millis(400);
@@ -181,16 +185,16 @@ pub struct ComposeState {
 }
 
 /// The box's find field: what it looks for and which match is current (from 1, 0 while there is none).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Debug, Default)]
 struct Find {
-    query: String,
+    query: TextField,
     current: usize,
 }
 
-/// The find field as drawn and recorded: the query, how many matches, the current one (from 1, 0 for none).
+/// The find field as drawn and recorded: its text, how many matches, the current one (from 1, 0 for none).
 #[derive(Clone, Debug, PartialEq)]
 pub struct FindShown {
-    pub query: String,
+    pub(crate) query: Snapshot,
     pub matches: usize,
     pub current: usize,
 }
@@ -710,13 +714,12 @@ impl TerminalPane {
             if faults.compose_find_leaks() {
                 self.send(text.as_bytes());
             }
-            // The field holds one line: a pasted line end ends what it takes.
+            // The field holds one line: a line end ends what it takes.
             let line = text.split(['\n', '\r']).next().unwrap_or_default();
-            if let Some(find) = self.compose.find.as_mut() {
-                find.query.push_str(line);
+            let field = self.compose.find.as_ref().map(|find| find.query.clone());
+            if let Some(told) = field.and_then(|field| field.act(None, Some(line), cx)) {
+                self.compose_find_told(told, cx);
             }
-            self.compose_find_first();
-            cx.notify();
             return;
         }
         let checked = !faults.compose_passes_controls();
@@ -765,6 +768,11 @@ impl TerminalPane {
         let (ctrl, shift, alt) = (m.control, m.shift, m.alt);
         if ctrl && !alt && !shift && matches!(key, "=" | "+" | "-" | "0") {
             return false;
+        }
+        // The find field has the typing and a field's keys while it is open, before the draft.
+        if self.compose_find_key(keystroke, cx) {
+            cx.stop_propagation();
+            return true;
         }
         let typed = !ctrl
             && !alt
@@ -834,21 +842,9 @@ impl TerminalPane {
                 _ => self.compose.suggestions = None,
             }
         }
-        // While the find field is open it has Backspace, Enter, Shift+Enter and Esc besides the typing; the other
-        // keys edit the draft as before.
+        // While the find field is open it has Enter, Shift+Enter and Esc too; the keys it leaves edit the draft.
         if self.compose.find.is_some() {
             match key {
-                "backspace" if !ctrl && !alt => {
-                    if faults.compose_find_leaks() {
-                        self.send(b"\x7f");
-                    }
-                    if let Some(find) = self.compose.find.as_mut() {
-                        find.query.pop();
-                    }
-                    self.compose_find_first();
-                    cx.notify();
-                    return true;
-                }
                 "enter" if !ctrl && !alt => {
                     if faults.compose_find_leaks() {
                         self.send(b"\r");
@@ -966,18 +962,55 @@ impl TerminalPane {
             .selected_text()
             .filter(|text| !text.contains('\n'))
             .map(str::to_owned);
-        let query = seed
-            .or_else(|| self.compose.find.take().map(|find| find.query))
-            .unwrap_or_default();
-        self.compose.find = Some(Find { query, current: 0 });
+        let find = self.compose.find.get_or_insert_default();
+        if let Some(seed) = seed {
+            find.query.set(&seed);
+        }
         self.compose_find_first();
+    }
+
+    /// A key while the find field is open: true when it was the field's. The suggestion list and the box's own keys for
+    /// the field (Enter, Esc) come first. The planted fault `compose-find-types-text` leaves the typing to the draft.
+    fn compose_find_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
+        let m = &keystroke.modifiers;
+        let key = keystroke.key.as_str();
+        let faults = self.record.faults();
+        if self.compose.suggestions.is_some()
+            || m.platform
+            || matches!(key, "enter" | "escape" | "tab")
+            || faults.compose_find_types_text()
+        {
+            return false;
+        }
+        let typed = keystroke.key_char.as_deref().filter(|_| !m.control && !m.alt);
+        let Some(field) = self.compose.find.as_ref().map(|find| find.query.clone()) else {
+            return false;
+        };
+        let Some(told) = field.act(chord_of(keystroke), typed, cx) else {
+            return false;
+        };
+        if faults.compose_find_leaks() {
+            self.send(if key == "backspace" { b"\x7f" } else { typed.unwrap_or_default().as_bytes() });
+        }
+        self.compose_find_told(told, cx);
+        true
+    }
+
+    /// What was done to the find field: a changed text looks for its first match, a refused paste says why.
+    pub(crate) fn compose_find_told(&mut self, told: Told, cx: &mut Context<Self>) {
+        match told {
+            Told::Changed => self.compose_find_first(),
+            Told::Moved => {}
+            Told::Refused(why) => self.compose.note = Some(why),
+        }
+        cx.notify();
     }
 
     /// After the query changed: the first match is current (0 when there is none).
     fn compose_find_first(&mut self) {
         let text = self.compose.draft.text();
         if let Some(find) = self.compose.find.as_mut() {
-            find.current = usize::from(!compose_box::find_all(text, &find.query).is_empty());
+            find.current = usize::from(!compose_box::find_all(text, &find.query.text()).is_empty());
         }
     }
 
@@ -988,7 +1021,7 @@ impl TerminalPane {
         let Some(find) = self.compose.find.as_mut() else {
             return;
         };
-        let matches = compose_box::find_all(self.compose.draft.text(), &find.query);
+        let matches = compose_box::find_all(self.compose.draft.text(), &find.query.text());
         let count = matches.len();
         if count == 0 {
             find.current = 0;
@@ -1214,7 +1247,7 @@ impl TerminalPane {
             .collect();
         let (find, found) = match &self.compose.find {
             Some(find) => {
-                let matches = compose_box::find_all(&text, &find.query);
+                let matches = compose_box::find_all(&text, &find.query.text());
                 let found = matches
                     .iter()
                     .enumerate()
@@ -1226,7 +1259,7 @@ impl TerminalPane {
                     .collect();
                 (
                     Some(FindShown {
-                        query: find.query.clone(),
+                        query: find.query.snapshot(),
                         matches: matches.len(),
                         current: find.current,
                     }),

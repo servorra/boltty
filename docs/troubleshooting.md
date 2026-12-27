@@ -32,6 +32,12 @@ Settings' banner shows the problem with its line too. The file is left as it is 
 
 A file that does not parse also skips the first-start AI card, because answering it would overwrite the file. Fix the file, or change a setting in Settings, then start again if you still want the card.
 
+**Others can change your settings.** The settings name commands that Boltty runs, so only you should be able to write to `config.xml` and its folder. When others can, the status line and standard error say, for example:
+
+`Others can change your settings: <path> is writable by its group or other users; fix it with: chmod go-w <path>`
+
+The settings stay in use, and the notice goes once you have run the command. Nothing is said about a group that only you are in, which is what a umask of `002` gives on most systems.
+
 **Other file problems Settings names:**
 
 - `settings path must be a regular file (not a symlink)`
@@ -205,6 +211,10 @@ The socket's own folder must be a real folder (not a link), yours, and private (
 If two servers try to take the same socket, the one that loses says `cannot lock session server for <path>: another session server for it is starting or running` and names the lock file.
 
 The window, the commands and the server find each other as files in the same folder, not through `PATH`. If `boltty-server` is not next to `boltty`, the window says that path is not installed.
+
+## Tabs and output are not saved
+
+`Tabs and output are not saved for a restart: <path> is writable by its group or other users; fix it with: chmod go-w <path>`, or `The saved tabs did not come back, and nothing is saved: ...`, means that other users could change what Boltty would bring back after a restart. Run the command it names. With `No space left on device` or another reason of the system, the disk is full or cannot be read or written. What was saved stays as it was, and saving goes on by itself a few seconds after the cause is gone. See [restore after a restart](terminal.md#restore-after-a-restart).
 
 ## The logo did not show
 

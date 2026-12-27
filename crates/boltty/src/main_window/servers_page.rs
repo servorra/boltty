@@ -8,7 +8,6 @@
 use std::time::{Duration, Instant};
 
 use boltty_client::servers::{self, ServerState};
-use boltty_state::field_paste::{LINE, paste};
 use boltty_state::instances::{MAIN, NAME_RULE, Profile};
 use gpui::{
     AnyElement, Context, FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
@@ -18,7 +17,6 @@ use serde_json::{Map, Value, json};
 
 use super::MainWindow;
 use crate::{
-    clipboard_text::pasted_by,
     control_look::paint,
     control_record::RoundedSurface,
     controls::{Control, Group, Kind, interface_font},
@@ -27,6 +25,7 @@ use crate::{
         self, Changes, Page,
         pages::servers::{ServerAct, ServerButton},
     },
+    text_field::{Look, Tell, TextField, Told},
     tokens as t,
 };
 
@@ -73,7 +72,7 @@ pub(super) struct Dialog {
 /// What a question asks.
 enum Ask {
     /// `refused` says why the last paste into the name was refused, until the next key.
-    Add { name: String, profile: Profile, select_all: bool, refused: Option<String> },
+    Add { name: TextField, profile: Profile, refused: Option<String> },
     Stop { name: String, panes: usize },
     Reset { name: String, panes: usize },
     Remove { name: String },
@@ -189,7 +188,7 @@ impl MainWindow {
     pub(super) fn server_button(&mut self, button: ServerButton, window: &mut Window, cx: &mut Context<Self>) {
         let config = self.config_file.clone();
         if button.act == ServerAct::Add {
-            self.open_server_dialog(Ask::Add { name: String::new(), profile: Profile::Light, select_all: false, refused: None }, window, cx);
+            self.open_server_dialog(Ask::Add { name: TextField::default(), profile: Profile::Light, refused: None }, window, cx);
             return;
         }
         let Some(state) = self.server_at(button.place) else {
@@ -469,10 +468,10 @@ impl MainWindow {
             return;
         };
         if let Ask::Add { name, profile, .. } = &dialog.kind
-            && self.add_problem(name).is_some()
+            && self.add_problem(&name.text()).is_some()
             && !self.kit.record().faults().is("add-dialog-accepts-bad-name")
         {
-            let kind = Ask::Add { name: name.clone(), profile: *profile, select_all: false, refused: None };
+            let kind = Ask::Add { name: name.clone(), profile: *profile, refused: None };
             self.servers_page.dialog = Some(Dialog { kind, ..dialog });
             return;
         }
@@ -482,6 +481,7 @@ impl MainWindow {
         let config = self.config_file.clone();
         match dialog.kind {
             Ask::Add { name, profile, .. } => {
+                let name = name.text();
                 let who = name.clone();
                 self.run_server(name, move || servers::add(&who, profile, config.as_deref()).map(|()| None), window, cx);
             }
@@ -528,7 +528,7 @@ impl MainWindow {
             self.close_server_dialog(window, cx);
             return true;
         }
-        let Ask::Add { name, select_all, refused, .. } = &mut dialog.kind else {
+        let Ask::Add { name, refused, .. } = &mut dialog.kind else {
             // Enter answers with the button that has the keyboard: Keep it, unless the arrows moved to the other.
             if keystroke.key == "enter" {
                 let go = self.kit.focused_control(window).is_some_and(|(_, id, _)| id == GO_ID);
@@ -541,39 +541,26 @@ impl MainWindow {
             return true;
         };
         *refused = None;
-        if let Some(text) = pasted_by(keystroke, cx) {
-            *refused = paste(name, select_all, &text, &LINE).err();
-            cx.notify();
+        if keystroke.key == "enter" {
+            self.confirm_server_dialog(window, cx);
             return true;
         }
-        let modifiers = &keystroke.modifiers;
-        match keystroke.key.as_str() {
-            "enter" => {
-                self.confirm_server_dialog(window, cx);
-                return true;
-            }
-            "backspace" => {
-                if *select_all {
-                    name.clear();
-                } else {
-                    name.pop();
-                }
-                *select_all = false;
-            }
-            "a" if modifiers.control => *select_all = true,
-            _ if modifiers.control || modifiers.alt || modifiers.platform => {}
-            _ => {
-                if let Some(text) = keystroke.key_char.as_deref().filter(|text| !text.chars().any(char::is_control)) {
-                    if *select_all {
-                        name.clear();
-                    }
-                    name.push_str(text);
-                    *select_all = false;
-                }
-            }
+        if let Some(told) = name.clone().key(event, cx) {
+            self.server_name_told(told, cx);
         }
         cx.notify();
         true
+    }
+
+    /// What was done to the name in Add a server: a refused paste is said under it, until the next change.
+    fn server_name_told(&mut self, told: Told, cx: &mut Context<Self>) {
+        if let Some(Dialog { kind: Ask::Add { refused, .. }, .. }) = self.servers_page.dialog.as_mut() {
+            *refused = match told {
+                Told::Refused(why) => Some(why),
+                Told::Changed | Told::Moved => None,
+            };
+        }
+        cx.notify();
     }
 
     /// The open question over the dimmed window.
@@ -664,14 +651,22 @@ impl MainWindow {
         }
         let mut addable = true;
         if let Some((name, profile)) = &body {
-            let problem = self.add_problem(name);
+            let problem = self.add_problem(&name.text());
             let shown = refused_paste.or_else(|| problem.clone()).filter(|text| !text.is_empty());
             addable = problem.is_none() || faults.is("add-dialog-accepts-bad-name");
             let field = Control::new(Kind::Field, NAME_ID, "Name")
                 .group(DIALOG_GROUP)
-                .field_text(name.clone())
-                .focus(focus.clone())
-                .content(div().child(if name.is_empty() { "agents".to_owned() } else { name.clone() }));
+                .focus(focus.clone());
+            let look = Look {
+                placeholder: Some(("agents".into(), self.colors.foreground)),
+                ..Look::new("server", settings::SCREEN, Some(NAME_ID), &self.colors, &record)
+            }
+            .typed_with(Some(focus.clone()));
+            let this = cx.entity().downgrade();
+            let tell: Tell = std::rc::Rc::new(move |told, _, cx| {
+                let _ = this.update(cx, |this, cx| this.server_name_told(told, cx));
+            });
+            let field = name.clone().into_control(field, look, tell);
             card = card.child(div().text_color(muted).child("Name")).child(self.kit.build(settings::SCREEN, field, window, cx));
             match shown {
                 Some(problem) => {

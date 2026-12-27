@@ -30,6 +30,7 @@ pub mod history_panel;
 pub mod cursor_blink;
 pub mod layout_store;
 pub mod restore;
+pub mod line_field;
 pub mod list_selection;
 pub mod look;
 pub mod mouse;

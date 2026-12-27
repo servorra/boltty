@@ -32,7 +32,6 @@ use boltty_core::{
     history::{self, DeleteHow, SavedRun, Store},
 };
 use boltty_state::{
-    field_paste::{LINE, paste},
     history_panel::{self as model, HOST_FOLDER, HostBudget, Listing, ListFaults, Query, Scope},
     keys::Key,
 };
@@ -44,12 +43,12 @@ use serde_json::{Map, Value, json};
 
 use super::{MainWindow, chord_of};
 use crate::{
-    clipboard_text::{self, is_paste},
     control_look::paint,
     control_record::Faults,
     controls::{Control, Group, Kind, Switcher},
     icons::Icon,
     popover::{Opener, Placement},
+    text_field::{Look, TextField, Told},
     request_log, tokens as t,
 };
 
@@ -100,7 +99,7 @@ const NOT_SAVED: &str = "History is not saved, so only commands from this window
 pub(super) struct HistoryPanel {
     /// The pane whose input the panel serves.
     pane: Option<String>,
-    query: String,
+    query: TextField,
     scope: Option<Scope>,
     hide_failed: bool,
     agents: Option<bool>,
@@ -131,8 +130,6 @@ pub(super) struct HistoryPanel {
     changing: bool,
     /// Counts the keys and clicks the panel got, so a question the host answers late is not shown after another key.
     touched: u64,
-    /// Ctrl+A selected the whole search: the next typed text or Backspace replaces it.
-    all_selected: bool,
     cached: Option<(CacheKey, Rc<Listing>)>,
     /// The rows recorded in the last frame the panel drew, so a later frame writes those it no longer draws absent.
     recorded: Vec<usize>,
@@ -245,7 +242,8 @@ impl MainWindow {
         let faults = self.kit.record().faults();
         let state = &mut self.history;
         state.pane = Some(pane.to_owned());
-        state.query = query.chars().filter(|c| !c.is_control() || *c == '\n').collect();
+        let query: String = query.chars().filter(|c| !c.is_control() || *c == '\n').collect();
+        state.query.set(&query);
         state.selected = 0;
         state.asking = None;
         state.message = None;
@@ -344,7 +342,7 @@ impl MainWindow {
         let scope = state.scope.unwrap_or_default();
         let agents = state.agents.unwrap_or(false);
         let here = self.history_filters_server() && !faults.is("history-server-ignored");
-        let key: CacheKey = (state.generation, state.query.clone(), scope, state.hide_failed, agents, here);
+        let key: CacheKey = (state.generation, state.query.text(), scope, state.hide_failed, agents, here);
         if let Some((cached, listing)) = &state.cached
             && *cached == key
         {
@@ -367,7 +365,7 @@ impl MainWindow {
         let faults = self.kit.record().faults();
         let state = &self.history;
         Query {
-            text: state.query.clone(),
+            text: state.query.text(),
             scope: state.scope.unwrap_or_default(),
             hide_failed: state.hide_failed,
             agents: state.agents.unwrap_or(false),
@@ -437,8 +435,7 @@ impl MainWindow {
         self.history.touched += 1;
         let Some(chord) = chord_of(&event.keystroke) else {
             // A key the window has no chord for types what it types.
-            let typed = event.keystroke.key_char.clone().unwrap_or_default();
-            self.history_type(&typed);
+            self.history_field_key(event, cx);
             return;
         };
         let (ctrl, shift, alt) = (chord.mods.ctrl, chord.mods.shift, chord.mods.alt);
@@ -450,10 +447,14 @@ impl MainWindow {
         }
         self.history.message = None;
         let rows = self.history_listing().rows.len();
+        let ends = !shift && !alt && (ctrl || self.history.query.is_empty());
         match chord.key {
             _ if delete => self.history_delete(cx),
             Key::Escape => self.close_popover(window, cx),
             Key::Enter if !shift && !alt => self.history_take(ctrl, window, cx),
+            // The list's ends: the top row is the oldest. While the field holds text only with Ctrl.
+            Key::Home if ends => self.history.selected = rows.saturating_sub(1),
+            Key::End if ends => self.history.selected = 0,
             Key::Up => self.history.selected = (self.history.selected + 1).min(rows.saturating_sub(1)),
             Key::Char('r') if ctrl && !shift && !alt => {
                 self.history.selected = (self.history.selected + 1).min(rows.saturating_sub(1));
@@ -466,43 +467,19 @@ impl MainWindow {
             Key::Char('f') if alt && !ctrl => self.history_toggle(Toggle::HideFailed),
             Key::Char('a') if alt && !ctrl => self.history_toggle(Toggle::Agents),
             Key::Char('v') if alt && !ctrl => self.history_toggle(Toggle::ThisServer),
-            Key::Char('a') if ctrl && !alt => self.history.all_selected = true,
-            _ if is_paste(chord) => {
-                let state = &mut self.history;
-                match paste(&mut state.query, &mut state.all_selected, &clipboard_text::read(cx), &LINE) {
-                    Ok(true) => state.selected = 0,
-                    Ok(false) => {}
-                    Err(why) => state.message = Some(why),
-                }
-            }
-            Key::Backspace if !ctrl && !alt => {
-                if std::mem::take(&mut self.history.all_selected) {
-                    self.history.query.clear();
-                } else {
-                    self.history.query.pop();
-                }
-                self.history.selected = 0;
-            }
-            _ if !ctrl && !alt => {
-                let typed = event.keystroke.key_char.clone().unwrap_or_default();
-                self.history_type(&typed);
-            }
-            // Ctrl+C, Ctrl+D, Ctrl+L and every other chord stay with the panel.
-            _ => {}
+            // Ctrl+C with nothing selected, Ctrl+D, Ctrl+L and every other chord stay with the panel.
+            _ => self.history_field_key(event, cx),
         }
     }
 
-    /// Text typed into the search field (control characters left out); it replaces the whole search after Ctrl+A.
-    fn history_type(&mut self, typed: &str) {
-        let typed: String = typed.chars().filter(|c| !c.is_control()).collect();
-        if typed.is_empty() {
-            return;
+    /// A key for the search field.
+    fn history_field_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        match self.history.query.clone().key(event, cx) {
+            Some(Told::Changed) => self.history.selected = 0,
+            // Said under the list, where the panel says everything.
+            Some(Told::Refused(why)) => self.history.message = Some(why),
+            Some(Told::Moved) | None => {}
         }
-        if std::mem::take(&mut self.history.all_selected) {
-            self.history.query.clear();
-        }
-        self.history.query.push_str(&typed);
-        self.history.selected = 0;
     }
 
     /// Esc while the delete question is up only takes the question away (the window's popover would close the
@@ -876,27 +853,30 @@ impl MainWindow {
                 .child(text)
         };
         column = column.child(text_block(detail.clone(), colors.muted_foreground));
-        let query = state.query.clone();
-        let (field_shown, ink) = if query.is_empty() {
-            (FIELD_LABEL.to_owned(), colors.muted_foreground)
-        } else {
-            (model::shown_text(&query), colors.foreground)
-        };
-        let line = div()
-            .flex()
-            .items_center()
-            .w_full()
-            .min_w_0()
-            .overflow_hidden()
-            .whitespace_nowrap()
-            .text_ellipsis()
-            .text_size(px(t::TEXT_UI))
-            .text_color(paint(ink, 1.0))
-            .child(field_shown);
-        let field = Control::new(Kind::Field, FIELD_ID, FIELD_LABEL)
-            .icon(Icon::Search)
-            .field_text(query.clone())
-            .content(line);
+        let field = state.query.clone();
+        let query = field.text();
+        let own = field.focus(cx);
+        let look = Look {
+            placeholder: Some((FIELD_LABEL.into(), colors.muted_foreground)),
+            ..Look::new("history", SCREEN, Some(FIELD_ID), &colors, &record)
+        }
+        .typed_with(Some(own.clone()))
+        .typed_with(self.popover.own_focus());
+        let teller = cx.entity().downgrade();
+        let tell = Rc::new(move |told: Told, _: &mut Window, cx: &mut App| {
+            let _ = teller.update(cx, |this, cx| {
+                this.history.touched += 1;
+                this.history.asking = None;
+                match told {
+                    Told::Changed => this.history.selected = 0,
+                    Told::Refused(why) => this.history.message = Some(why),
+                    Told::Moved => {}
+                }
+                cx.notify();
+            });
+        });
+        let control = Control::new(Kind::Field, FIELD_ID, FIELD_LABEL).icon(Icon::Search).focus(own);
+        let field = field.into_control(control, look, tell);
         column = column.child(self.kit.build(SCREEN, field, window, cx));
         let state = &self.history;
         let mut status = format!("{} \u{b7} {footer}", scope.label());

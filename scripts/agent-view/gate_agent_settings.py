@@ -39,7 +39,12 @@ Expected results, fixed before the run (seconds are the longest wait):
   E1 rows         the Agents page within 2 s: agent-tool-row 0 to 3 with names "Claude Code", "Codex", "Fake ACP",
                   "Spare agent", modes terminal, terminal, blocks, terminal, and hints claude's, codex's, "" and the
                   other one; fields row:agents.0 to 3 with field_text "", "", FAKE, "".
-  E2 no installer every control of the page whose group starts "row:agents." is that row's one field (kind field); no
+  E2 no installer besides its fields (kind field) the tools' cards hold exactly these controls: in each of the four
+                  groups row:agents.N.acp_command one "Remove", the cross in the card's head (kind card-button), and,
+                  as the buttons that fill in the usual resume command of the tool's own program (kind button-small,
+                  Marc, Y340 B), "Use claude --continue" in row:agents.0.resume_command, "Use claude --resume
+                  {conversation}" in row:agents.0.resume_conversation_command and "Use codex resume --last" in
+                  row:agents.1.resume_command; the fake and `/bin/cat` have no usual command, so no such button. No
                   control of the page has a label holding "Install", "npm" or "npx", and no landmark text or hint
                   holds "npx".
   E3 live apply   FAKE typed into Spare agent's field and Enter: within 2 s the file's fourth <agent> holds
@@ -83,10 +88,9 @@ CHROME = HERE.parent / "window-chrome"
 sys.path.insert(0, str(HERE.parent / "side-tabs"))
 sys.path.insert(0, str(CHROME))
 sys.path.insert(0, str(HERE))
+from agent_kit import FakeLog
 from chrome_harness import Fail, RealWindow, until
 from side_window import SideWindow
-
-from agent_kit import FakeLog
 
 ARGS = sys.argv[1:]
 
@@ -368,15 +372,26 @@ def e1(win):
     check("E1", not wrong, "; ".join(wrong[:4]))
 
 
+# The controls of the tools' cards that are no field: (group, kind, label).
+CARD_BUTTONS = [
+    *((f"row:agents.{index}.acp_command", "card-button", "Remove") for index in range(4)),
+    ("row:agents.0.resume_command", "button-small", "Use claude --continue"),
+    ("row:agents.0.resume_conversation_command", "button-small", "Use claude --resume {conversation}"),
+    ("row:agents.1.resume_command", "button-small", "Use codex resume --last"),
+]
+
+
 def e2(win):
     open_page(win, "Agents")
     if not wait_for(lambda: len(tool_fields(win)) == 4, LIVE_SECONDS):
         check("E2", False, f"the page lists {len(tool_fields(win))} tool fields, want 4")
         return
     wrong = []
-    extra = [(c.get("group"), c.get("kind"), c.get("label")) for c in agent_controls(win) if c.get("kind") != "field"]
-    if extra:
-        wrong.append(f"the tool rows hold more than their field: {extra}")
+    got = sorted((c.get("group"), c.get("kind"), c.get("label")) for c in agent_controls(win) if c.get("kind") != "field")
+    want = sorted(CARD_BUTTONS)
+    if got != want:
+        extra, missing = [c for c in got if c not in want], [c for c in want if c not in got]
+        wrong.append(f"besides their fields the tools' cards hold {extra or got}, missing {missing}")
     for control in settings_controls(win):
         label = control.get("label") or ""
         if any(word in label for word in ("Install", "npm", "npx")):

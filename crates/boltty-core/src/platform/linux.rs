@@ -3036,16 +3036,109 @@ fn folder_problem(path: &Path, meta: &fs::Metadata) -> Option<io::Error> {
             user_name(meta.uid())
         )
     } else if meta.mode() & 0o022 != 0 {
-        let mut message = format!("{shown} is writable by its group or other users; fix it with: chmod go-w {quoted}");
-        if has_access_acl(path) {
-            // chmod lowers the ACL's mask, which already takes the write away; this clears the entries as well.
-            message.push_str(&format!(" (it also has an access ACL: setfacl -b {quoted} removes it)"));
-        }
-        message
+        writable_message(path)
     } else {
         return None;
     };
     Some(io::Error::new(io::ErrorKind::PermissionDenied, message))
+}
+
+/// That others can write to `path`, and the command that ends it.
+fn writable_message(path: &Path) -> String {
+    let shown = path.display().to_string();
+    let quoted = shell_quoted(&shown);
+    let mut message = format!("{shown} is writable by its group or other users; fix it with: chmod go-w {quoted}");
+    if has_access_acl(path) {
+        // chmod lowers the ACL's mask, which already takes the write away; this clears the entries as well.
+        message.push_str(&format!(" (it also has an access ACL: setfacl -b {quoted} removes it)"));
+    }
+    message
+}
+
+/// How somebody else than this user and root can write to the settings file or folder `path`, with the command that
+/// ends it; None when nobody can, or when nothing is there. A link counts as what it leads to. Two things that look open
+/// are not: a group nobody else is in (`only_own_group`), as a umask of 002 leaves it, and a sticky folder of root's such
+/// as /tmp, where nobody can replace another user's file. The planted `private-group-said` takes no group for private.
+pub fn open_to_others(path: &Path) -> Option<String> {
+    let meta = fs::metadata(path).ok()?;
+    let shown = path.display().to_string();
+    if meta.uid() != uid() && meta.uid() != 0 {
+        let me = user_name(uid());
+        return Some(format!(
+            "{shown} belongs to {}, not to you ({me}); fix it with: sudo chown {me} {}",
+            user_name(meta.uid()),
+            shell_quoted(&shown)
+        ));
+    }
+    let shared_place = meta.uid() == 0 && meta.is_dir() && meta.mode() & 0o1000 != 0;
+    if meta.mode() & 0o022 == 0 || shared_place {
+        return None;
+    }
+    (!only_own_group_writes(path, &meta)).then(|| writable_message(path))
+}
+
+/// Whether nobody else can write to `path` although its group can: it is the group nobody but this user is in. With an ACL
+/// the group's bit is the mask of its entries, which may name anybody. The planted `private-group-said` takes no group for
+/// private.
+fn only_own_group_writes(path: &Path, meta: &fs::Metadata) -> bool {
+    meta.mode() & 0o022 == 0o020
+        && only_own_group() == Some(meta.gid())
+        && !has_access_acl(path)
+        && !crate::faults::planted("private-group-said")
+}
+
+/// This user's primary group when nobody else is in it: it has no other member and is nobody else's primary group. Read
+/// once, as groups change only with a new login.
+fn only_own_group() -> Option<u32> {
+    static GROUP: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    *GROUP.get_or_init(|| {
+        let gid = primary_group(uid())?;
+        let others = group_members(gid)?.iter().any(|name| *name != user_name(uid()));
+        let users = fs::read_to_string("/etc/passwd").ok()?;
+        (!others && !others_primary_group(&users, uid(), gid)).then_some(gid)
+    })
+}
+
+/// Whether `users`, the text of /etc/passwd, gives somebody else than `user` the primary group `group`.
+fn others_primary_group(users: &str, user: u32, group: u32) -> bool {
+    users.lines().any(|line| {
+        let mut ids = line.split(':').skip(2).map(str::parse::<u32>);
+        matches!((ids.next(), ids.next()), (Some(Ok(uid)), Some(Ok(gid))) if uid != user && gid == group)
+    })
+}
+
+/// The primary group of user `id`.
+fn primary_group(id: u32) -> Option<u32> {
+    let mut buffer = vec![0 as libc::c_char; 4096];
+    // SAFETY: an all-zero passwd is a valid value for getpwuid_r to fill in.
+    let mut entry: libc::passwd = unsafe { std::mem::zeroed() };
+    let mut found: *mut libc::passwd = std::ptr::null_mut();
+    // SAFETY: every pointer refers to memory owned above, and the buffer's length is passed with it.
+    let status = unsafe { libc::getpwuid_r(id, &mut entry, buffer.as_mut_ptr(), buffer.len(), &mut found) };
+    (status == 0 && !found.is_null()).then_some(entry.pw_gid)
+}
+
+/// The names of the members the group `id` lists; None when they cannot be read, also when there are too many of them.
+fn group_members(id: u32) -> Option<Vec<String>> {
+    let mut buffer = vec![0 as libc::c_char; 1 << 16];
+    // SAFETY: an all-zero group is a valid value for getgrgid_r to fill in.
+    let mut entry: libc::group = unsafe { std::mem::zeroed() };
+    let mut found: *mut libc::group = std::ptr::null_mut();
+    // SAFETY: every pointer refers to memory owned above, and the buffer's length is passed with it.
+    let status = unsafe { libc::getgrgid_r(id, &mut entry, buffer.as_mut_ptr(), buffer.len(), &mut found) };
+    if status != 0 || found.is_null() || entry.gr_mem.is_null() {
+        return None;
+    }
+    let mut names = Vec::new();
+    let mut member = entry.gr_mem;
+    // SAFETY: getgrgid_r succeeded, so gr_mem is a list of NUL-terminated names in `buffer` that ends with a null.
+    unsafe {
+        while !(*member).is_null() {
+            names.push(std::ffi::CStr::from_ptr(*member).to_string_lossy().into_owned());
+            member = member.add(1);
+        }
+    }
+    Some(names)
 }
 
 /// Why the folder `folder` may not hold a session server's socket, with what to do; None when it may, or when it does
@@ -3259,7 +3352,11 @@ fn config_directory(path: &Path, create: bool) -> io::Result<File> {
         })?;
     let meta = dir.metadata()?;
     if let Some(problem) = folder_problem(path, &meta) {
-        return Err(problem);
+        // A umask of 002 leaves the user's own group the write permission.
+        let own = meta.is_dir() && meta.uid() == uid() && only_own_group_writes(path, &meta);
+        if !own {
+            return Err(problem);
+        }
     }
     Ok(dir)
 }
@@ -3701,6 +3798,16 @@ pub fn started_unix_ms(start: u64) -> Option<i64> {
     i64::try_from(since.as_millis()).ok()
 }
 
+/// What tells one state of a file from the next without reading it: its inode, its size and when it was written.
+pub type FileStamp = (u64, u64, i64, i64);
+
+/// The stamp of the file at `path` itself, not of what a link there names. None when there is none.
+pub fn file_stamp(path: &Path) -> Option<FileStamp> {
+    use std::os::unix::fs::MetadataExt;
+    let about = fs::symlink_metadata(path).ok()?;
+    Some((about.ino(), about.size(), about.mtime(), about.mtime_nsec()))
+}
+
 /// What a running process wrote about itself into `path`, at most `most` bytes: only from a regular file of this user,
 /// not through a link, written after the process with the start time `start` began. `NotFound` when there is no such
 /// file or it is an older process's; `InvalidData` for one that is not read. Never waits (a FIFO is refused) and never
@@ -3927,6 +4034,38 @@ mod runtime_directory_tests {
     }
 
     #[test]
+    fn what_others_can_write_to_is_named_with_its_fix() {
+        let base = scratch(0o755);
+        let file = base.join("config.xml");
+        fs::write(&file, "x").unwrap();
+        for path in [&base, &file] {
+            let set = |mode| fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+            set(0o755);
+            assert_eq!(open_to_others(path), None);
+            set(0o757);
+            let shown = path.display();
+            assert_eq!(
+                open_to_others(path),
+                Some(format!("{shown} is writable by its group or other users; fix it with: chmod go-w {shown}"))
+            );
+            set(0o755);
+        }
+        assert_eq!(open_to_others(&base.join("none")), None);
+        // Root's sticky folder, where nobody replaces another user's file.
+        assert_eq!(open_to_others(Path::new("/tmp")), None);
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn a_primary_group_is_private_only_while_nobody_else_has_it() {
+        let users = "root:x:0:0::/root:/bin/sh\nann:x:1000:1000::/home/ann:/bin/sh\nbob:x:1001:100::/home/bob:/bin/sh\n";
+        assert!(!others_primary_group(users, 1000, 1000));
+        assert!(others_primary_group(users, 1000, 100));
+        assert!(others_primary_group(users, 1001, 1000));
+        assert!(!others_primary_group("ann:x:1000\n\nbad", 1, 1000));
+    }
+
+    #[test]
     fn a_refused_folder_names_itself_and_its_fix() {
         let base = scratch(0o775);
         let shown = base.display();
@@ -3934,6 +4073,9 @@ mod runtime_directory_tests {
             socket_under(&base).unwrap_err().to_string(),
             format!("{shown} is writable by its group or other users; fix it with: chmod go-w {shown}")
         );
+        // For the socket's folder no group is private; for saved files the user's own group is.
+        assert_eq!(create_private_directory(&base).is_ok(), only_own_group() == Some(fs::metadata(&base).unwrap().gid()));
+        fs::set_permissions(&base, fs::Permissions::from_mode(0o777)).unwrap();
         assert_eq!(
             create_private_directory(&base).unwrap_err().to_string(),
             format!("{shown} is writable by its group or other users; fix it with: chmod go-w {shown}")

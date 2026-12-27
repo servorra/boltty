@@ -162,6 +162,8 @@ struct Status {
     masking_ready: bool,
     /// Why the server holds masked text back: the system keyring is locked or does not answer.
     masking_held: Option<String>,
+    /// Why the server does not save tabs and output for a restart.
+    saving_problem: Option<String>,
     agents: usize,
     /// What the tools panel shows.
     tools: ToolsData,
@@ -195,6 +197,7 @@ impl Status {
             uptime,
             masking_ready,
             masking_held,
+            saving_problem,
             agents,
             tools,
             chips,
@@ -210,6 +213,7 @@ impl Status {
             || *uptime != other.uptime
             || *masking_ready != other.masking_ready
             || *masking_held != other.masking_held
+            || *saving_problem != other.saving_problem
             || *agents != other.agents
             || *tools != other.tools
             || *chips != other.chips
@@ -401,6 +405,8 @@ pub struct MainWindow {
     notice: Option<String>,
     /// The notice that said why masked text is held back: shown once in a window.
     masking_told: Option<String>,
+    /// What the notice says about tabs and output not being saved, while they are not.
+    saving_told: Option<String>,
     /// The session server takes the appearance with `run` (see [`WindowSetup::run_extras`]).
     run_extras: bool,
     /// The window's appearance now: dark or light, told to each new pane as BOLTTY_APPEARANCE.
@@ -493,6 +499,8 @@ pub struct MainWindow {
     /// The settings file's problem the notice last said, and one seen once that is said if it stays.
     settings_problem: Option<String>,
     settings_problem_seen: Option<String>,
+    /// What the notice says about others who can change the settings, while they can.
+    settings_open: Option<String>,
     /// The line that says the session server runs another build, while it does.
     build_notice: Option<String>,
     _status: Task<()>,
@@ -660,6 +668,7 @@ impl MainWindow {
                             || this.trees_change_counts(&status.trees)
                             || this.kit.record().faults().redraw_unseen_change();
                         this.tell_masking_held(status.masking_held.as_deref());
+                        this.tell_saving_problem(status.saving_problem.as_deref());
                         this.status = status;
                         this.status_rev = this.status_rev.wrapping_add(1);
                         this.follow_profile();
@@ -842,8 +851,10 @@ impl MainWindow {
             notice: setup.start_notice.clone(),
             settings_problem: settings.problem_notice(),
             settings_problem_seen: None,
+            settings_open: None,
             build_notice: setup.build_notice.clone(),
             masking_told: None,
+            saving_told: None,
             run_extras: setup.run_extras,
             appearance: setup.appearance,
             agents_stopped: false,
@@ -1890,6 +1901,41 @@ impl MainWindow {
         })
     }
 
+    /// For a field of the window: what the mouse or an input method did to it, `changed` when that was its text.
+    fn field_tell(
+        cx: &Context<Self>,
+        changed: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> crate::text_field::Tell {
+        Self::field_tell_of(cx.entity().downgrade(), changed)
+    }
+
+    /// As [`Self::field_tell`], for a field drawn outside the main window's own frame.
+    fn field_tell_of(
+        main: gpui::WeakEntity<Self>,
+        changed: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> crate::text_field::Tell {
+        Rc::new(move |told, window, cx| {
+            let _ = main.update(cx, |this, cx| {
+                if this.field_told(told, cx) {
+                    changed(this, window, cx);
+                }
+            });
+        })
+    }
+
+    /// What a field of the window did: a refused paste is said in the notice. True when its text changed.
+    fn field_told(&mut self, told: crate::text_field::Told, cx: &mut Context<Self>) -> bool {
+        cx.notify();
+        match told {
+            crate::text_field::Told::Changed => true,
+            crate::text_field::Told::Moved => false,
+            crate::text_field::Told::Refused(why) => {
+                self.notice = Some(why);
+                false
+            }
+        }
+    }
+
     /// A tab's title: its name when the user gave it one, else its automatic title.
     fn tab_title(&self, index: usize) -> String {
         match self
@@ -2457,6 +2503,13 @@ impl Render for MainWindow {
         t::set_scale(window.scale_factor());
         self.side_shells_follow_agents(cx);
         self.side_shell_frame_start();
+        compose_box::find_unrecorded(self.kit.record());
+        let leaked = crate::text_field::leaked();
+        if !leaked.is_empty()
+            && let Some(group) = self.workspace.groups.get(self.workspace.active)
+        {
+            let _ = self.client.input(&group.focus, leaked.as_bytes());
+        }
         self.settle_rename(window, cx);
         self.write_changes_absent(cx);
         self.keep_keyboard(window, cx);
@@ -2557,6 +2610,7 @@ pub fn chord_of(keystroke: &Keystroke) -> Option<Chord> {
         "tab" => Key::Tab,
         "backspace" => Key::Backspace,
         "delete" => Key::Delete,
+        "insert" => Key::Insert,
         "up" => Key::Up,
         "down" => Key::Down,
         "left" => Key::Left,
@@ -2753,6 +2807,7 @@ fn read_status(
         uptime: crate::recent::uptime_label(look["uptime_ms"].as_u64().unwrap_or(0) / 1000),
         masking_ready: look["masking_ready"].as_bool().unwrap_or(false),
         masking_held: look["masking_held"].as_str().map(str::to_owned),
+        saving_problem: look["saving_problem"].as_str().map(str::to_owned),
         agents: look["agents"].as_array().map_or(0, Vec::len),
         tools: read_tools(client, &look, query, &access, files),
         chips: read_chips(inputs, &infos, &access, home, query.local_disk),
@@ -2770,11 +2825,31 @@ impl MainWindow {
         match held {
             Some(why) if self.masking_told.is_none() => {
                 let words = format!("{why} Until then agents, search and history wait.");
-                self.notice = Some(words.clone());
+                // Tabs that are not saved stay named beside it.
+                let unsaved = self.saving_told.clone().filter(|told| self.notice.as_ref().is_some_and(|n| n.contains(told)));
+                self.notice = Some(unsaved.map_or(words.clone(), |unsaved| format!("{unsaved}. {words}")));
                 self.masking_told = Some(words);
             }
-            None if self.masking_told.is_some() && self.notice == self.masking_told => self.notice = None,
+            None => {
+                if let Some(told) = self.masking_told.clone() {
+                    self.take_from_notice(&told);
+                }
+            }
             _ => {}
+        }
+    }
+
+    /// Says why the server does not save tabs and output for a restart, and stops saying it once it does.
+    fn tell_saving_problem(&mut self, problem: Option<&str>) {
+        if problem == self.saving_told.as_deref() {
+            return;
+        }
+        if let Some(told) = self.saving_told.take() {
+            self.take_from_notice(&told);
+        }
+        if let Some(problem) = problem {
+            self.add_to_notice(problem);
+            self.saving_told = Some(problem.to_owned());
         }
     }
 }

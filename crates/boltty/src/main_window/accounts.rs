@@ -13,7 +13,7 @@ use super::MainWindow;
 use crate::settings::{
     Page,
     pages::accounts::{
-        ADDRESS_FIELD, AccountsPage, Action, Dialog, ENDPOINT_TOKEN_FIELDS, EndpointView, KeyStatus, LOCAL, PASTE_FIELD,
+        ADDRESS_FIELD, AccountsPage, Action, Dialog, ENDPOINT_TOKEN_FIELDS, EndpointView, KeyStatus, LOCAL,
         Plan, Preview, TOKEN_FIELD, Tested, card_models, card_static, key_field, provider_url, signin_slot, slot,
     },
 };
@@ -654,7 +654,7 @@ impl MainWindow {
         }
         page.dialog = Some(Dialog::Consent(id));
         page.paste_error = None;
-        page.typed.remove(PASTE_FIELD);
+        page.paste_line.set("");
         page.focus_dialog = true;
         if self.kit.record().faults().is("consent-opens-listener") {
             self.signin_start(window, cx);
@@ -746,7 +746,7 @@ impl MainWindow {
                             };
                             page.focus_dialog = page.dialog.is_some();
                             page.signin_url = None;
-                            page.typed.remove(PASTE_FIELD);
+                            page.paste_line.set("");
                             this.apply_signin_status(id, &status, cx);
                         }
                         cx.notify();
@@ -765,7 +765,7 @@ impl MainWindow {
     /// browser's own redirect would.
     fn signin_code(&mut self, cx: &mut Context<Self>) {
         let page = self.settings.accounts();
-        let typed = page.typed.get(PASTE_FIELD).cloned().unwrap_or_default();
+        let typed = page.paste_line.text();
         if typed.trim().is_empty() {
             // The planted `paste-error-hidden` leaves the dialog without its error.
             if !self.kit.record().faults().is("paste-error-hidden") {
@@ -780,7 +780,7 @@ impl MainWindow {
                 let page = self.settings.accounts();
                 page.dialog = None;
                 page.signin_url = None;
-                page.typed.remove(PASTE_FIELD);
+                page.paste_line.set("");
                 if let Ok(status) = self.client.exchange(4, "ai_signin_status", &signin_args("anthropic")) {
                     self.apply_signin_status("anthropic", &status, cx);
                 }
@@ -946,7 +946,7 @@ impl MainWindow {
         let page = self.settings.accounts();
         let shown = page.dialog.take();
         page.signin_url = None;
-        page.typed.remove(PASTE_FIELD);
+        page.paste_line.set("");
         page.paste_error = None;
         let (op, id) = match &shown {
             Some(Dialog::Waiting(id, _)) => ("ai_signin_cancel", *id),

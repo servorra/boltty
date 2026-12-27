@@ -769,6 +769,9 @@ def pi_protocol():
 
 
 def main():
+    if ONLY and ONLY not in NAMES:
+        print(f"no such check: {ONLY}; the checks are {', '.join(NAMES)}", file=sys.stderr)
+        return 2
     steps = {
         "I1": i1,
         "I2": i2,

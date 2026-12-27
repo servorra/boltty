@@ -109,6 +109,7 @@ def check(win, work):
         return f"editor-marks' git entries {git_marks(win)}, want kinds add, del and mod"
     win.away()
     time.sleep(0.8)
+    marks = git_marks(win)  # The first record of them can come before the column has its place.
     box = (landmark(win, "editor-marks") or {}).get("box")
     if not box or not any(box):
         return "no editor-marks box"

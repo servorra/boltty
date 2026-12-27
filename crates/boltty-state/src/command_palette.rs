@@ -10,7 +10,6 @@
 //! - a query that is not empty and has no control characters also offers, last, to run it as a command in the pane
 //!   that had the keyboard when the palette opened, when one had it.
 
-use crate::field_paste;
 use crate::keys::{Action, chords_for};
 
 /// What a palette entry does when it is picked.
@@ -375,44 +374,6 @@ pub fn entries(context: &Context, query: &str) -> Vec<Entry> {
         });
     }
     out
-}
-
-/// What has been typed into the palette.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Query {
-    text: String,
-}
-
-impl Query {
-    pub fn text(&self) -> &str {
-        &self.text
-    }
-
-    /// Adds typed text. Text with a control character, or that would pass `QUERY_LIMIT`, is dropped; false then.
-    pub fn insert(&mut self, typed: &str) -> bool {
-        if typed.is_empty()
-            || typed.chars().any(char::is_control)
-            || self.text.len() + typed.len() > QUERY_LIMIT
-        {
-            return false;
-        }
-        self.text.push_str(typed);
-        true
-    }
-
-    /// The clipboard's text after what is typed; see [`field_paste::paste`].
-    pub fn paste(&mut self, text: &str) -> Result<bool, String> {
-        field_paste::paste(&mut self.text, &mut false, text, &field_paste::Rule::search(QUERY_LIMIT))
-    }
-
-    /// Removes the last character; false when there was none.
-    pub fn backspace(&mut self) -> bool {
-        self.text.pop().is_some()
-    }
-
-    pub fn clear(&mut self) {
-        self.text.clear();
-    }
 }
 
 /// The first row shown when at most `room` rows fit: the list scrolls by whole rows just far enough to keep the
@@ -804,20 +765,6 @@ mod tests {
         let found = entries(&two_tabs(), " lotus ");
         assert_eq!(found[0].command, Command::GoToTab(1));
         assert_eq!(found[1].command, Command::Run("lotus".into()));
-    }
-
-    #[test]
-    fn the_query_drops_control_characters_and_text_past_its_limit() {
-        let mut query = Query::default();
-        assert!(query.insert("ls"));
-        assert!(!query.insert("\u{1b}[A"), "an escape sequence is not text");
-        assert!(!query.insert(&"x".repeat(QUERY_LIMIT - 1)));
-        assert!(query.insert(&"x".repeat(QUERY_LIMIT - 2)));
-        assert_eq!(query.text().len(), QUERY_LIMIT);
-        assert!(query.backspace());
-        assert_eq!(query.text().len(), QUERY_LIMIT - 1);
-        query.clear();
-        assert!(!query.backspace());
     }
 
     #[test]

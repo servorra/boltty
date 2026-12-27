@@ -1014,6 +1014,9 @@ def run_window(number, step, config=None):
 
 
 def main():
+    if ONLY and ONLY not in NAMES:
+        print(f"no such check: {ONLY}; the checks are {', '.join(NAMES)}", file=sys.stderr)
+        return 2
     steps = {
         "L1": panel_place,
         "L2": section_list,

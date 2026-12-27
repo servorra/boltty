@@ -275,6 +275,9 @@ def run_window(number, shell, step):
 
 
 def main():
+    if ONLY and ONLY not in NAMES:
+        print(f"no such check: {ONLY}; the checks are {', '.join(NAMES)}", file=sys.stderr)
+        return 2
     checks = (
         ("T1", FISH, option("T1", FISH)),
         ("T2", BASH, option("T2", BASH)),

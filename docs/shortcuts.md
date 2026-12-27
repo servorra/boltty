@@ -31,9 +31,32 @@ With AI features off, Settings > Keys and the command palette leave out the agen
 
 Click the title bar's search box to open the palette. `Ctrl+F6` tries an agent card first, while one is showing, then the first window control.
 
+### Edit a field
+
+The window's one-line fields all edit the same way: the palette, Open file, Find in a pane, the history panel's search, the side tabs' filter, the project switcher, the agent and host pickers, a tab's name, the New worktree dialog, the help panel's question, the side shell's bar, Settings' one-line fields, Add a server's name, the sign-in code, ssh's question, the find in the compose box, and the editor's find, replace, Go to line, outline and rename fields.
+
+| Key | Action |
+| --- | --- |
+| Left, Right | Move by one letter. An accent or a skin tone goes with its letter |
+| `Ctrl+Left`, `Ctrl+Right` | Move by one word |
+| Home, End | Go to the start or the end of the text |
+| Shift with any of these | Select |
+| `Ctrl+A` | Select all |
+| Backspace, Delete | Delete the selection, or the letter before or after the caret |
+| `Ctrl+Backspace`, `Ctrl+Delete` | Delete the selection, or the word before or after the caret |
+| `Ctrl+C`, `Ctrl+Shift+C`, `Ctrl+Insert` | Copy the selection |
+| `Ctrl+X` | Cut the selection |
+| `Ctrl+Z`, `Ctrl+Shift+Z` | Undo, redo |
+
+A click puts the caret where you click, a drag or Shift+click selects, a double click selects a word and a triple click the whole text. A middle click pastes the primary selection there. A text longer than its field scrolls with the caret.
+
+- **Fields over a list** (the palette, the project switcher, the agent and host pickers, the history panel, the editor's outline): while the field is empty, Home and End go to the first and last row. `Ctrl+Home` and `Ctrl+End` always do. In the agent picker, Left and Right choose between a split and a new tab while the field is empty.
+- **Secrets** (API keys, an endpoint's token, ssh's question): their text is never copied or cut, also while it is shown. Word keys and a double click take all of it, and there is no undo.
+- **The side shell's bar**: `Ctrl+C` with nothing selected interrupts its command.
+
 ### Paste into a field
 
-`Ctrl+V` or `Ctrl+Shift+V` pastes into every field that has the keyboard: the palette, Open file, Find in a pane, the history panel's search, the side tabs' filter, the project switcher, the agent picker, the editor's find, replace, Go to line, outline and rename fields, Settings' fields, Add a server's name, the help panel's question and the side shell's bar. The text goes after what the field holds, or replaces it after `Ctrl+A` where the field has that key. A paste never presses Enter.
+`Ctrl+V` or `Ctrl+Shift+V` pastes into every field that has the keyboard: the palette, Open file, Find in a pane, the history panel's search, the side tabs' filter, the project switcher, the agent picker, the editor's find, replace, Go to line, outline and rename fields, Settings' fields, Add a server's name, the help panel's question and the side shell's bar. `Shift+Insert` does the same in one-line fields. The text goes in at the caret, or in place of the selection; in a text area in Settings it goes at the end. A paste never presses Enter.
 
 - Line breaks and other control characters are left out. In the help panel's question a line break becomes a space, and a text area in Settings keeps it.
 - The side shell's bar holds one command: text of several lines is not pasted, and the status line says "Paste one line at a time here."
@@ -305,11 +328,9 @@ In a Classic pane, `Ctrl+Shift+G`, `Ctrl+Shift+A` and `Ctrl+Shift+K` do nothing 
 | Tab, Shift+Tab | Move between controls |
 | `Ctrl+PageDown`, `Ctrl+PageUp` | Next or previous Settings page |
 | Enter | In a one-line field: apply the value. In a multiline text area (such as a system prompt): insert a new line (`Ctrl+Enter` applies the value). On a theme card you have moved to: save that theme. In Add agent: Done |
-| `Ctrl+A` | In a field: select all, so the next character replaces it |
-| Backspace | In a field: delete the last character, or the whole field when it is selected |
+| `Ctrl+A` | In a field: select all, so the next character replaces it. One-line fields have the other [field keys](#edit-a-field) too |
+| Backspace | In a text area: delete the last character, or the whole text when it is selected |
 | Left, Right, Up, Down | On a theme card: preview another theme. On a slider: step it (Left and Down one way, Right and Up the other) |
-
-Settings has no paste chord of its own. The old window did paste into a field.
 
 ## Attached terminal
 

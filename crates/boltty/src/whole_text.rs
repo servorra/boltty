@@ -25,6 +25,11 @@ pub(crate) fn key_untaken(event: &KeyDownEvent) {
     UNTAKEN.set(event.keystroke.key_char.clone().filter(|_| offered));
 }
 
+/// Whether `text`, offered to an input handler, is only the key press nobody took, offered once more.
+pub(crate) fn is_echo(text: &str) -> bool {
+    UNTAKEN.take().is_some_and(|untaken| untaken == text)
+}
+
 /// The root's handler. Place it as the root's first child: a pane or an editor paints later, and the handler painted
 /// last is the one in use. The planted fault `whole-text-lost` leaves it out.
 pub(crate) fn handler() -> AnyElement {
@@ -47,7 +52,7 @@ struct Typist;
 
 impl InputHandler for Typist {
     fn replace_text_in_range(&mut self, _: Option<Range<usize>>, text: &str, window: &mut Window, cx: &mut App) {
-        if UNTAKEN.take().is_some_and(|untaken| untaken == text) {
+        if is_echo(text) {
             return;
         }
         // A line break would be Enter, and other control characters other keys: none of them is text of a field.

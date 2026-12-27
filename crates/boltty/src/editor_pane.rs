@@ -20,7 +20,7 @@ use std::{
 };
 
 use boltty_editor::{Editor, FindQuery, Language};
-use boltty_state::field_paste::{LINE, paste};
+use boltty_state::{field_paste::LINE, line_field::LineField};
 use boltty_state::themes::{Appearance, Color, Colors, Theme};
 use boltty_syntax::{Syntax, Token};
 use gpui::{
@@ -34,7 +34,6 @@ use serde_json::{Value, json};
 use unicode_width::UnicodeWidthChar;
 
 use crate::{
-    clipboard_text::pasted_by,
     control_look::paint,
     control_record::{ControlRecord, Faults},
     controls::{Control, Kind, Kit},
@@ -42,6 +41,7 @@ use crate::{
     icons::Icon,
     palette::Palette,
     pane::SharedTrace,
+    text_field::{Look, Tell, TextField, Told},
     tokens as t,
 };
 
@@ -526,8 +526,8 @@ pub struct EditorSetup {
 struct FindBar {
     open: bool,
     replace: bool,
-    query: String,
-    replacement: String,
+    query: TextField,
+    replacement: TextField,
     match_case: bool,
     whole_word: bool,
     regex: bool,
@@ -536,7 +536,7 @@ struct FindBar {
 impl FindBar {
     fn query(&self) -> FindQuery {
         FindQuery {
-            pattern: self.query.clone(),
+            pattern: self.query.text(),
             regex: self.regex,
             match_case: self.match_case,
             whole_word: self.whole_word,
@@ -588,7 +588,7 @@ pub struct EditorView {
     find_focus: FocusHandle,
     replace_focus: FocusHandle,
     /// Go to line (Ctrl+G): the number typed so far, while the box is open.
-    goto: Option<String>,
+    goto: Option<TextField>,
     goto_focus: FocusHandle,
     /// The outline menu (Go to symbol), while it is open.
     outline: Option<outline::OutlineMenu>,
@@ -1063,6 +1063,11 @@ impl EditorView {
         {
             return;
         }
+        // So does the rename field, though the code keeps the keyboard under it.
+        if self.rename_typed(event, cx) {
+            cx.stop_propagation();
+            return;
+        }
         let keystroke = &event.keystroke;
         let m = &keystroke.modifiers;
         let named = matches!(
@@ -1139,7 +1144,7 @@ impl EditorView {
                 return true;
             }
             "ctrl+g" => {
-                self.goto = Some(String::new());
+                self.goto = Some(TextField::new(LineField::new(LINE).digits()));
                 window.focus(&self.goto_focus, cx);
                 cx.notify();
                 return true;
@@ -1461,7 +1466,7 @@ impl EditorView {
             let (start, end) = (anchor.min(head), anchor.max(head));
             let text = rope.slice(start..end).to_string();
             if start != end && !text.contains('\n') {
-                self.find.query = text;
+                self.find.query.set(&text);
             }
         }
         self.find.open = true;
@@ -1477,31 +1482,66 @@ impl EditorView {
         cx.notify();
     }
 
-    /// A key while the Go to line box has the keyboard: digits, Backspace, Enter to go, Escape to close.
+    /// For one of the editor's own fields: what the mouse or an input method did to it, `changed` when that was its text.
+    fn field_tell(cx: &Context<Self>, changed: impl Fn(&mut Self) + 'static) -> Tell {
+        let this = cx.entity().downgrade();
+        std::rc::Rc::new(move |told, _, cx| {
+            let _ = this.update(cx, |this, cx| {
+                if this.field_told(told, cx) {
+                    changed(this);
+                }
+            });
+        })
+    }
+
+    /// What one of the editor's own fields did: a refused paste is said in the bar. True when its text changed.
+    fn field_told(&mut self, told: Told, cx: &mut Context<Self>) -> bool {
+        cx.notify();
+        match told {
+            Told::Changed => {
+                self.notice = None;
+                true
+            }
+            Told::Moved => false,
+            Told::Refused(why) => {
+                self.notice = Some(why);
+                false
+            }
+        }
+    }
+
+    /// The field `text` in its control `id`, as the find widget and Go to line draw theirs: `label` stands in it while
+    /// it is empty and not typed in.
+    fn own_field(
+        &self,
+        (name, id, label): (&'static str, u32, String),
+        group: crate::controls::Group,
+        text: &TextField,
+        focus: &FocusHandle,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Control {
+        let hint = (!focus.is_focused(window)).then(|| (label.clone().into(), self.colors.muted_foreground));
+        let look = Look { placeholder: hint, ..Look::new(name, SCREEN, Some(id), &self.colors, self.kit.record()) }
+            .typed_with(Some(focus.clone()));
+        let control = Control::new(Kind::Field, id, label)
+            .height(t::EDITOR_FIND_FIELD_HEIGHT)
+            .group(group)
+            .focus(focus.clone());
+        text.clone().into_control(control, look, Self::field_tell(cx, |_| ()))
+    }
+
+    /// A key while the Go to line box has the keyboard: Enter to go, Escape to close, the rest is the field's.
     fn goto_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         let m = &keystroke.modifiers;
-        let Some(typed) = self.goto.as_mut() else {
+        let Some(typed) = self.goto.clone() else {
             return;
         };
-        if let Some(text) = pasted_by(keystroke, cx) {
-            let mut wanted = typed.clone();
-            self.notice = match paste(&mut wanted, &mut false, text.trim(), &LINE) {
-                Ok(_) if wanted.chars().all(|c| c.is_ascii_digit()) => {
-                    *typed = wanted;
-                    None
-                }
-                Ok(_) => Some("Not pasted: Go to line takes a line number.".to_owned()),
-                Err(why) => Some(why),
-            };
-            cx.stop_propagation();
-            cx.notify();
-            return;
-        }
         match (m.control || m.alt, keystroke.key.as_str()) {
             (false, "escape") => self.close_goto(window, cx),
             (false, "enter") => {
-                let wanted = typed.parse::<usize>().ok();
+                let wanted = typed.text().parse::<usize>().ok();
                 self.close_goto(window, cx);
                 if let Some(line) = wanted {
                     let rope = self.tab().editor.document().rope();
@@ -1511,16 +1551,13 @@ impl EditorView {
                     self.changed(cx);
                 }
             }
-            (false, "backspace") => {
-                typed.pop();
-            }
-            (false, _) => match keystroke.key_char.as_deref() {
-                Some(digits) if digits.chars().all(|c| c.is_ascii_digit()) => {
-                    typed.push_str(digits)
+            (chord, _) => match typed.key(event, cx) {
+                Some(told) => {
+                    self.field_told(told, cx);
                 }
-                _ => {}
+                None if chord => return,
+                None => {}
             },
-            _ => return,
         }
         cx.stop_propagation();
         cx.notify();
@@ -1561,29 +1598,8 @@ impl EditorView {
             return None;
         };
         let lines = self.tab().editor.document().line_count();
-        let caret = paint(self.colors.foreground, 1.0);
         let label = format!("Go to line (1 to {lines})");
-        let mut field = Control::new(Kind::Field, GOTO_IDS + self.slot, label)
-            .height(t::EDITOR_FIND_FIELD_HEIGHT)
-            .group(GOTO_GROUP)
-            .field_text(typed.clone())
-            .focus(self.goto_focus.clone());
-        if !typed.is_empty() || self.goto_focus.is_focused(window) {
-            field = field.content(
-                div()
-                    .flex()
-                    .items_center()
-                    .text_color(caret)
-                    .child(typed.clone())
-                    .child(
-                        div()
-                            .flex_none()
-                            .w(px(t::CARET_WIDTH))
-                            .h(px(t::CARET_HEIGHT))
-                            .bg(caret),
-                    ),
-            );
-        }
+        let field = self.own_field(("ed-goto", GOTO_IDS + self.slot, label), GOTO_GROUP, typed, &self.goto_focus, window, cx);
         Some(
             crate::popover::keeps_mouse(div())
                 .absolute()
@@ -1620,17 +1636,6 @@ impl EditorView {
         let keystroke = &event.keystroke;
         let m = &keystroke.modifiers;
         let in_replace = self.replace_focus.is_focused(window);
-        if let Some(text) = pasted_by(keystroke, cx) {
-            let field = if in_replace {
-                &mut self.find.replacement
-            } else {
-                &mut self.find.query
-            };
-            self.notice = paste(field, &mut false, &text, &LINE).err();
-            cx.stop_propagation();
-            cx.notify();
-            return;
-        }
         let query = self.find.query();
         let mut handled = true;
         match (m.control, m.shift, m.alt, keystroke.key.as_str()) {
@@ -1640,7 +1645,7 @@ impl EditorView {
                 return;
             }
             (true, false, true, "enter") => {
-                let replacement = self.find.replacement.clone();
+                let replacement = self.find.replacement.text();
                 self.notice = self
                     .tab_mut()
                     .editor
@@ -1649,7 +1654,7 @@ impl EditorView {
                 self.changed(cx);
             }
             (true, true, false, "1") => {
-                let replacement = self.find.replacement.clone();
+                let replacement = self.find.replacement.text();
                 self.notice = self
                     .tab_mut()
                     .editor
@@ -1659,7 +1664,7 @@ impl EditorView {
             }
             (false, shift, false, "enter") | (false, shift, false, "f3") => {
                 if in_replace && !shift {
-                    let replacement = self.find.replacement.clone();
+                    let replacement = self.find.replacement.text();
                     self.notice = self
                         .tab_mut()
                         .editor
@@ -1678,26 +1683,15 @@ impl EditorView {
                 self.find.replace = true;
                 window.focus(&self.replace_focus, cx);
             }
-            (false, false, false, "backspace") => {
-                let field = if in_replace {
-                    &mut self.find.replacement
-                } else {
-                    &mut self.find.query
-                };
-                field.pop();
-            }
-            (false, _, false, _) => match keystroke.key_char.as_deref() {
-                Some(typed) if !typed.chars().any(char::is_control) => {
-                    let field = if in_replace {
-                        &mut self.find.replacement
-                    } else {
-                        &mut self.find.query
-                    };
-                    field.push_str(typed);
+            _ => {
+                let field = if in_replace { &self.find.replacement } else { &self.find.query };
+                match field.clone().key(event, cx) {
+                    Some(told) => {
+                        self.field_told(told, cx);
+                    }
+                    None => handled = false,
                 }
-                _ => handled = false,
-            },
-            _ => handled = false,
+            }
         }
         if handled {
             cx.stop_propagation();
@@ -1743,35 +1737,9 @@ impl EditorView {
                 }
             }
         };
-        let caret_colour = paint(self.colors.foreground, 1.0);
-        let field = |id: u32, label: &str, text: &str, focus: &FocusHandle, window: &Window| {
-            let control = Control::new(Kind::Field, id, label.to_owned())
-                .height(t::EDITOR_FIND_FIELD_HEIGHT)
-                .group(FIND_GROUP)
-                .field_text(text.to_owned())
-                .focus(focus.clone());
-            let focused = focus.is_focused(window);
-            if text.is_empty() && !focused {
-                // Empty: the kit shows the field's name as its placeholder.
-                return control;
-            }
-            control.content(
-                div()
-                    .flex()
-                    .items_center()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_color(caret_colour)
-                    .child(escaped(text))
-                    .children(focused.then(|| {
-                        div()
-                            .flex_none()
-                            .w(px(t::CARET_WIDTH))
-                            .h(px(t::CARET_HEIGHT))
-                            .bg(caret_colour)
-                    })),
-            )
+        let field = |id: u32, label: &str, text: &TextField, focus: &FocusHandle, window: &Window, cx: &Context<Self>| {
+            let name = if id == ids { "ed-find" } else { "ed-replace" };
+            self.own_field((name, id, label.to_owned()), FIND_GROUP, text, focus, window, cx)
         };
         let entity = cx.entity();
         let toggle = |id: u32, label: &'static str, on: bool, which: u8| {
@@ -1809,7 +1777,7 @@ impl EditorView {
             .on_click(move |window, cx| {
                 closer.update(cx, |view, cx| view.close_find(window, cx));
             });
-        let find_field = field(ids, "Find", &self.find.query, &self.find_focus, window);
+        let find_field = field(ids, "Find", &self.find.query, &self.find_focus, window, cx);
         let mut find_row = div()
             .flex()
             .items_center()
@@ -1906,13 +1874,14 @@ impl EditorView {
                 &self.find.replacement,
                 &self.replace_focus,
                 window,
+                cx,
             );
             let one = entity.clone();
             let all = entity.clone();
             let replace_one =
                 Control::new(Kind::ButtonSmall, ids + 8, "Replace").on_click(move |_, cx| {
                     one.update(cx, |view, cx| {
-                        let (query, with) = (view.find.query(), view.find.replacement.clone());
+                        let (query, with) = (view.find.query(), view.find.replacement.text());
                         view.notice = view.tab_mut().editor.replace_next(&query, &with).err();
                         view.changed(cx);
                     });
@@ -1920,7 +1889,7 @@ impl EditorView {
             let replace_all =
                 Control::new(Kind::ButtonSmall, ids + 9, "Replace all").on_click(move |_, cx| {
                     all.update(cx, |view, cx| {
-                        let (query, with) = (view.find.query(), view.find.replacement.clone());
+                        let (query, with) = (view.find.query(), view.find.replacement.text());
                         view.notice = view.tab_mut().editor.replace_all(&query, &with).err();
                         view.changed(cx);
                     });

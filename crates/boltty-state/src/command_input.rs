@@ -20,6 +20,20 @@ impl LineEdit {
     pub fn cursor(&self) -> usize { self.cursor }
     pub fn selection(&self) -> (usize, usize) { (self.anchor.min(self.cursor), self.anchor.max(self.cursor)) }
     pub fn is_empty(&self) -> bool { self.text.is_empty() }
+    /// The end of the selection that stays while the caret moves.
+    pub fn anchor(&self) -> usize { self.anchor }
+    /// The caret at byte `cursor`, all between it and `anchor` selected; both on char boundaries.
+    pub fn select(&mut self, anchor: usize, cursor: usize) {
+        self.anchor = anchor;
+        self.cursor = cursor;
+        self.typing = false;
+    }
+    /// Nothing is left to undo or redo.
+    pub fn forget(&mut self) {
+        self.undo.clear();
+        self.redo.clear();
+        self.typing = false;
+    }
     fn save(&mut self, typing: bool) {
         if !(typing && self.typing) {
             self.undo.push((self.text.clone(), self.cursor, self.anchor));

@@ -14,7 +14,10 @@ use std::collections::BTreeSet;
 use std::io::Write as _;
 use std::time::Duration;
 
-use boltty_state::field_paste::{COMMAND, paste};
+use boltty_state::{
+    field_paste::{COMMAND, paste},
+    line_field::LineField,
+};
 use boltty_state::keys::Key;
 use gpui::{
     AnyElement, Context, FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
@@ -28,6 +31,7 @@ use crate::{
     clipboard_text::{self, is_paste},
     control_look::paint,
     controls::{Control, Group, Kind, interface_font},
+    text_field::{self, TextField},
     tokens as t,
 };
 
@@ -52,6 +56,8 @@ const POLL: Duration = Duration::from_millis(250);
 /// The side shell's terminal: wide, so output is rarely wrapped before it becomes a block.
 const SIDE_ROWS: u64 = 24;
 const SIDE_COLS: u64 = 200;
+/// The landmark of the bar's line, with what the record says of a field.
+const LINE_LANDMARK: &str = "side-shell-input";
 /// The words beside the hidden password field.
 const SECRET_WORDS: &str = "Hidden \u{b7} not logged \u{b7} not sent";
 /// Output lines a block shows (the last ones).
@@ -100,8 +106,8 @@ pub(super) struct SideShell {
     agent_gone: bool,
     /// Per-pane logging (off by default).
     log: bool,
-    /// The bar's field.
-    text: String,
+    /// The bar's field. A password never goes into it.
+    text: TextField,
     /// The planted `side-shell-password-leaks`: what was typed during a password, shown.
     leaked: String,
     look: Look,
@@ -360,7 +366,7 @@ impl MainWindow {
                 folded: false,
                 agent_gone: false,
                 log,
-                text: String::new(),
+                text: TextField::new(LineField::new(COMMAND)),
                 leaked: String::new(),
                 // It opened over a running program; the first look says whether it still runs.
                 look: Look {
@@ -487,6 +493,9 @@ impl MainWindow {
         let mut look = look;
         let running = look.blocks.last().is_some_and(|block| !block.complete);
         if look.secret {
+            if !shell.look.secret {
+                shell.text.forget();
+            }
             shell.secret_held = true;
         } else if shell.secret_held && running {
             look.secret = true;
@@ -527,7 +536,20 @@ impl MainWindow {
         }
         let secret = shell.look.secret;
         let side = shell.side.clone();
-        let Some(chord) = chord_of(&event.keystroke) else {
+        let chord = chord_of(&event.keystroke);
+        // The bar's own keys are Enter and Escape, and Ctrl+C with nothing selected, which the field leaves alone.
+        if !secret
+            && !chord.is_some_and(|chord| matches!(chord.key, Key::Enter | Key::Escape))
+            && let Some(told) = shell.text.clone().key(event, cx)
+        {
+            self.field_told(told, cx);
+            cx.stop_propagation();
+            return;
+        }
+        let Some(chord) = chord else {
+            if !secret {
+                return;
+            }
             let modifiers = &event.keystroke.modifiers;
             let Some(text) = event
                 .keystroke
@@ -537,13 +559,9 @@ impl MainWindow {
             else {
                 return;
             };
-            if secret {
-                let _ = self.client.input(&side, text.as_bytes());
-                if faults.is("side-shell-password-leaks") {
-                    shell.leaked.push_str(&text);
-                }
-            } else {
-                shell.text.push_str(&text);
+            let _ = self.client.input(&side, text.as_bytes());
+            if faults.is("side-shell-password-leaks") {
+                shell.leaked.push_str(&text);
             }
             cx.stop_propagation();
             cx.notify();
@@ -551,26 +569,20 @@ impl MainWindow {
         };
         let plain = !chord.mods.ctrl && !chord.mods.alt;
         match chord.key {
-            // Never a line break, so a paste neither runs a line nor answers a password.
-            _ if is_paste(chord) => {
-                let text = clipboard_text::read(cx);
-                let outcome = if secret {
-                    let mut typed = String::new();
-                    let outcome = paste(&mut typed, &mut false, &text, &COMMAND);
-                    if outcome == Ok(true) {
-                        if faults.is("side-shell-password-leaks") {
-                            shell.leaked.push_str(&typed);
-                        }
-                        // The planted `side-shell-paste-answers` presses Enter after a pasted password.
-                        if faults.is("side-shell-paste-answers") {
-                            typed.push('\r');
-                        }
-                        let _ = self.client.input(&side, typed.as_bytes());
+            // Never a line break, so a paste does not answer a password.
+            _ if secret && is_paste(chord) => {
+                let mut typed = String::new();
+                let outcome = paste(&mut typed, &mut false, &clipboard_text::read(cx), &COMMAND);
+                if outcome == Ok(true) {
+                    if faults.is("side-shell-password-leaks") {
+                        shell.leaked.push_str(&typed);
                     }
-                    outcome
-                } else {
-                    paste(&mut shell.text, &mut false, &text, &COMMAND)
-                };
+                    // The planted `side-shell-paste-answers` presses Enter after a pasted password.
+                    if faults.is("side-shell-paste-answers") {
+                        typed.push('\r');
+                    }
+                    let _ = self.client.input(&side, typed.as_bytes());
+                }
                 self.paste_outcome(outcome, cx);
             }
             Key::Enter if plain && !chord.mods.shift => {
@@ -581,7 +593,8 @@ impl MainWindow {
                     shell.secret_held = false;
                     shell.look.secret = false;
                 } else {
-                    let line = std::mem::take(&mut shell.text);
+                    let line = shell.text.text();
+                    shell.text.set("");
                     // The planted `side-shell-runs-in-agent` types the line into the agent's terminal instead.
                     let target = if faults.is("side-shell-runs-in-agent") {
                         pane.to_owned()
@@ -606,23 +619,16 @@ impl MainWindow {
                     let _ = self.client.input(pane, b"\x03");
                 }
             }
+            _ if !secret => return,
             Key::Backspace => {
-                if secret {
-                    let _ = self.client.input(&side, b"\x7f");
-                    shell.leaked.pop();
-                } else {
-                    shell.text.pop();
-                }
+                let _ = self.client.input(&side, b"\x7f");
+                shell.leaked.pop();
             }
             _ => match event.keystroke.key_char.clone().filter(|_| plain) {
                 Some(text) => {
-                    if secret {
-                        let _ = self.client.input(&side, text.as_bytes());
-                        if faults.is("side-shell-password-leaks") {
-                            shell.leaked.push_str(&text);
-                        }
-                    } else {
-                        shell.text.push_str(&text);
+                    let _ = self.client.input(&side, text.as_bytes());
+                    if faults.is("side-shell-password-leaks") {
+                        shell.leaked.push_str(&text);
                     }
                 }
                 None => return,
@@ -969,6 +975,7 @@ impl MainWindow {
             record.landmark_absent("side-shell-bar", 0);
             record.landmark_absent("side-shell-secret", 0);
             record.landmark_absent("side-shell-secret-input", 0);
+            record.landmark_absent(LINE_LANDMARK, 0);
         }
         Some(column.into_any_element())
     }
@@ -1272,14 +1279,22 @@ impl MainWindow {
             boltty_state::blocks::home_short(&cwd, home.as_deref())
         };
         // During a password the field shows nothing (the planted `side-shell-password-leaks` shows what was typed).
-        let shown = if secret {
-            if faults.is("side-shell-password-leaks") {
-                shell.leaked.clone()
-            } else {
-                String::new()
-            }
+        let leaked = if faults.is("side-shell-password-leaks") {
+            shell.leaked.clone()
         } else {
-            shell.text.clone()
+            String::new()
+        };
+        let line = if secret {
+            div().child(leaked.clone()).into_any_element()
+        } else {
+            let look = text_field::Look {
+                landmark: recorded.then_some(LINE_LANDMARK),
+                placeholder: (!focused)
+                    .then(|| ("Run a command beside the agent".into(), colors.muted_foreground)),
+                ..text_field::Look::new("side-shell", super::SCREEN, None, colors, record)
+            }
+            .typed_with(Some(shell.focus.clone()));
+            shell.text.clone().into_line(look, Self::field_tell(cx, |_, _, _| ()))
         };
         let typer = cx.entity().downgrade();
         let pane = id.to_owned();
@@ -1303,17 +1318,13 @@ impl MainWindow {
             .text_color(paint(colors.foreground, 1.0))
             .overflow_hidden()
             .whitespace_nowrap()
-            .child(if shown.is_empty() && !secret && !focused {
-                div()
-                    .text_color(muted)
-                    .child("Run a command beside the agent")
-            } else {
-                div().child(shown.clone())
-            });
+            .child(line);
         if secret && recorded {
             field =
-                field.child(record.landmark_with_text("side-shell-secret-input", 0, shown.clone()));
+                field.child(record.landmark_with_text("side-shell-secret-input", 0, leaked));
+            record.landmark_absent(LINE_LANDMARK, 0);
         } else if recorded {
+            field = field.child(record.landmark(LINE_LANDMARK, 0));
             record.landmark_absent("side-shell-secret-input", 0);
         }
         let mut row = div()
@@ -1388,6 +1399,7 @@ impl MainWindow {
                 "side-shell-folded",
                 "side-shell-secret",
                 "side-shell-secret-input",
+                LINE_LANDMARK,
             ] {
                 record.landmark_absent(name, 0);
             }

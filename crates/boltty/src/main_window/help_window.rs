@@ -122,6 +122,7 @@ impl HelpWindow {
             ("help-window", 0),
             ("help-panel", 0),
             ("help-header", 0),
+            ("help-model", 0),
             ("help-composer", 0),
             ("ai-wait", 0),
             ("ai-cache-share", 0),

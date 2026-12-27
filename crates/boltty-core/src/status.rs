@@ -245,6 +245,8 @@ impl Engine {
             "started_from":started_from,
             // Sessions only their ids find (`session_names = "title_and_handle"`), which Settings counts.
             "without_handle":self.without_handle(),
+            // Why tabs and output are not saved for a restart, for the window's notice.
+            "saving_problem":self.saving_problem(),
             // Logging paused for lack of disk space (logs.rs).
             "log_paused":self.0.1.logs.get().is_some_and(crate::logs::Logs::paused),
             // The profile, and the ACP agents a switch to Light would end (profile.rs).

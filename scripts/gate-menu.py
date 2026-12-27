@@ -21,10 +21,12 @@ judged by what they do, not by how they are drawn.
 Interface fixed by this gate:
   Rows, top to bottom (the mockup): [Open link, Copy link] only over a link; Copy, Paste, Select all;
   [Copy command, Copy output, Run again] only over a finished command block; Find…, Compose, Split right,
-  Split below, Start an agent here…, Agent access, Classic mode; Reset terminal, Reset and clear; Close pane.
+  Split below, Start an agent here…, Agent access, Classic mode, Start this again after a restart; Reset terminal,
+  Reset and clear; Close pane.
   Post-AI mode leaves out Start an agent here… and Agent access.
   Keys: the menu opens with no row highlighted. Down highlights the next row, Up the previous one; from no
-  highlight, Down goes to the first row and Up to the last. Greyed rows (Copy with no selection) are skipped.
+  highlight, Down goes to the first row and Up to the last. Greyed rows (Copy with no selection,
+  Start this again after a restart at the shell's prompt) are skipped.
   Enter runs the highlighted row, Escape closes the menu.
   A plain right-click opens it unless the program has mouse reporting on; then the right-click goes to the program
   and Shift+right-click opens the menu. While a program has mouse reporting on, the pane's top bar says
@@ -35,8 +37,8 @@ Expected results, fixed before the work:
      it) and keeps the selection: PRIMARY stays "beta" and its highlight is unchanged. From the record: the opener
      is the pointer (a zero-size box within 1 px of it), the menu's top-left is 0 to 40 px right of and below it and
      the menu does not hold the pointer, and its rows are Copy, Paste, Select all, Find…, Compose, Split right,
-     Split below, Start an agent here…, Agent access, Classic mode, Reset terminal, Reset and clear, Close pane. That window's menu casts the
-     rulebook's floating shadow (0 12 32, black at 35 %), which reaches the "beta" row above it, so there the
+     Split below, Start an agent here…, Agent access, Classic mode, Start this again after a restart, Reset terminal,
+     Reset and clear, Close pane. That window's menu casts the rulebook's floating shadow (0 12 32, black at 35 %), which reaches the "beta" row above it, so there the
      highlight's fill must equal the earlier fill darkened by that shadow (scripts/floating/expected_floating.py's
      model, within its 3 grey levels) instead of being unchanged.
   K2 Escape closes it and the window is pixel-for-pixel as before the right-click.
@@ -111,7 +113,8 @@ Window.shot = _shot
 
 PANE = {}
 ROWS = ['Copy', 'Paste', 'Select all', 'Find…', 'Compose', 'Split right', 'Split below', 'Start an agent here…',
-        'Agent access', 'Classic mode', 'Reset terminal', 'Reset and clear', 'Close pane']
+        'Agent access', 'Classic mode', 'Start this again after a restart', 'Reset terminal', 'Reset and clear',
+        'Close pane']
 POST_AI_ROWS = [row for row in ROWS if row not in ('Start an agent here…', 'Agent access')]
 
 

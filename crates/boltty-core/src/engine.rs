@@ -21,6 +21,8 @@ mod events;
 #[path = "masking.rs"]
 mod masking;
 pub use masking::set_request_owner;
+#[path = "kept_output.rs"]
+mod kept_output;
 #[path = "shown_commands.rs"]
 mod shown_commands;
 #[path = "stored_secrets.rs"]
@@ -173,14 +175,14 @@ fn fields(v: &Value, allowed: &[&str]) -> Result<(), CoreError> {
 }
 
 struct ResultState {
-    safe: VecDeque<u8>,
+    safe: kept_output::KeptOutput,
     safe_total: u64,
     masker: Option<boltty_mask::Masker>,
     /// The planted fault `mask-twice`: a second masker the output goes through again after the first.
     second: Option<boltty_mask::Masker>,
     masking_failed: bool,
     finished_event: bool,
-    output: VecDeque<u8>,
+    output: kept_output::KeptOutput,
     total: u64,
     exited: bool,
     drained: bool,
@@ -226,13 +228,13 @@ impl Command {
         Ok(Self {
             id,
             state: Mutex::new(ResultState {
-                safe: VecDeque::new(),
+                safe: kept_output::KeptOutput::default(),
                 safe_total: 0,
                 masker: None,
                 second: None,
                 masking_failed: false,
                 finished_event: false,
-                output: VecDeque::new(),
+                output: kept_output::KeptOutput::default(),
                 total: 0,
                 exited: false,
                 drained: false,
@@ -256,9 +258,7 @@ impl Command {
     fn append_safe(&self, s: &mut ResultState, bytes: &[u8]) {
         let start = s.safe_total;
         s.safe_total += bytes.len() as u64;
-        s.safe.extend(bytes);
-        let excess = s.safe.len().saturating_sub(8 * 1024 * 1024);
-        s.safe.drain(..excess);
+        s.safe.add(bytes);
         // The logs keep what the masker passed (the planted `log-unmasked` gives them the output before it).
         if !crate::faults::log_unmasked()
             && let Some(logs) = self.safety.logs.get()
@@ -364,9 +364,7 @@ impl Command {
             self.mask(&mut s, bytes);
         }
         s.total += bytes.len() as u64;
-        s.output.extend(bytes);
-        let excess = s.output.len().saturating_sub(8 * 1024 * 1024);
-        s.output.drain(..excess);
+        s.output.add(bytes);
     }
     pub fn exited(&self, code: Option<i32>, signal: Option<i32>) {
         let mut s = self.state.lock().unwrap();
@@ -425,6 +423,8 @@ pub(crate) struct Tab {
     last_actor: Mutex<String>,
     /// The configured agent tool this terminal was opened for, named by the owner.
     agent_tool: Mutex<Option<String>>,
+    /// The line that runs here as last masked for the restore, which asks for it several times a second.
+    masked_line: Mutex<Option<masking::MaskedLine>>,
     /// The coding agent the owner started for this pane over the Agent Client Protocol.
     agent: Mutex<Option<Arc<agent_session::AgentSession>>>,
     /// The pane's AI help conversation, shared by Ask and the help panel.
@@ -476,6 +476,7 @@ impl Tab {
             shown_commands: Mutex::default(),
             last_actor: Mutex::new("you".into()),
             agent_tool: Mutex::new(None),
+            masked_line: Mutex::new(None),
             tool_armed: AtomicBool::new(false),
             agent: Mutex::new(None),
             ai: Mutex::new(ai_help::Conversation::default()),

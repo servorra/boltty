@@ -63,6 +63,7 @@ mod server_lane;
 mod settings;
 mod smooth_scroll;
 mod spelling;
+mod text_field;
 mod theme_card;
 // The controls and the window chrome use the rest of the table.
 mod omarchy_follow;

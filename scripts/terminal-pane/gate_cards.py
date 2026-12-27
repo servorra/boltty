@@ -505,6 +505,9 @@ def run_window(number, step, style):
 
 
 def main():
+    if ONLY and ONLY not in NAMES:
+        print(f"no such check: {ONLY}; the checks are {', '.join(NAMES)}", file=sys.stderr)
+        return 2
     steps = (
         ("K1", cards_drawn, "cards"),
         ("K2", plain_grid, "cards"),

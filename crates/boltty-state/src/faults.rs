@@ -11,6 +11,17 @@ pub(crate) fn planted(name: &str) -> bool {
         == Some(name)
 }
 
+/// Whether the gate planted the fault of this name for the one thing called `what`: `NAME:WHAT`.
+#[cfg(feature = "faults")]
+pub(crate) fn planted_for(name: &str, what: &str) -> bool {
+    planted(&format!("{name}:{what}"))
+}
+
+#[cfg(not(feature = "faults"))]
+pub(crate) fn planted_for(_name: &str, _what: &str) -> bool {
+    false
+}
+
 #[cfg(not(feature = "faults"))]
 pub(crate) fn planted(_name: &str) -> bool {
     false

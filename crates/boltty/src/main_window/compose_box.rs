@@ -17,12 +17,13 @@ use gpui::{
 use serde_json::{Value, json};
 
 use super::{MainWindow, SCREEN};
-use crate::control_record::RoundedSurface;
+use crate::control_record::{ControlRecord, RoundedSurface};
 use crate::{
     control_look::paint,
     controls::{Control, Group, Kind, interface_font},
     pane::{ComposeShown, FindShown, TerminalPane},
     settings::Page,
+    text_field::{Look, Tell},
     tokens as t,
 };
 
@@ -43,6 +44,14 @@ const FAINT_MATCH: f32 = 0.45;
 
 /// The landmark text holds at most this many characters of the draft.
 const LANDMARK_TEXT: usize = 4096;
+
+/// The landmark of the find field in the box that has the keyboard, with what the record says of a field.
+const FIND_LANDMARK: &str = "compose-find-input";
+
+/// The start of a frame: no box's find field is recorded yet.
+pub(super) fn find_unrecorded(record: &ControlRecord) {
+    record.landmark_absent(FIND_LANDMARK, 0);
+}
 
 impl MainWindow {
     /// Ctrl+Shift+Enter (Action::OpenCompose): opens, focuses or closes the box over the pane with the keyboard. An
@@ -236,7 +245,7 @@ impl MainWindow {
                 shown
                     .find
                     .as_ref()
-                    .map(|find| self.compose_find_field(find, shown.keyboard, window)),
+                    .map(|find| self.compose_find_field(find, &pane, shown.keyboard, window, cx)),
             )
             .child(self.kit.build(SCREEN, close, window, cx));
 
@@ -365,7 +374,7 @@ impl MainWindow {
         fields.insert(
             "find".into(),
             shown.find.as_ref().map_or(Value::Null, |find| {
-                json!({"query": find.query, "matches": find.matches, "current": find.current})
+                json!({"query": find.query.seen.text, "matches": find.matches, "current": find.current})
             }),
         );
         let scale = window.scale_factor();
@@ -465,34 +474,41 @@ impl MainWindow {
 
     /// The find field in the box's header (Ctrl+F): what it looks for, its caret while the box has the keyboard, and
     /// which match is current, as the pane's find bar says it.
-    fn compose_find_field(&self, find: &FindShown, keyboard: bool, window: &Window) -> AnyElement {
+    fn compose_find_field(
+        &self,
+        find: &FindShown,
+        pane: &gpui::Entity<TerminalPane>,
+        keyboard: bool,
+        window: &Window,
+        cx: &gpui::App,
+    ) -> AnyElement {
         let colors = &self.colors;
-        let count = match (find.query.is_empty(), find.matches) {
+        let count = match (find.query.seen.text.is_empty(), find.matches) {
             (true, _) => String::new(),
             (false, 0) => "No matches".to_owned(),
             (false, matches) => format!("{} of {matches}", find.current),
         };
-        let query = if find.query.is_empty() {
-            div()
-                .text_color(paint(colors.muted_foreground, 1.0))
-                .child("Find in the draft")
-        } else {
-            div()
-                .text_color(paint(colors.foreground, 1.0))
-                .child(find.query.clone())
+        // Typed in while the pane has the keyboard for its box; one box at a time has it, and is recorded.
+        let record = self.kit.record();
+        let focus = keyboard.then(|| pane.read(cx).focus_handle().clone());
+        let look = Look {
+            landmark: keyboard.then_some(FIND_LANDMARK),
+            caret: (t::hairline(window.scale_factor()), t::CARET_HEIGHT),
+            gap: t::SPACE_4,
+            placeholder: Some(("Find in the draft".into(), colors.muted_foreground)),
+            ..Look::new("compose-find", SCREEN, None, colors, record)
         }
-        .min_w_0()
-        .overflow_hidden()
-        .whitespace_nowrap()
-        .text_ellipsis();
-        let caret = keyboard.then(|| {
-            div()
-                .flex_none()
-                .w(px(t::hairline(window.scale_factor())))
-                .h(px(t::CARET_HEIGHT))
-                .bg(paint(colors.foreground, 1.0))
+        .typed_with(focus);
+        let told_pane = pane.downgrade();
+        let tell: Tell = Rc::new(move |told, window, cx| {
+            let _ = told_pane.update(cx, |pane, cx| {
+                // A press with any button in the field is one in its box, which has the keyboard then.
+                pane.compose_press(window, cx);
+                pane.compose_find_told(told, cx);
+            });
         });
-        let mut field = div()
+        let line = find.query.field.clone().into_line(look, tell);
+        div()
             .flex_none()
             .w(px(FIND_WIDTH))
             .h(px(t::COMPOSE_FIND_HEIGHT))
@@ -505,14 +521,15 @@ impl MainWindow {
                 if keyboard { colors.ring } else { colors.input },
                 1.0,
             ))
-            .rounded_surface(self.kit.record(), "compose-find", t::RADIUS_SMALL);
-        field = if find.query.is_empty() {
-            field.children(caret).child(query)
-        } else {
-            field.child(query).children(caret)
-        };
-        field
-            .child(div().flex_1())
+            .rounded_surface(record, "compose-find", t::RADIUS_SMALL)
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_w_0()
+                    .child(line)
+                    .children(keyboard.then(|| record.landmark(FIND_LANDMARK, 0))),
+            )
             .child(
                 div()
                     .flex_none()

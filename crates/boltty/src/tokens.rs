@@ -476,8 +476,13 @@ pub const SETTINGS_CONTROL_GAP: f32 = SPACE_24;
 pub const SETTINGS_CHANGED_DOT: f32 = 6.0;
 /// The AI help model editor's fields, wider than a Settings field so an endpoint fits (mockups/ai-help.html: 280).
 pub const AI_MODEL_FIELD_WIDTH: f32 = 280.0;
-/// The field of a command that names a pane's conversation: its example fits.
+/// The least width of the field of a command that names a pane's conversation, beside its button: its example fits.
 pub const SETTINGS_CONVERSATION_WIDTH: f32 = 240.0;
+/// A card of rows in Settings (an agent tool's): the line with its name, the column of its fields' labels, and the least
+/// width a field keeps beside its label before it goes under it.
+pub const SETTINGS_CARD_HEAD_HEIGHT: f32 = 40.0;
+pub const SETTINGS_CARD_LABEL_WIDTH: f32 = 170.0;
+pub const SETTINGS_CARD_FIELD_MIN_WIDTH: f32 = 200.0;
 /// Between a row's title and its description.
 pub const SETTINGS_TITLE_GAP: f32 = 3.0;
 /// A group's label: the room above it (after the previous group) and under it.
@@ -493,8 +498,8 @@ pub const SETTINGS_SCRIM_OPACITY: f32 = 0.45;
 /// small buttons inset by `SPACE_2`.
 pub const SWITCHER_FILL_OPACITY: f32 = 0.4;
 /// The selected segment is raised off that pill: in a dark theme the muted colour this share of the way to the
-/// foreground (lighter than the pill), in a light theme the card colour (the lightest surface). Its text is the
-/// foreground; the other segments' text is the muted foreground.
+/// foreground (lighter than the pill), in a light theme the lighter of the window's and the cards' colour with an edge
+/// in the border colour. Its text is the foreground; the other segments' text is the muted foreground.
 pub const SEGMENT_SELECTED_LIFT: f32 = 0.12;
 /// The dialog's corner: the window's own radius, as the dialog is a window of its own over the main one.
 pub const SETTINGS_PANEL_RADIUS: f32 = RADIUS_WINDOW;

@@ -291,14 +291,25 @@ pub fn fill(
     }
 }
 
-/// The selected segment's fill, raised off the switcher's pill (`SEGMENT_SELECTED_LIFT`): lighter than the pill in
-/// a dark theme, the card colour in a light one.
+/// How light a colour looks, from 0 to 255.
+fn lightness([red, green, blue, _]: Color) -> f32 {
+    0.2126 * f32::from(red) + 0.7152 * f32::from(green) + 0.0722 * f32::from(blue)
+}
+
+/// Whether the theme's window is light.
+fn is_light(colors: &Colors) -> bool {
+    lightness(colors.background) > 127.5
+}
+
+/// The selected segment's fill, raised off the switcher's pill (`SEGMENT_SELECTED_LIFT`) and lighter than it: in a
+/// light theme the lighter of the window's and the cards' colour.
 pub fn selected_segment(colors: &Colors) -> Color {
-    let [red, green, blue, _] = colors.background;
-    let light =
-        0.2126 * f32::from(red) + 0.7152 * f32::from(green) + 0.0722 * f32::from(blue) > 127.5;
-    if light {
-        colors.card
+    if is_light(colors) {
+        if lightness(colors.background) > lightness(colors.card) {
+            colors.background
+        } else {
+            colors.card
+        }
     } else {
         let lift = |from: u8, to: u8| {
             (f32::from(from) + t::SEGMENT_SELECTED_LIFT * (f32::from(to) - f32::from(from))).round()
@@ -314,6 +325,12 @@ pub fn selected_segment(colors: &Colors) -> Color {
     }
 }
 
+/// The selected segment's edge: in a light theme the border colour, since the lightest colour there is stands out from
+/// the pill by very little; none in a dark one, where the lift alone shows.
+pub fn selected_segment_edge(colors: &Colors) -> Option<Color> {
+    is_light(colors).then_some(colors.border)
+}
+
 /// The control's own one-pixel edge in a state, or none.
 pub fn border(kind: Kind, state: State, checked: Option<bool>, colors: &Colors) -> Option<Color> {
     if kind == Kind::ThemeCard {
@@ -322,6 +339,8 @@ pub fn border(kind: Kind, state: State, checked: Option<bool>, colors: &Colors) 
         Some(colors.ring)
     } else if kind == Kind::Tab && checked == Some(true) {
         Some(with_alpha(colors.foreground, t::ACTIVE_TAB_RING))
+    } else if kind == Kind::Segment && checked == Some(true) {
+        selected_segment_edge(colors)
     } else if matches!(
         kind.look(),
         Look::Outlined | Look::Field | Look::Switch | Look::Slider
@@ -528,6 +547,22 @@ mod tests {
             fill(Kind::Segment, State::Hover, false, Some(false), &colors),
             Some(accent)
         );
+    }
+
+    #[test]
+    fn a_selected_segment_is_lighter_than_its_pill_in_every_theme() {
+        for theme in boltty_state::themes::BUILTINS {
+            let colors = boltty_state::themes::builtin(theme.id).unwrap().colors;
+            let chosen = selected_segment(&colors);
+            for under in [colors.background, colors.card] {
+                let share = t::SWITCHER_FILL_OPACITY;
+                let pill = std::array::from_fn(|i| {
+                    (share * f32::from(colors.muted[i]) + (1.0 - share) * f32::from(under[i])).round() as u8
+                });
+                assert!(lightness(chosen) > lightness(pill), "{}: {chosen:?} on {pill:?}", theme.id);
+            }
+            assert_eq!(selected_segment_edge(&colors).is_some(), is_light(&colors), "{}", theme.id);
+        }
     }
 
     #[test]

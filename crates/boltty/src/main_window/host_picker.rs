@@ -15,7 +15,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use boltty_state::list_selection::ListKey;
+use boltty_state::{field_paste::RAW, line_field::LineField, list_selection::ListKey};
 use gpui::{
     AnyElement, Context, FontWeight, IntoElement, KeyDownEvent, ParentElement, Styled, Window, div,
     px,
@@ -26,6 +26,7 @@ use crate::{
     control_look::paint,
     controls::{Control, Group, Kind},
     popover::{Area, Opener, Placement},
+    text_field::{Look, TextField},
     tokens as t,
 };
 
@@ -48,7 +49,7 @@ const SPACE_OR_CONTROL: &str = "A host name cannot hold spaces or control charac
 /// What the open picker keeps: what was typed, and the hosts it offers.
 #[derive(Default)]
 pub(super) struct HostPicker {
-    typed: String,
+    typed: TextField,
     /// Recent hosts, newest first, with when each was last used (seconds since the epoch).
     recent: Vec<(String, u64)>,
     /// The ssh config's Host names, in the file's order.
@@ -231,7 +232,7 @@ impl MainWindow {
         let pane = self.focused_pane(window, cx);
         let patterns = self.kit.record().faults().is("picker-pattern-hosts");
         self.host_picker = HostPicker {
-            typed: String::new(),
+            typed: TextField::new(LineField::new(RAW)),
             recent: recent_file()
                 .map(|file| read_recent(&file))
                 .unwrap_or_default(),
@@ -261,13 +262,13 @@ impl MainWindow {
 
     fn host_rows(&self) -> Vec<Row> {
         let picker = &self.host_picker;
-        rows(&picker.typed, &picker.recent, &picker.config, now_seconds())
+        rows(&picker.typed.text(), &picker.recent, &picker.config, now_seconds())
     }
 
     /// Enter or a click on a row: a new window for the host. A refused name opens nothing (the planted fault
     /// `picker-passes-option` lets one through).
     fn pick_host(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let typed = self.host_picker.typed.clone();
+        let typed = self.host_picker.typed.text();
         let host = match self.host_rows().into_iter().nth(index) {
             Some(row) => row.host,
             None if self.kit.record().faults().is("picker-passes-option") && !typed.is_empty() => {
@@ -279,17 +280,17 @@ impl MainWindow {
         self.open_remote_window(&host, cx);
     }
 
-    /// A key while the picker holds the keyboard: the list's keys, Enter, typing, Backspace and Ctrl+V. True when
-    /// it was taken.
+    /// A key while the picker holds the keyboard: the list's keys, Enter, then the field's. True when it was
+    /// taken.
     fn host_picker_key(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let stroke = &event.keystroke;
-        if let Some(chord) = chord_of(stroke) {
-            match self.popover.list_key(chord) {
+        let field = self.host_picker.typed.clone();
+        if let Some(chord) = chord_of(&event.keystroke) {
+            match self.popover.list_key_under(chord, field.is_empty()) {
                 ListKey::Moved => {
                     cx.notify();
                     return true;
@@ -301,36 +302,24 @@ impl MainWindow {
                 ListKey::Ignored => {}
             }
         }
-        let modifiers = &stroke.modifiers;
-        if stroke.key == "enter" {
+        if event.keystroke.key == "enter" {
             // No row to pick (a refused name): nothing opens, unless a planted fault lets it through.
             self.pick_host(usize::MAX, window, cx);
             return true;
         }
-        let changed = if modifiers.control && stroke.key == "v" {
-            // Pasted as it is, control characters too, so the field can say why such a name is refused.
-            match cx.read_from_clipboard().and_then(|item| item.text()) {
-                Some(text) => {
-                    self.host_picker.typed.push_str(text.trim_end_matches('\n'));
-                    true
-                }
-                None => false,
-            }
-        } else if modifiers.control || modifiers.alt || modifiers.platform {
+        // A paste goes in as it is, control characters too, so the field can say why such a name is refused.
+        let Some(told) = field.key(event, cx) else {
             return false;
-        } else if stroke.key == "backspace" {
-            self.host_picker.typed.pop().is_some()
-        } else if let Some(text) = &stroke.key_char {
-            self.host_picker.typed.push_str(text);
-            true
-        } else {
-            false
         };
-        if changed {
-            self.popover.restart_list(self.host_rows().len());
-            cx.notify();
+        if self.field_told(told, cx) {
+            self.hosts_filtered();
         }
-        changed
+        true
+    }
+
+    /// After the name changed: the list is narrowed to it.
+    fn hosts_filtered(&mut self) {
+        self.popover.restart_list(self.host_rows().len());
     }
 
     /// The open picker, drawn in the window's popover.
@@ -342,15 +331,20 @@ impl MainWindow {
         let colors = self.colors.clone();
         let record = self.kit.record().clone();
         let found = self.host_rows();
-        let typed = self.host_picker.typed.clone();
+        let field = self.host_picker.typed.clone();
+        let typed = field.text();
         let selected = self.popover.selected_row();
         let hair = t::hairline(window.scale_factor());
         let muted = paint(colors.muted_foreground, 1.0);
-        let (text, ink) = if typed.is_empty() {
-            (PLACEHOLDER.to_owned(), colors.muted_foreground)
-        } else {
-            (shown(&typed), colors.foreground)
-        };
+        let look = Look {
+            text: t::TEXT_TITLE,
+            line: (t::TEXT_TITLE * std::f32::consts::GOLDEN_RATIO).round(),
+            caret: (t::CARET_WIDTH, t::PALETTE_CARET_HEIGHT),
+            placeholder: Some((PLACEHOLDER.into(), colors.muted_foreground)),
+            ..Look::new("host", SCREEN, None, &colors, &record)
+        }
+        .typed_with(self.popover.own_focus());
+        let tell = Self::field_tell(cx, |this, _, _| this.hosts_filtered());
         let line = div()
             .relative()
             .flex()
@@ -361,8 +355,7 @@ impl MainWindow {
             .border_b(px(hair))
             .border_color(paint(colors.border, 1.0))
             .text_size(px(t::TEXT_TITLE))
-            .text_color(paint(ink, 1.0))
-            .child(text)
+            .child(field.into_line(look, tell))
             .child(record.landmark_with_text("popover-input", 0, shown(&typed)));
         let mut list = div().flex().flex_col().p(px(t::POPOVER_PADDING));
         match refusal(&typed) {

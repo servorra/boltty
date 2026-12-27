@@ -15,10 +15,10 @@ use serde_json::{Map, json};
 
 use super::{MainWindow, chord_of, side_tabs::escape};
 use crate::{
-    control_look::paint,
     controls::{Control, Group, Kind},
     icons::Icon,
     popover::{Opener, Placement},
+    text_field::{Look, TextField},
     tokens as t,
 };
 
@@ -43,12 +43,10 @@ const TOO_NARROW: &str = "Side tabs are too narrow to rename here; widen them.";
 /// A rename in progress.
 struct Open {
     tab: TabRef,
-    /// The field's text, as typed (the record and the field draw it escaped).
-    text: String,
+    /// The name's field.
+    text: TextField,
     /// What the title read when the field opened: saving the same text saves nothing, so the tab keeps updating.
     original: String,
-    /// All of the text is selected: the next key replaces it.
-    selected: bool,
     /// The field has had the keyboard once; losing it afterwards ends the rename.
     settled: bool,
 }
@@ -125,8 +123,7 @@ impl MainWindow {
             Some(open) => {
                 1u8.hash(hasher);
                 self.tab_of(&open.tab).hash(hasher);
-                open.text.hash(hasher);
-                open.selected.hash(hasher);
+                open.text.seen().hash(hasher);
                 open.settled.hash(hasher);
             }
             None => 0u8.hash(hasher),
@@ -147,8 +144,7 @@ impl MainWindow {
         match &self.rename.open {
             Some(open) if self.tab_of(&open.tab) == Some(index) => {
                 1u8.hash(hasher);
-                open.text.hash(hasher);
-                open.selected.hash(hasher);
+                open.text.seen().hash(hasher);
                 open.settled.hash(hasher);
             }
             _ => 0u8.hash(hasher),
@@ -161,8 +157,7 @@ impl MainWindow {
         let open = self.rename.open.as_ref().map(|open| {
             (
                 self.tab_of(&open.tab),
-                &open.text,
-                open.selected,
+                open.text.seen(),
                 open.settled,
             )
         });
@@ -259,11 +254,13 @@ impl MainWindow {
             self.scroll_side_to_tab(tab, window);
         }
         let title = self.tab_title(tab);
+        let text = TextField::default();
+        text.set(&title);
+        text.select_all();
         self.rename.open = Some(Open {
             tab: held,
-            text: title.clone(),
+            text,
             original: title,
-            selected: true,
             settled: false,
         });
         window.focus(&self.rename.field, cx);
@@ -282,10 +279,10 @@ impl MainWindow {
             return;
         };
         if save
-            && open.text != open.original
+            && open.text.text() != open.original
             && let Some(tab) = self.tab_of(&open.tab)
         {
-            self.set_tab_name(tab, Some(open.text), window, cx);
+            self.set_tab_name(tab, Some(open.text.text()), window, cx);
         }
         if give_back {
             self.focus_active_pane(window, cx);
@@ -347,7 +344,6 @@ impl MainWindow {
             return false;
         }
         let faulty = self.kit.record().faults().field_keys_to_pane();
-        let typed = keystroke.key_char.clone().filter(|text| !text.is_empty());
         match keystroke.key.as_str() {
             "enter" => {
                 self.finish_rename(true, true, window, cx);
@@ -357,33 +353,14 @@ impl MainWindow {
                 self.finish_rename(false, true, window, cx);
                 return true;
             }
-            "backspace" | "delete" if !modifiers.control => {
-                if let Some(open) = self.rename.open.as_mut() {
-                    if open.selected {
-                        open.text.clear();
-                        open.selected = false;
-                    } else {
-                        open.text.pop();
-                    }
+            "tab" => return true,
+            // A key that is not the field's does nothing; Stop agents and the like are handled before this.
+            _ => {
+                let field = self.rename.open.as_ref().map(|open| open.text.clone());
+                if let Some(told) = field.and_then(|field| field.key(event, cx)) {
+                    self.field_told(told, cx);
                 }
             }
-            "a" if modifiers.control && !modifiers.alt => {
-                if let Some(open) = self.rename.open.as_mut() {
-                    open.selected = true;
-                }
-            }
-            "v" if modifiers.control && !modifiers.alt => {
-                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                    self.type_in_field(&text);
-                }
-            }
-            _ if modifiers.control || modifiers.alt || modifiers.platform => {
-                // Another chord does nothing in the field; Stop agents and the like are handled before this.
-            }
-            _ => match typed {
-                Some(text) if keystroke.key != "tab" => self.type_in_field(&text),
-                _ => return true,
-            },
         }
         if faulty
             && let Some(text) = event.keystroke.key_char.as_deref()
@@ -393,17 +370,6 @@ impl MainWindow {
         }
         cx.notify();
         true
-    }
-
-    /// Types `text` into the field: it replaces a selection, else follows the text.
-    fn type_in_field(&mut self, text: &str) {
-        if let Some(open) = self.rename.open.as_mut() {
-            if open.selected {
-                open.text.clear();
-                open.selected = false;
-            }
-            open.text.push_str(text);
-        }
     }
 
     /// A press released on tab `tab`'s title at `at`, the `count`-th of a quick series: a second one on the same tab
@@ -432,43 +398,29 @@ impl MainWindow {
     pub(super) fn rename_field(&self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let open = self.rename.open.as_ref()?;
         let colors = &self.colors;
-        let shown = escape(&open.text);
-        let typing = self.rename.field.is_focused(window);
-        let caret = typing.then(|| {
-            div()
-                .flex_none()
-                .w(px(t::hairline(window.scale_factor())))
-                .h(px(t::CARET_HEIGHT))
-                .bg(paint(colors.foreground, 1.0))
-        });
-        let mut text = div()
-            .min_w_0()
-            .overflow_hidden()
-            .whitespace_nowrap()
-            .text_ellipsis()
-            .text_color(paint(colors.foreground, 1.0))
-            .child(shown.clone());
-        if open.selected {
-            text = text.bg(paint(colors.muted, 1.0));
+        let record = self.kit.record();
+        let look = Look {
+            selected: colors.muted,
+            caret: (t::hairline(window.scale_factor()), t::CARET_HEIGHT),
+            ..Look::new("rename", super::SCREEN, Some(FIELD_ID), colors, record)
         }
+        .typed_with(Some(self.rename.field.clone()));
         let mut fields = Map::new();
-        fields.insert("text".into(), json!(shown));
-        fields.insert("selected".into(), json!(open.selected));
-        let line = div()
-            .relative()
-            .flex()
-            .items_center()
-            .w_full()
-            .text_size(px(t::TEXT_UI))
-            .child(text)
-            .children(caret)
-            .child(self.kit.record().landmark_with_fields("tab-rename-field", 0, fields));
+        fields.insert("text".into(), json!(escape(&open.text.text())));
+        fields.insert("selected".into(), json!(open.text.all_selected()));
         let field = Control::new(Kind::Field, FIELD_ID, "Tab name")
             .focus(self.rename.field.clone())
             .height(t::SIDE_FILTER_HEIGHT)
-            .width(width)
-            .field_text(shown)
-            .content(line);
+            .width(width);
+        let tell = Self::field_tell(cx, |_, _, _| ());
+        let field = open.text.clone().into_control_with(field, look, tell, |line| {
+            div()
+                .relative()
+                .w_full()
+                .child(line)
+                .child(record.landmark_with_fields("tab-rename-field", 0, fields))
+                .into_any_element()
+        });
         let built = self.kit.build(super::SCREEN, field, window, cx);
         // A press on the field is the field's: it must not also press the tab around it, whose click on a release
         // anywhere over the tab would select it and end the rename. The planted fault `rename-ends-on-drag-out` lets

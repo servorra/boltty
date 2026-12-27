@@ -40,13 +40,13 @@ Marc's decisions of 2026-11-25:
      new_window_panes, with <new_window_panes>2</new_window_panes> and with the bad value 7, have 1, 2 and 1 panes
      (the owner API's workspace) 2 s after they draw.
   N8 idle-not-needs-you (Y32). An idle full-screen program is not "needs you"; a bell is. Side tabs on (tab_style
-     vertical). `nvim -u NONE -n` run in the pane: from the moment its empty buffer ("~" rows) shows, for 5 s, the
-     first side-tab-row's `state` is never "waiting" (the row's "needs you"). Then, nvim left, `sleep 1; printf
+     vertical). A stand-in for an editor runs in the pane (the alternate screen, the terminal raw, "~" rows, then a
+     read that waits for a key): from the moment its rows show, for 5 s, the first side-tab-row's `state` is never
+     "waiting" (the row's "needs you"). Then, the stand-in left with q, `sleep 1; printf
      '\\a'; sleep 20`: within 6 s that state is "waiting".
-  N9 config-error-fix (Y33). A configuration error says how to fix it. Two plain starts as in N6, each folder made
-     group-writable (mode 0775): (a) XDG_RUNTIME_DIR: the window exits non-zero and what it prints holds the folder's
-     full path and "chmod go-w <that path>"; (b) $XDG_CONFIG_HOME/boltty (the saved layout's folder): within 15 s the
-     window's output, or the text of a "notice" or "error-banner" landmark, holds "chmod go-w <that path>".
+  N9 config-error-fix (Y33). A configuration error says how to fix it. A plain start as in N6 with XDG_RUNTIME_DIR made
+     group-writable (mode 0775): the window exits non-zero and what it prints holds the folder's full path and "chmod
+     go-w <that path>". The settings folder is N17's.
   N10 palette-shortcuts (Y34). The palette lists every action with a shortcut. Ctrl+Shift+P, nothing typed, the list
      walked with Down to its end: its palette-row controls (group palette-rows) include "Find" with `keys`
      "Ctrl+Shift+F", "Open file" "Ctrl+Shift+O", "Next session" "Ctrl+Tab" and "Start an agent" "Ctrl+Shift+G" (the
@@ -128,6 +128,17 @@ The input's chips when they do not fit (the design rulebook: a fact chip is neve
      (a)'s line while the window is open: the notice comes up once, within 5 s, and names scrollback_lines. A fourth
      window, with a setting Boltty does not know, is the control: its notice is seen once.
 
+Boltty's folders that others can write to (plain starts as in N6; the settings hold tab_style vertical):
+  N17 settings-folder-open. $XDG_CONFIG_HOME/boltty with mode 0777, and with mode 0775 and a group that has other
+     members: within 15 s the text of the window's "notice" landmark holds "chmod go-w <that path>", once in 25 s,
+     and the settings stay in use (a side-tab-row is drawn). With mode 0775 and the user's own private group (their
+     primary group, no other member, nobody else's primary group), as a umask of 002 makes it: the settings are in
+     use and for 15 s neither the notice nor the output holds "chmod". The same for the file config.xml in it, the
+     folder 0700: mode 0666 gives "chmod go-w <the file's path>", 0664 with the private group nothing.
+  N18 state-folder-open. $XDG_STATE_HOME/boltty with mode 0777: within 15 s the text of the window's "notice"
+     landmark holds "chmod go-w <that path>", and the window is open and draws (sessions/gate_restore.py V18 checks
+     what becomes of the saved tabs). With mode 0775 and the user's private group nothing says "chmod" for 15 s.
+
 Prints one "PASS Nn name" or "FAIL Nn name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults
 (a boltty built with the control-faults feature, see control_record.rs), each failing its check:
   chips-overflow N1, sticky-wrong-block N2, meta-overflow N3, settings-moves N4, middle-click-dead N5,
@@ -135,12 +146,15 @@ Prints one "PASS Nn name" or "FAIL Nn name: why" line per check, then PASS (exit
   shell-cleanup-ignores-use N11, program-notice-ignored N12, program-notice-markup N12 (h: the body goes out as it came),
   missing-font-kept N13 (no sentence, and the system's
   fallback face instead of JetBrains Mono), shell-dir-any-program N14 (the scripts folder installed for any one-word
-  argv), chips-stub N15 (the fact chips shrink together into stubs).
+  argv), chips-stub N15 (the fact chips shrink together into stubs), open-settings-folder-unsaid N17,
+  private-group-said N17 N18, open-state-folder-unsaid N18.
 """
 
 import fcntl
+import grp
 import json
 import os
+import pwd
 import re
 import shutil
 import signal
@@ -254,6 +268,8 @@ NAMES = {
     "N14": "shell-folder-only-shells",
     "N15": "chips-give-way",
     "N16": "bad-setting-said",
+    "N17": "settings-folder-open",
+    "N18": "state-folder-open",
 }
 
 results = {}
@@ -639,19 +655,34 @@ def first_row_state(win):
     return line.get("state") if line else None
 
 
+# A full-screen program that waits for a key, as an editor with an empty buffer does; q leaves it.
+IDLE_PROGRAM = """import sys, termios, tty
+before = termios.tcgetattr(0)
+tty.setraw(0)
+sys.stdout.write("\\x1b[?1049h\\x1b[H" + "\\r\\n".join("~" * 5) + "\\x1b[H")
+sys.stdout.flush()
+while sys.stdin.buffer.raw.read(1) != b"q":
+    pass
+termios.tcsetattr(0, termios.TCSADRAIN, before)
+sys.stdout.write("\\x1b[?1049l")
+"""
+
+
 def idle_not_needs_you(win):
     pane = shell_ready(win)
-    to_shell(win, pane, b"nvim -u NONE -n\r")
+    program = win.work / "idle_program.py"
+    program.write_text(IDLE_PROGRAM, encoding="utf-8")
+    to_shell(win, pane, f"/usr/bin/python3 {program}\r".encode())
     if not wait_for(lambda: "~" in [row.strip() for row in view(win, pane)], 10):
-        check("N8", False, "nvim's empty buffer did not show")
+        check("N8", False, "the idle full-screen program did not show its rows")
         return
     states = []
     end = time.monotonic() + IDLE_SECONDS
     while time.monotonic() < end:
         states.append(first_row_state(win))
         time.sleep(0.5)
-    to_shell(win, pane, b"\x1b:q!\r")
-    until(lambda: cursor_row_text(win, pane) == "", "nvim exits", 10)
+    to_shell(win, pane, b"q")
+    until(lambda: cursor_row_text(win, pane) == "", "the idle program exits", 10)
     time.sleep(SETTLE_SECONDS)
     to_shell(win, pane, b"sleep 1; printf '\\a'; sleep 20\r")
     rang = wait_for(lambda: first_row_state(win) == "waiting", BELL_SECONDS)
@@ -659,7 +690,8 @@ def idle_not_needs_you(win):
     problems = []
     if "waiting" in states:
         problems.append(
-            f"idle nvim showed as needs you (states over {IDLE_SECONDS:g} s: {sorted(set(map(str, states)))})"
+            f"an idle full-screen program showed as needs you (states over {IDLE_SECONDS:g} s: "
+            f"{sorted(set(map(str, states)))})"
         )
     if not rang:
         problems.append(
@@ -759,18 +791,6 @@ def config_error_fix():
     if code in (None, 0) or not found:
         problems.append(
             f"a group-writable runtime folder: the window should exit non-zero saying {text!r} "
-            f"(exit {code}, it says {said[-160:]!r})"
-        )
-    code, said, found, text = plain_start(
-        0o700,
-        0o775,
-        error_watch(
-            lambda work: f"chmod go-w {work / 'config/boltty'}", CONFIG_ERROR_SECONDS
-        ),
-    )
-    if not found:
-        problems.append(
-            f"a group-writable config folder: the window should say {text!r} within {CONFIG_ERROR_SECONDS:g} s "
             f"(exit {code}, it says {said[-160:]!r})"
         )
     check("N9", not problems, "; ".join(problems))
@@ -1263,10 +1283,10 @@ def chips_give_way(win):
         check("N15", False, "; ".join([*problems, f"at {CHIP_WINDOW} px the chips are {states}, want all full"]))
         return
     full = [width for _, width in states]
-    access = main_control(win, "switch", "Agent access")
+    last = main_control(win, "switch", "Classic")
     shell_segment = main_control(win, "segment", "Shell")
-    # The access chip ends 8 px right of its switch; the switch's tray starts 2 px left of its first segment.
-    free = (shell_segment["box"][0] - 2) - (access["box"][0] + access["box"][2] + 8) - 2 * CHIP_GAP
+    # The pane's last switch, Classic, ends the chips' side; the segments' tray starts 2 px left of the first one.
+    free = (shell_segment["box"][0] - 2) - (last["box"][0] + last["box"][2]) - 2 * CHIP_GAP
     wide_room = sum(full) + 2 * CHIP_GAP + free
     f, b, s = full
     steps = {
@@ -1510,6 +1530,136 @@ def bad_setting_said():
     check("N16", not problems, "; ".join(problems))
 
 
+# ---------------------------------------------------------------- N17, N18: folders others can write to
+
+
+def shared_group():
+    """A group of this user's that has another member, so a folder may be given to it; None without one."""
+    me = pwd.getpwuid(os.getuid()).pw_name
+    for gid in os.getgroups():
+        try:
+            members = grp.getgrgid(gid).gr_mem
+        except KeyError:
+            continue
+        if gid != pwd.getpwuid(os.getuid()).pw_gid and set(members) - {me}:
+            return gid
+    return None
+
+
+def private_group():
+    """This user's primary group when nobody else is in it, else None."""
+    user = pwd.getpwuid(os.getuid())
+    others = [entry.pw_name for entry in pwd.getpwall() if entry.pw_gid == user.pw_gid and entry.pw_uid != user.pw_uid]
+    others += [name for name in grp.getgrgid(user.pw_gid).gr_mem if name != user.pw_name]
+    return None if others else user.pw_gid
+
+
+def open_path(name, mode, group):
+    """A `prepare` for plain_start: the settings written, then <work>/`name` given to `group` with `mode`."""
+
+    def prepare(work):
+        settings = work / "config/boltty/config.xml"
+        settings.write_text(
+            '<?xml version="1.0"?>\n<boltty version="1">\n  <tab_style>vertical</tab_style>\n</boltty>\n',
+            encoding="utf-8",
+        )
+        settings.chmod(0o600)
+        path = work / name
+        if path != settings:
+            path.mkdir(mode=0o700, parents=True, exist_ok=True)
+        # The work folder may hand its own group down, so each case sets the one it is about.
+        os.chown(path, -1, group)
+        path.chmod(mode)
+
+    return prepare
+
+
+def folder_watch(name, seconds):
+    """A watch for plain_start: up to CONFIG_ERROR_SECONDS for the notice's chmod line, then until `seconds` after
+    the start; returns (how often the notice began to hold it, every text that says "chmod", whether a side tab was
+    drawn, whether the window is still open)."""
+
+    def watch(work, window, said, record):
+        wanted = f"chmod go-w {work / name}"
+
+        def lines(landmark):
+            found = []
+            for line in record.read_text(errors="replace").splitlines() if record.exists() else []:
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue  # the line being written now
+                if entry.get("record") == "landmark" and entry.get("name") == landmark and any(entry.get("box") or [0]):
+                    found.append(entry)
+            return found
+
+        def texts():
+            return [str(entry.get("text") or "") for entry in lines("notice")]
+
+        end = time.monotonic() + seconds
+        in_time = wait_for(
+            lambda: any(wanted in text for text in texts()) or window.poll() is not None, CONFIG_ERROR_SECONDS
+        )
+        while time.monotonic() < end and window.poll() is None:
+            time.sleep(0.5)
+        holds = [wanted in text for text in texts()]
+        times = sum(now and not was for was, now in zip([False, *holds], holds, strict=False))
+        chmod = [text for text in [*texts(), said.read_text(errors="replace")] if "chmod" in text]
+        return times if in_time else 0, chmod, bool(lines("side-tab-row")), window.poll() is None
+
+    return watch
+
+
+def settings_folder_open():
+    problems = []
+    shared, private = shared_group(), private_group()
+    if shared is None:
+        problems.append("not tried: this user has no group with another member")
+    if private is None:
+        problems.append("not tried: this user's primary group is not private")
+    cases = (
+        ("folder 0777", "config/boltty", 0o777, os.getgid(), True),
+        ("folder 0775 with a shared group", "config/boltty", 0o775, shared, True),
+        ("folder 0775 with the user's private group", "config/boltty", 0o775, private, False),
+        ("file 0666", "config/boltty/config.xml", 0o666, os.getgid(), True),
+        ("file 0664 with the user's private group", "config/boltty/config.xml", 0o664, private, False),
+    )
+    for label, name, mode, group, told in cases:
+        if group is None:
+            continue
+        times, chmod, vertical, is_open = plain_start(
+            0o700, 0o700, folder_watch(name, 25 if told else 15), open_path(name, mode, group)
+        )
+        if told and times != 1:
+            problems.append(f"{label}: the notice gave the chmod line {times} times, want once (said: {chmod[-1:]})")
+        if not told and chmod:
+            problems.append(f"{label}: want nothing said, got {chmod[-1][-200:]!r}")
+        if not (vertical and is_open):
+            problems.append(f"{label}: the settings are not in use (side tabs {vertical}, window open {is_open})")
+    check("N17", not problems, "; ".join(problems))
+
+
+def state_folder_open():
+    times, chmod, vertical, is_open = plain_start(
+        0o700, 0o700, folder_watch("state/boltty", 15), open_path("state/boltty", 0o777, os.getgid())
+    )
+    problems = []
+    if not times:
+        problems.append(f"the notice did not give the chmod line in {CONFIG_ERROR_SECONDS:g} s (said: {chmod[-1:]})")
+    if not (vertical and is_open):
+        problems.append(f"side tabs {vertical}, window open {is_open}, want both")
+    private = private_group()
+    if private is None:
+        problems.append("not tried: this user's primary group is not private")
+    else:
+        _, chmod, _, is_open = plain_start(
+            0o700, 0o700, folder_watch("state/boltty", 15), open_path("state/boltty", 0o775, private)
+        )
+        if chmod or not is_open:
+            problems.append(f"0775 with the user's private group: window open {is_open}, said {chmod[-1:]}, want nothing")
+    check("N18", not problems, "; ".join(problems))
+
+
 class ShellServer:
     """A private session server with no window, for N14: its own HOME and XDG folders, its runtime folder `run`
     (mode 700) holding an unused older scripts folder, and an owner connection."""
@@ -1655,6 +1805,9 @@ def shell_folder_only_shells():
 
 
 def main():
+    if ONLY and ONLY not in NAMES:
+        print(f"no such check: {ONLY}; the checks are {', '.join(NAMES)}", file=sys.stderr)
+        return 2
     side_tabs = config_writer(extra="  <tab_style>vertical</tab_style>\n")
     windows = {
         "N1": (chips_fit, None),
@@ -1696,6 +1849,10 @@ def main():
             check("N13", False, f"stopped: {error!r}")
     if not ONLY or ONLY == "N16":
         bad_setting_said()
+    if not ONLY or ONLY == "N17":
+        settings_folder_open()
+    if not ONLY or ONLY == "N18":
+        state_folder_open()
     if not ONLY or ONLY == "N12":
         try:
             program_notices()

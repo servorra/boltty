@@ -120,6 +120,9 @@ def e6_values(corpora, work):
 
 
 def run_all():
+    if ONLY and ONLY not in CHECKS:
+        print(f"no such check: {ONLY}; the checks are {', '.join(CHECKS)}", file=sys.stderr)
+        return 2
     if FAULT and FAULT not in FAULTS:
         print(f"FAIL: unknown fault {FAULT!r}; the faults are {', '.join(FAULTS)}")
         return 1

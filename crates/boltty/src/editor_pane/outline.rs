@@ -2,7 +2,6 @@
 //! menu, Go to symbol. Both come from the file's Tree-sitter symbols (`boltty_syntax::Symbol`); a file without a tree
 //! has neither.
 
-use boltty_state::field_paste::{LINE, paste};
 use gpui::{
     AnyElement, Context, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
     ParentElement, Styled, Window, div, px,
@@ -11,10 +10,10 @@ use serde_json::{Value, json};
 
 use super::{EditorView, SCREEN, escaped, shown_path};
 use crate::{
-    clipboard_text::pasted_by,
     control_look::paint,
     controls::{Control, Kind},
     grid_element::colour,
+    text_field::{Look, TextField},
     tokens as t,
 };
 
@@ -22,6 +21,8 @@ use crate::{
 const CRUMB_IDS: u32 = 27_000;
 /// The outline menu's filter field and rows: 2,000 per pane from here.
 const OUTLINE_IDS: u32 = 30_000;
+/// The filter's name, which stands in it while it is empty.
+const FILTER: &str = "Filter symbols";
 /// The line under the menu's rows.
 const OUTLINE_FOOTER: &str = "Ctrl+Shift+. opens this from the keyboard";
 /// The most rows the menu draws.
@@ -29,7 +30,7 @@ const OUTLINE_ROWS: usize = 1_999;
 
 /// The open outline menu: what is typed and the chosen symbol (an index into the tab's symbols).
 pub(super) struct OutlineMenu {
-    filter: String,
+    filter: TextField,
     chosen: usize,
     pub(super) focus: FocusHandle,
 }
@@ -115,7 +116,7 @@ impl EditorView {
         let chosen = chosen.or_else(|| self.crumb_symbols().last().copied()).unwrap_or(0);
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        self.outline = Some(OutlineMenu { filter: String::new(), chosen, focus });
+        self.outline = Some(OutlineMenu { filter: TextField::default(), chosen, focus });
         cx.notify();
     }
 
@@ -130,7 +131,8 @@ impl EditorView {
     fn outline_rows(&self) -> Vec<usize> {
         let Some(menu) = &self.outline else { return Vec::new() };
         let keep_case = self.faults.is("outline-filter-case");
-        let wanted = if keep_case { menu.filter.clone() } else { menu.filter.to_lowercase() };
+        let filter = menu.filter.text();
+        let wanted = if keep_case { filter } else { filter.to_lowercase() };
         self.tab()
             .symbols
             .iter()
@@ -150,15 +152,12 @@ impl EditorView {
         let m = &keystroke.modifiers;
         let rows = self.outline_rows();
         let Some(menu) = self.outline.as_mut() else { return };
-        if let Some(text) = pasted_by(keystroke, cx) {
-            self.notice = paste(&mut menu.filter, &mut false, &text, &LINE).err();
-            self.chosen_to_first();
-            cx.stop_propagation();
-            cx.notify();
-            return;
-        }
         let at = rows.iter().position(|&i| i == menu.chosen);
+        // The list's ends: while the field holds text only with Ctrl.
+        let ends = !m.alt && !m.shift && !m.platform && (m.control || menu.filter.is_empty());
         match (m.control || m.alt, keystroke.key.as_str()) {
+            (_, "home") if ends => menu.chosen = rows.first().copied().unwrap_or(menu.chosen),
+            (_, "end") if ends => menu.chosen = rows.last().copied().unwrap_or(menu.chosen),
             (false, "escape") => self.close_outline(window, cx),
             (false, "enter") => {
                 let chosen = at.map(|_| menu.chosen).or_else(|| rows.first().copied());
@@ -177,17 +176,15 @@ impl EditorView {
                 None if !rows.is_empty() => menu.chosen = rows[0],
                 _ => {}
             },
-            (false, "backspace") => {
-                menu.filter.pop();
-                self.chosen_to_first();
-            }
-            (false, _) => {
-                if let Some(typed) = keystroke.key_char.as_deref().filter(|t| !t.chars().any(char::is_control)) {
-                    menu.filter.push_str(typed);
-                    self.chosen_to_first();
+            (chord, _) => match menu.filter.clone().key(event, cx) {
+                Some(told) => {
+                    if self.field_told(told, cx) {
+                        self.chosen_to_first();
+                    }
                 }
-            }
-            _ => return,
+                None if chord => return,
+                None => {}
+            },
         }
         cx.stop_propagation();
         cx.notify();
@@ -226,13 +223,13 @@ impl EditorView {
         let rows = self.outline_rows();
         let colours = self.syntax;
         let base = OUTLINE_IDS + 2_000 * self.slot;
-        let mut field = Control::new(Kind::Field, base, "Filter symbols")
-            .height(t::OUTLINE_ROW_HEIGHT)
-            .field_text(filter.clone())
-            .focus(focus.clone());
-        if !filter.is_empty() {
-            field = field.content(div().text_color(paint(self.colors.foreground, 1.0)).child(escaped(&filter)));
+        let look = Look {
+            placeholder: Some((FILTER.into(), self.colors.muted_foreground)),
+            ..Look::new("ed-outline", SCREEN, Some(base), &self.colors, record)
         }
+        .typed_with(Some(focus.clone()));
+        let field = Control::new(Kind::Field, base, FILTER).height(t::OUTLINE_ROW_HEIGHT).focus(focus.clone());
+        let field = filter.clone().into_control(field, look, Self::field_tell(cx, Self::chosen_to_first));
         let mut list = div().flex().flex_col();
         let mut record_rows: Vec<Value> = Vec::new();
         let mut chosen_at = Value::Null;
@@ -292,7 +289,7 @@ impl EditorView {
         let mut fields = serde_json::Map::new();
         fields.insert("rows".into(), Value::from(record_rows));
         fields.insert("chosen".into(), chosen_at);
-        fields.insert("filter".into(), json!(filter));
+        fields.insert("filter".into(), json!(filter.text()));
         fields.insert("footer".into(), json!(OUTLINE_FOOTER));
         let keys = cx.entity();
         Some(

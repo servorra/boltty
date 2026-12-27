@@ -11,6 +11,12 @@ pub(super) struct Policy {
     /// Set while stored secrets are still unknown (stored_secrets.rs): every strict call fails then.
     held: Mutex<Option<Held>>,
 }
+/// A line with its strict mask, and how many literals were known when it was masked.
+pub(super) struct MaskedLine {
+    line: String,
+    literals: usize,
+    masked: String,
+}
 /// The policy waits for stored secrets.
 #[derive(Clone, Copy)]
 struct Held {
@@ -201,6 +207,22 @@ impl Policy {
     pub fn text(&self, text: &str, complete: bool) -> Result<String, CoreError> {
         Ok(String::from_utf8_lossy(&self.bytes(text.as_bytes(), complete)?).into_owned())
     }
+    /// As [`Policy::text`] for a whole line that is asked for again and again: `last` has the answer while the line is the
+    /// same and no secret became known since. Literals are only ever added, so their number tells.
+    pub(super) fn line(&self, line: &str, last: &mut Option<MaskedLine>) -> Result<String, CoreError> {
+        self.ready()?;
+        // Counted before the masking: one added meanwhile makes the next call mask again.
+        let literals = self.extra.lock().unwrap().len();
+        if let Some(last) = last.as_ref()
+            && last.line == line
+            && (last.literals == literals || crate::faults::planted("masked-line-kept"))
+        {
+            return Ok(last.masked.clone());
+        }
+        let masked = self.text(line, true)?;
+        *last = Some(MaskedLine { line: line.to_owned(), literals, masked: masked.clone() });
+        Ok(masked)
+    }
     /// Strict screen/history/search context, masked before pagination or selection.
     pub fn terminal_lines(&self, terminal: &crate::terminal::Terminal) -> Result<Vec<String>, CoreError> {
         self.terminal_lines_mode(terminal, false)
@@ -332,6 +354,24 @@ mod tests {
         known.feed("bash", generated.as_bytes());
         assert!(policy.display_lines(&known).unwrap()[0].trim_end() == "*".repeat(64));
         assert!(policy.terminal_lines(&known).unwrap()[0].trim_end() == "*".repeat(64));
+    }
+
+    #[test]
+    fn a_kept_line_is_masked_again_when_a_secret_becomes_known() {
+        let policy = Policy { environment: Vec::new(), invalid_environment: false, extra: Mutex::new(Vec::new()), held: Mutex::new(None) };
+        let secret = format!("de{}", "3".repeat(30));
+        let line = format!("login {secret} now");
+        let mut last = None;
+        assert_eq!(policy.line(&line, &mut last).unwrap(), line);
+        assert_eq!(policy.line(&line, &mut last).unwrap(), line);
+        policy.add_literal("A_KEY", &secret).unwrap();
+        let hidden = format!("login {} now", "*".repeat(32));
+        assert_eq!(policy.line(&line, &mut last).unwrap(), hidden);
+        assert_eq!(policy.line(&line, &mut last).unwrap(), hidden);
+        assert_eq!(policy.line("ls", &mut last).unwrap(), "ls");
+        // While stored secrets are awaited there is no line at all, also not the kept one.
+        policy.hold();
+        assert_eq!(policy.line("ls", &mut last).unwrap_err().code, "secrets_pending");
     }
 
     #[test]

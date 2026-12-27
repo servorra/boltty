@@ -27,6 +27,7 @@ FAULTS = (
     "click-takes-focus",
     "active-tab-grows",
     "selected-segment-hover",
+    "chosen-segment-no-edge",
     "pane-rounded",
 )
 FOCUS_ON_CLICK = (

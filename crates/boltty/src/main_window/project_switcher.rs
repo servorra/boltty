@@ -11,9 +11,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 
 use boltty_state::{
-    field_paste::{LINE, paste},
     history_panel::HOST_FOLDER,
-    keys::{Action, Chord, Key, action_for},
+    keys::{Action, Chord, action_for},
     list_selection::ListKey,
 };
 use gpui::{
@@ -27,11 +26,11 @@ use super::{
     side_tabs::{Section, needs_you_words},
 };
 use crate::{
-    clipboard_text::{self, is_paste},
     control_look::paint,
     controls::{Control, Group, Kind},
     icons::Icon,
     popover::{Opener, Placement},
+    text_field::Look,
     tokens as t,
 };
 
@@ -109,7 +108,7 @@ impl MainWindow {
     /// Opens the switcher under the project button (or under the title bar's middle when the button is not drawn),
     /// the filter empty and the active project's row selected.
     fn open_project_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.side.switch_filter.clear();
+        self.side.switch_filter.set("");
         let pane = self
             .workspace
             .groups
@@ -136,7 +135,7 @@ impl MainWindow {
 
     /// The projects the switcher lists now: the side column's, narrowed to those whose label holds the filter.
     fn switcher_sections(&self, cx: &App) -> Vec<Section> {
-        let filter = self.side.switch_filter.to_lowercase();
+        let filter = self.side.switch_filter.text().to_lowercase();
         self.project_sections(cx)
             .into_iter()
             .filter(|section| section.label.to_lowercase().contains(&filter))
@@ -216,7 +215,7 @@ impl MainWindow {
 
     /// The other windows' projects the switcher lists now, narrowed by the filter.
     fn switcher_others(&self) -> Vec<&OtherProject> {
-        let filter = self.side.switch_filter.to_lowercase();
+        let filter = self.side.switch_filter.text().to_lowercase();
         self.other_projects.iter().filter(|project| project.label.to_lowercase().contains(&filter)).collect()
     }
 
@@ -230,7 +229,7 @@ impl MainWindow {
         }
     }
 
-    /// A key while the switcher has the keyboard: the list's keys, Backspace and typing. True when taken.
+    /// A key while the switcher has the keyboard: the list's keys, then the field's. True when taken.
     fn project_switcher_typed(
         &mut self,
         event: &KeyDownEvent,
@@ -240,8 +239,8 @@ impl MainWindow {
         let Some(chord) = chord_of(&event.keystroke) else {
             return false;
         };
-        let modified = chord.mods.ctrl || chord.mods.alt;
-        match self.popover.list_key(chord) {
+        let field = self.side.switch_filter.clone();
+        match self.popover.list_key_under(chord, field.is_empty()) {
             ListKey::Moved => return true,
             ListKey::Pick(row) => {
                 self.pick_project(row, window, cx);
@@ -249,25 +248,12 @@ impl MainWindow {
             }
             ListKey::Ignored => {}
         }
-        if is_paste(chord) {
-            let outcome = paste(&mut self.side.switch_filter, &mut false, &clipboard_text::read(cx), &LINE);
-            if !self.paste_outcome(outcome, cx) {
-                return true;
-            }
-        } else if chord.key == Key::Backspace && !modified {
-            if self.side.switch_filter.pop().is_none() {
-                return true;
-            }
-        } else {
-            let typed = event.keystroke.key_char.as_deref().filter(|_| !modified);
-            let Some(text) = typed.filter(|text| !text.is_empty()) else {
-                return false;
-            };
-            self.side
-                .switch_filter
-                .push_str(&super::side_tabs::escape(text));
+        let Some(told) = field.key(event, cx) else {
+            return false;
+        };
+        if self.field_told(told, cx) {
+            self.restart_project_list(cx);
         }
-        self.restart_project_list(cx);
         true
     }
 
@@ -320,26 +306,16 @@ impl MainWindow {
     ) -> Option<AnyElement> {
         let colors = self.colors.clone();
         let filter = self.side.switch_filter.clone();
-        let (shown_text, ink) = if filter.is_empty() {
-            (FIELD_LABEL.to_owned(), colors.muted_foreground)
-        } else {
-            (filter.clone(), colors.foreground)
-        };
-        let line = div()
-            .flex()
-            .items_center()
-            .w_full()
-            .min_w_0()
-            .overflow_hidden()
-            .whitespace_nowrap()
-            .text_ellipsis()
-            .text_size(px(t::TEXT_UI))
-            .text_color(paint(ink, 1.0))
-            .child(shown_text);
-        let field = Control::new(Kind::Field, FIELD_ID, FIELD_LABEL)
-            .icon(Icon::Search)
-            .field_text(filter)
-            .content(line);
+        let own = filter.focus(cx);
+        let look = Look {
+            placeholder: Some((FIELD_LABEL.into(), colors.muted_foreground)),
+            ..Look::new("switcher", SCREEN_NAME, Some(FIELD_ID), &colors, self.kit.record())
+        }
+        .typed_with(Some(own.clone()))
+        .typed_with(self.popover.own_focus());
+        let tell = Self::field_tell(cx, |this, _, cx| this.restart_project_list(cx));
+        let field = Control::new(Kind::Field, FIELD_ID, FIELD_LABEL).icon(Icon::Search).focus(own);
+        let field = filter.into_control(field, look, tell);
         let mut rows = div()
             .flex()
             .flex_col()

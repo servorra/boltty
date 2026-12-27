@@ -5,21 +5,23 @@
 //! marks away and gives the keyboard back to the pane. The search itself is `boltty_state::pane_find`.
 
 use boltty_state::{
+    field_paste::Rule,
     keys::{Action, Key, action_for},
-    pane_find::PaneFind,
+    line_field::LineField,
+    pane_find::{PaneFind, QUERY_LIMIT, extended},
 };
 use gpui::{
-    AnyElement, Context, FocusHandle, IntoElement, KeyDownEvent, ParentElement, Styled, Window,
+    AnyElement, Context, IntoElement, KeyDownEvent, ParentElement, Styled, Window,
     div, point, px,
 };
 
 use super::{MainWindow, chord_of};
 use crate::{
-    clipboard_text::{self, is_paste},
     control_look::paint,
     controls::{Control, Group, Kind},
     icons::Icon,
     popover::{Opener, Placement},
+    text_field::{Look, TextField},
     tokens as t,
 };
 
@@ -32,10 +34,10 @@ const CLOSE_ID: u32 = 4;
 const BUTTONS: Group = Group::horizontal("find");
 const PLACEHOLDER: &str = "Find in this pane";
 
-/// The open bar: what it looks for, in which pane, and its field's focus.
+/// The open bar: its field, and what was found for it in which pane.
 pub(super) struct FindBar {
     model: PaneFind,
-    field: FocusHandle,
+    field: TextField,
 }
 
 impl MainWindow {
@@ -76,7 +78,7 @@ impl MainWindow {
         );
         self.find = Some(FindBar {
             model: PaneFind::new(pane),
-            field: cx.focus_handle(),
+            field: TextField::new(LineField::new(Rule::search(QUERY_LIMIT))),
         });
         cx.notify();
         true
@@ -98,39 +100,47 @@ impl MainWindow {
         }
     }
 
-    /// A key the bar's own focus or its field gets: typed text, Backspace, Enter and Shift+Enter.
+    /// A key the bar's own focus or its field gets: Enter and Shift+Enter, the rest is the field's.
     fn find_bar_typed(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(field) = self.find.as_ref().map(|find| find.field.clone()) else {
+            return;
+        };
+        if !(self.popover.holds_keyboard(window) || field.focus(cx).is_focused(window)) {
+            return;
+        }
+        let chord = chord_of(&event.keystroke);
+        if let Some(chord) = chord.filter(|chord| chord.key == Key::Enter && !chord.mods.ctrl && !chord.mods.alt) {
+            cx.stop_propagation();
+            self.find_bar_step(chord.mods.shift, cx);
+            return;
+        }
+        let before = field.text();
+        let Some(told) = field.key(event, cx) else {
+            return;
+        };
+        cx.stop_propagation();
+        if self.field_told(told, cx) {
+            self.find_bar_search(cx);
+        } else if field.text() == before
+            && let Some(typed) = event.keystroke.key_char.as_deref().filter(|_| !event.keystroke.modifiers.control)
+            && let Err(full) = extended(&before, typed)
+        {
+            // A letter that no longer fits is said, not dropped silently.
+            self.notice = Some(full);
+        }
+    }
+
+    /// The field's text changed: its matches are looked for.
+    fn find_bar_search(&mut self, cx: &mut Context<Self>) {
         let Some(find) = self.find.as_mut() else {
             return;
         };
-        if !(self.popover.holds_keyboard(window) || find.field.is_focused(window)) {
-            return;
-        }
-        let Some(chord) = chord_of(&event.keystroke) else {
-            return;
-        };
-        let typed = event
-            .keystroke
-            .key_char
-            .clone()
-            .filter(|_| !chord.mods.ctrl && !chord.mods.alt);
-        let result = match chord.key {
-            _ if is_paste(chord) => find.model.paste(&self.client, &clipboard_text::read(cx)),
-            Key::Enter if !chord.mods.ctrl && !chord.mods.alt => {
-                find.model.step(&self.client, chord.mods.shift)
-            }
-            Key::Backspace => find.model.backspace(&self.client),
-            _ => match typed {
-                Some(text) => find.model.type_text(&self.client, &text),
-                None => return,
-            },
-        };
-        cx.stop_propagation();
+        let result = find.model.find(&self.client, find.field.text());
         self.find_bar_answered(result, cx);
     }
 
@@ -165,17 +175,16 @@ impl MainWindow {
             self.close_popover(window, cx);
             return None;
         };
-        let typing = self.popover.holds_keyboard(window) || find.field.is_focused(window);
-        let field = self.find_field(find, typing, window);
+        let own = find.field.focus(cx);
         let hair = t::hairline(window.scale_factor());
         let buttons = 3.0;
         let field_width = t::FIND_BAR_WIDTH
             - 2.0 * (hair + t::POPOVER_PADDING)
             - buttons * (t::FIND_BAR_GAP + t::ICON_BUTTON_HEIGHT_BAR);
         let field = Control::new(Kind::Field, FIELD_ID, find.model.query().to_owned())
-            .focus(find.field.clone())
-            .width(field_width)
-            .content(field);
+            .focus(own)
+            .width(field_width);
+        let field = self.find_field(find, field, window, cx);
         let mut bar = div()
             .flex()
             .items_center()
@@ -213,51 +222,37 @@ impl MainWindow {
         )
     }
 
-    /// The field's inside: the text (or the placeholder), the caret while the bar takes typing, and the count.
-    fn find_field(&self, find: &FindBar, typing: bool, window: &Window) -> AnyElement {
-        let query = find.model.query();
+    /// The field: the text (or the placeholder) with its caret, and the count at its right end.
+    fn find_field(&self, find: &FindBar, control: Control, window: &Window, cx: &Context<Self>) -> Control {
         let count = find.model.count_label();
         let colors = &self.colors;
-        let text = if query.is_empty() {
-            div()
-                .text_color(paint(colors.muted_foreground, 1.0))
-                .child(PLACEHOLDER)
-        } else {
-            div()
-                .text_color(paint(colors.foreground, 1.0))
-                .child(query.to_owned())
+        let look = Look {
+            caret: (t::hairline(window.scale_factor()), t::CARET_HEIGHT),
+            placeholder: Some((PLACEHOLDER.into(), colors.muted_foreground)),
+            ..Look::new("find", SCREEN, Some(FIELD_ID), colors, self.kit.record())
         }
-        .min_w_0()
-        .overflow_hidden()
-        .whitespace_nowrap()
-        .text_ellipsis();
-        let caret = typing.then(|| {
+        .typed_with(Some(find.field.focus(cx)))
+        .typed_with(self.popover.own_focus());
+        let tell = Self::field_tell(cx, |this, _, cx| this.find_bar_search(cx));
+        let muted = paint(colors.muted_foreground, 1.0);
+        let landmark = self.kit.record().landmark_with_text("find-count", 0, count.clone());
+        find.field.clone().into_control_with(control, look, tell, |field| {
             div()
-                .flex_none()
-                .w(px(t::hairline(window.scale_factor())))
-                .h(px(t::CARET_HEIGHT))
-                .bg(paint(colors.foreground, 1.0))
-        });
-        let mut line = div()
-            .flex()
-            .items_center()
-            .w_full()
-            .text_size(px(t::TEXT_UI));
-        line = if query.is_empty() {
-            line.children(caret).child(text)
-        } else {
-            line.child(text).children(caret)
-        };
-        line.child(div().flex_1())
-            .child(
-                div()
-                    .relative()
-                    .flex_none()
-                    .whitespace_nowrap()
-                    .text_color(paint(colors.muted_foreground, 1.0))
-                    .child(count.clone())
-                    .child(self.kit.record().landmark_with_text("find-count", 0, count)),
-            )
-            .into_any_element()
+                .flex()
+                .items_center()
+                .w_full()
+                .text_size(px(t::TEXT_UI))
+                .child(div().flex_1().min_w_0().child(field))
+                .child(
+                    div()
+                        .relative()
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .text_color(muted)
+                        .child(count)
+                        .child(landmark),
+                )
+                .into_any_element()
+        })
     }
 }

@@ -554,7 +554,8 @@ impl TerminalPane {
     /// A key while the input takes keys. Typed characters are left to the input method, which delivers them as
     /// text; every other key is the input's, so none reaches the program.
     pub(super) fn input_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) {
-        let Some(chord) = chord_of(keystroke) else {
+        // Insert is no key of the input.
+        let Some(chord) = chord_of(keystroke).filter(|chord| chord.key != Key::Insert) else {
             return;
         };
         let typed = !chord.mods.ctrl && !chord.mods.alt && matches!(chord.key, Key::Char(_));

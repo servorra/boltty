@@ -14,7 +14,7 @@
 //! and the window, and gpui has no focus restore of its own, so the popover saves `Window::focused` at open.
 
 use boltty_state::{
-    keys::{Chord, Key},
+    keys::{Chord, Key, Mods},
     list_selection::{ListKey, ListSelection},
     themes::Colors,
 };
@@ -274,6 +274,24 @@ impl Popover {
         self.open
             .as_mut()
             .map_or(ListKey::Ignored, |open| open.list.key(chord))
+    }
+
+    /// As [`Popover::list_key`], under a field: Home and End are the field's while it holds text, and Ctrl+Home and
+    /// Ctrl+End reach the list's ends always.
+    pub fn list_key_under(&mut self, chord: Chord, field_empty: bool) -> ListKey {
+        let ends = matches!(chord.key, Key::Home | Key::End);
+        if ends && chord.mods == Mods::CTRL {
+            return self.list_key(Chord::new(Mods::NONE, chord.key));
+        }
+        if ends && !field_empty {
+            return ListKey::Ignored;
+        }
+        self.list_key(chord)
+    }
+
+    /// The popover's own focus, while it is open.
+    pub fn own_focus(&self) -> Option<FocusHandle> {
+        self.open.as_ref().map(|open| open.focus.clone())
     }
 
     /// Closes the popover and gives the keyboard back to what had it at open. False when none was open.

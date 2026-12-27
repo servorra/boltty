@@ -618,7 +618,8 @@ def t4_to_t6(win):
 
 def t7(win):
     wrong = []
-    defaults = subprocess.run([str(APP), "--print-defaults"], capture_output=True, text=True, check=False)
+    command = [str(APP.with_name("boltty-cli")), "--print-defaults"]
+    defaults = subprocess.run(command, capture_output=True, text=True, check=False)
     try:
         table = json.loads(defaults.stdout)
     except ValueError:

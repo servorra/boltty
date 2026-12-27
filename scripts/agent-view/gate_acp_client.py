@@ -424,6 +424,9 @@ STEPS = (
 
 
 def main():
+    if ONLY and ONLY not in NAMES:
+        print(f"no such check: {ONLY}; the checks are {', '.join(NAMES)}", file=sys.stderr)
+        return 2
     for numbers, step in STEPS:
         if ONLY and ONLY not in numbers:
             continue

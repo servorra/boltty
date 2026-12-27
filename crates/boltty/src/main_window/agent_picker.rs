@@ -8,7 +8,7 @@ use boltty_state::config::AgentTool;
 use boltty_core::layout::Axis;
 use boltty_state::{
     agent_picker::{AgentChoice, AgentPicker},
-    keys::{Action, Chord, Key, action_for},
+    keys::{Action, Chord, Key, Mods, action_for},
     list_selection::ListKey,
 };
 use gpui::{
@@ -19,11 +19,11 @@ use serde_json::json;
 
 use super::{MainWindow, SCREEN, TOOLS_TOGGLE_ID, chord_of};
 use crate::{
-    clipboard_text::{self, is_paste},
     control_look::paint,
     controls::{Control, Group, Kind, interface_font},
     icons::Icon,
     popover::{Opener, Placement},
+    text_field::{Look, TextField},
     tokens as t,
 };
 
@@ -42,6 +42,8 @@ pub(super) struct AgentTools {
     /// Whether a pane started for an agent gets agent access (read + run in that pane only).
     access: bool,
     picker: AgentPicker,
+    /// The picker's filter field.
+    field: TextField,
     /// The focused pane's folder when the picker opened, as the footer shows it.
     folder: String,
     /// Set while `new_tab` or `split` starts the terminal for an agent.
@@ -61,6 +63,7 @@ impl AgentTools {
             tools,
             access,
             picker: AgentPicker::default(),
+            field: TextField::default(),
             folder: String::new(),
             pending: None,
             opened: None,
@@ -149,6 +152,7 @@ impl MainWindow {
             })
             .collect();
         self.agent_tools.picker = AgentPicker::new(choices);
+        self.agent_tools.field = TextField::default();
         self.agent_tools.folder = opener
             .pane
             .as_deref()
@@ -199,8 +203,8 @@ impl MainWindow {
         let Some(chord) = chord_of(&event.keystroke) else {
             return false;
         };
-        let modified = chord.mods.ctrl || chord.mods.alt;
-        match self.popover.list_key(chord) {
+        let field = self.agent_tools.field.clone();
+        match self.popover.list_key_under(chord, field.is_empty()) {
             ListKey::Moved => return true,
             ListKey::Pick(row) => {
                 self.start_agent_row(row, window, cx);
@@ -208,30 +212,24 @@ impl MainWindow {
             }
             ListKey::Ignored => {}
         }
-        match chord.key {
-            _ if is_paste(chord) => {
-                let outcome = self.agent_tools.picker.paste(&clipboard_text::read(cx));
-                if self.paste_outcome(outcome, cx) {
-                    self.restart_agent_list();
-                }
-            }
-            Key::Left | Key::Right if !modified => self.agent_tools.picker.toggle_new_tab(),
-            Key::Backspace if !modified => {
-                if !self.agent_tools.picker.backspace() {
-                    return true;
-                }
-                self.restart_agent_list();
-            }
-            _ => {
-                let typed = event.keystroke.key_char.as_deref().filter(|_| !modified);
-                let Some(text) = typed.filter(|text| !text.is_empty()) else {
-                    return false;
-                };
-                self.agent_tools.picker.type_text(text);
-                self.restart_agent_list();
-            }
+        // With nothing typed there is no caret to move: the arrows choose where the agent opens.
+        if matches!(chord.key, Key::Left | Key::Right) && chord.mods == Mods::NONE && field.is_empty() {
+            self.agent_tools.picker.toggle_new_tab();
+            return true;
+        }
+        let Some(told) = field.key(event, cx) else {
+            return false;
+        };
+        if self.field_told(told, cx) {
+            self.agent_filtered();
         }
         true
+    }
+
+    /// After the filter changed: the list is narrowed to it.
+    fn agent_filtered(&mut self) {
+        self.agent_tools.picker.set_query(&self.agent_tools.field.text());
+        self.restart_agent_list();
     }
 
     /// Starts the tool on shown row `row`, if it is installed, and closes the picker.
@@ -557,11 +555,15 @@ impl MainWindow {
         let colors = self.colors.clone();
         let hair = t::hairline(window.scale_factor());
         let picker = &self.agent_tools.picker;
-        let (query, ink) = if picker.query().is_empty() {
-            (PROMPT.to_owned(), colors.muted_foreground)
-        } else {
-            (picker.query().to_owned(), colors.foreground)
-        };
+        let look = Look {
+            text: t::TEXT_TITLE,
+            line: (t::TEXT_TITLE * std::f32::consts::GOLDEN_RATIO).round(),
+            caret: (t::CARET_WIDTH, t::PALETTE_CARET_HEIGHT),
+            placeholder: Some((PROMPT.into(), colors.muted_foreground)),
+            ..Look::new("agents", SCREEN_NAME, None, &colors, self.kit.record())
+        }
+        .typed_with(self.popover.own_focus());
+        let tell = Self::field_tell(cx, |this, _, _| this.agent_filtered());
         // The card's top edge and the line under the query are inside the input's height.
         let input = div()
             .relative()
@@ -573,8 +575,7 @@ impl MainWindow {
             .border_color(paint(colors.border, 1.0))
             .text_size(px(t::TEXT_TITLE))
             .font_weight(FontWeight(f32::from(t::WEIGHT_MEDIUM)))
-            .text_color(paint(ink, 1.0))
-            .child(query)
+            .child(self.agent_tools.field.clone().into_line(look, tell))
             .child(self.kit.record().landmark_with_text("popover-input", 0, picker.query().to_owned()));
         let mut rows = div().flex().flex_col().p(px(t::POPOVER_PADDING));
         let selected = self

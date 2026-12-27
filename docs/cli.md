@@ -129,6 +129,8 @@ runs VERSION. N shells kept running.` When no server runs it says so and exits 0
   `--drop-runs` goes ahead: a command that runs goes on without its result and its log record, and those that wait never
   start. A window that was open before the upgrade is still the old program and does not look, so update with the new
   `boltty-cli` or a new window. A command that starts between the look and the update is lost.
+- While saved tabs wait because the state folder is refused, the update is refused with the reason and the command that
+  fixes it (see [restore after a restart](terminal.md#restore-after-a-restart)).
 - A server from before 2.1 cannot keep its shells. `--end-shells` restarts it instead.
 - With `keep_shells_on_upgrade` off, the command says how many shells would end, what comes back, and `Nothing was
   changed. To go ahead: boltty-cli update-server --end-shells`. With `--end-shells` the panes come back as after any

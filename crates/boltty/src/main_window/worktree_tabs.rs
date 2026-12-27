@@ -22,7 +22,11 @@ use std::{
 
 use boltty_core::shell_quote::{Rules, quote, rules_of};
 use boltty_git::worktrees::{self, Held, Repository, Worktree};
-use boltty_state::keys::Key;
+use boltty_state::{
+    field_paste::{LINE, RAW},
+    keys::Key,
+    line_field::LineField,
+};
 use gpui::{
     AnyElement, App, Context, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
     MouseButton, ParentElement, Styled, Window, div, point, px,
@@ -35,6 +39,7 @@ use crate::{
     controls::{Control, Group, Kind},
     icons::Icon,
     popover::{Opener, Placement},
+    text_field::{Look, TextField},
     tokens as t,
 };
 
@@ -84,16 +89,18 @@ pub(super) struct WorktreeTabs {
     pub(super) picker_switch: bool,
 }
 
+/// What a planted fault calls each of the dialog's fields.
+const FIELD_NAMES: [&str; 4] = ["wt-branch", "wt-from", "wt-folder", "wt-task"];
+
 /// The open New worktree dialog.
 struct Dialog {
     main_folder: PathBuf,
-    fields: [String; 4],
+    fields: [TextField; 4],
     folder_edited: bool,
     /// The field typing goes to: the one whose control has the keyboard (Branch when the dialog opens).
     field: usize,
     /// Each field's own keyboard focus, so Tab, a click and typing agree on one field.
     focus: [FocusHandle; 4],
-    all: bool,
     /// 0: the shell; n: agent tool n - 1.
     start: usize,
     split: bool,
@@ -440,18 +447,25 @@ impl MainWindow {
         let start = agent
             .filter(|_| agents_offered && self.agent_tool_count() > 0)
             .map_or(0, |tool| tool + 1);
-        let mut dialog = Dialog {
+        // The branch and the folders keep everything pasted, so a name git refuses is refused, never changed. The task
+        // loses its control characters as it comes in.
+        let kept = self.kit.record().faults().task_controls_kept();
+        let fields = std::array::from_fn(|index| {
+            let rule = if index == TASK && !kept { LINE } else { RAW };
+            TextField::new(LineField::new(rule))
+        });
+        let dialog = Dialog {
             main_folder,
-            fields: [String::new(), from, String::new(), String::new()],
+            fields,
             folder_edited: false,
             field: BRANCH,
             focus: std::array::from_fn(|_| cx.focus_handle()),
-            all: false,
             start,
             split: false,
             folder_seen: None,
         };
-        dialog.fields[FOLDER] = self.folder_for(&dialog);
+        dialog.fields[FROM].set(&from);
+        dialog.fields[FOLDER].set(&self.folder_for(&dialog));
         self.worktrees.dialog = Some(dialog);
         let opener = self
             .worktrees
@@ -486,7 +500,7 @@ impl MainWindow {
         } else {
             self.worktree_template.clone()
         };
-        let branch = dialog.fields[BRANCH].replace('/', "-");
+        let branch = dialog.fields[BRANCH].text().replace('/', "-");
         let folder = template
             .replace("{repository}", &dialog.main_folder.to_string_lossy())
             .replace("{branch}", &branch);
@@ -515,7 +529,7 @@ impl MainWindow {
     fn dialog_check(&self, dialog: &Dialog) -> Check {
         let faults = self.kit.record().faults();
         let repository = Repository::of(&dialog.main_folder);
-        let branch = &dialog.fields[BRANCH];
+        let branch = &dialog.fields[BRANCH].text();
         let named = if faults.mockup_name_rule() {
             if branch.is_empty() {
                 Err("Name the branch.")
@@ -546,10 +560,10 @@ impl MainWindow {
                 _ => NEW_BRANCH.to_owned(),
             },
         };
-        let folder = self.folder_path(&dialog.fields[FOLDER]);
+        let folder = self.folder_path(&dialog.fields[FOLDER].text());
         let occupied = match &dialog.folder_seen {
             Some((text, taken))
-                if faults.folder_checked_once() && *text == dialog.fields[FOLDER] =>
+                if faults.folder_checked_once() && *text == dialog.fields[FOLDER].text() =>
             {
                 *taken
             }
@@ -583,7 +597,7 @@ impl MainWindow {
         } else {
             format!(
                 "git -C {repo} worktree add -b {name} {dir} {}",
-                q(&dialog.fields[FROM])
+                q(&dialog.fields[FROM].text())
             )
         };
         let join = if faults.agent_starts_anyway() {
@@ -596,7 +610,7 @@ impl MainWindow {
         if dialog.start > 0
             && let Some(tool) = self.agent_tool_command(dialog.start - 1)
         {
-            let task = &dialog.fields[TASK];
+            let task = &dialog.fields[TASK].text();
             if task.is_empty() {
                 line.push_str(&format!("{join}{tool}"));
             } else {
@@ -662,12 +676,8 @@ impl MainWindow {
     }
 
     fn dialog_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(chord) = chord_of(&event.keystroke) else {
-            let typed = event.keystroke.key_char.clone().unwrap_or_default();
-            self.dialog_type(&typed);
-            return;
-        };
-        let (ctrl, shift, alt) = (chord.mods.ctrl, chord.mods.shift, chord.mods.alt);
+        let chord = chord_of(&event.keystroke);
+        let mods = chord.map(|chord| chord.mods).unwrap_or_default();
         let task_offered = !self.post_ai || self.kit.record().faults().ai_off_offers_agents();
         let keeps_typing = self.kit.record().faults().tab_keeps_typing();
         let Some(dialog) = self.worktrees.dialog.as_mut() else {
@@ -680,65 +690,28 @@ impl MainWindow {
         {
             dialog.field = index;
         }
-        match chord.key {
-            Key::Escape => self.close_popover(window, cx),
-            Key::Enter if !shift && !alt => self.create_worktree(window, cx),
-            Key::Tab => {
+        match chord.map(|chord| chord.key) {
+            Some(Key::Escape) => self.close_popover(window, cx),
+            Some(Key::Enter) if !mods.shift && !mods.alt => self.create_worktree(window, cx),
+            Some(Key::Tab) => {
                 let count = if task_offered { 4 } else { 3 };
-                dialog.field = if shift {
+                dialog.field = if mods.shift {
                     (dialog.field + count - 1) % count
                 } else {
                     (dialog.field + 1) % count
                 };
-                dialog.all = false;
                 window.focus(&dialog.focus[dialog.field], cx);
             }
-            Key::Char('a') if ctrl && !alt => dialog.all = true,
-            Key::Char('v') if ctrl && !alt => {
-                let text = cx
-                    .read_from_clipboard()
-                    .and_then(|item| item.text())
-                    .unwrap_or_default();
-                self.dialog_type(&text);
-            }
-            Key::Backspace if !ctrl && !alt => {
-                let field = dialog.field;
-                if std::mem::take(&mut dialog.all) {
-                    dialog.fields[field].clear();
-                } else {
-                    dialog.fields[field].pop();
+            _ => {
+                let index = dialog.field;
+                let field = dialog.fields[index].clone();
+                if let Some(told) = field.key(event, cx)
+                    && self.field_told(told, cx)
+                {
+                    self.dialog_edited(index);
                 }
-                self.dialog_edited(field);
             }
-            _ if !ctrl && !alt => {
-                let typed = event.keystroke.key_char.clone().unwrap_or_default();
-                self.dialog_type(&typed);
-            }
-            _ => {}
         }
-    }
-
-    /// Text typed or pasted into the dialog's field with the keyboard. The task loses its control characters as it
-    /// comes in; the branch and the folder keep everything, so a name git refuses is refused, never changed.
-    fn dialog_type(&mut self, typed: &str) {
-        let kept = self.kit.record().faults().task_controls_kept();
-        let Some(dialog) = self.worktrees.dialog.as_mut() else {
-            return;
-        };
-        let field = dialog.field;
-        let text: String = if field == TASK && !kept {
-            typed.chars().filter(|c| !c.is_control()).collect()
-        } else {
-            typed.to_owned()
-        };
-        if text.is_empty() {
-            return;
-        }
-        if std::mem::take(&mut dialog.all) {
-            dialog.fields[field].clear();
-        }
-        dialog.fields[field].push_str(&text);
-        self.dialog_edited(field);
     }
 
     /// Whether a worktree may not go into `folder`: it exists, as anything (with the planted fault
@@ -767,7 +740,7 @@ impl MainWindow {
                 self.folder_for(dialog)
             };
             if let Some(dialog) = self.worktrees.dialog.as_mut() {
-                dialog.fields[FOLDER] = folder;
+                dialog.fields[FOLDER].set(&folder);
             }
         }
         if field == BRANCH && self.kit.record().faults().dialog_runs_add() {
@@ -790,7 +763,7 @@ impl MainWindow {
             && let Some(dialog) = &self.worktrees.dialog
         {
             // The planted fault: the folder is looked at once, as the field changes, and never again.
-            let text = dialog.fields[FOLDER].clone();
+            let text = dialog.fields[FOLDER].text();
             let taken = self.folder_taken(&self.folder_path(&text));
             if let Some(dialog) = self.worktrees.dialog.as_mut() {
                 dialog.folder_seen = Some((text, taken));
@@ -808,7 +781,7 @@ impl MainWindow {
         if !check.can_create {
             return;
         }
-        let folder = self.folder_path(&dialog.fields[FOLDER]);
+        let folder = self.folder_path(&dialog.fields[FOLDER].text());
         if !self.kit.record().faults().folder_checked_once()
             && std::fs::symlink_metadata(&folder).is_ok()
         {
@@ -925,25 +898,11 @@ impl MainWindow {
             if index == TASK && !agents_offered {
                 continue;
             }
-            let text = fields[index].clone();
-            let drawn = if index == BRANCH {
-                shown(&text, faults.bidi_raw())
-            } else {
-                shown(&text, false)
-            };
-            let content = div()
-                .flex()
-                .items_center()
-                .w_full()
-                .min_w_0()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_color(paint(colors.foreground, 1.0))
-                .child(drawn);
-            let field = Control::new(Kind::Field, 20 + index as u32, *label)
-                .field_text(text)
-                .focus(dialog.focus[index].clone())
-                .content(content);
+            let look = Look::new(FIELD_NAMES[index], DIALOG_SCREEN, Some(20 + index as u32), &colors, &record)
+                .typed_with(Some(dialog.focus[index].clone()));
+            let field = Control::new(Kind::Field, 20 + index as u32, *label).focus(dialog.focus[index].clone());
+            let tell = Self::field_tell(cx, move |this, _, _| this.dialog_edited(index));
+            let field = fields[index].clone().into_control(field, look, tell);
             let picker = cx.entity();
             let mut row = div()
                 .flex()
@@ -960,7 +919,6 @@ impl MainWindow {
                             picker.update(cx, |this, cx| {
                                 if let Some(dialog) = this.worktrees.dialog.as_mut() {
                                     dialog.field = index;
-                                    dialog.all = false;
                                 }
                                 cx.notify();
                             });

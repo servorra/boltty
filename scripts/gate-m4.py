@@ -92,7 +92,7 @@ def persisted(o, seed, label):
     a, b = seed['a'], seed['b']
     require(o['hello'].get('version') == 3 and o['hello'].get('server_pid') == seed['hello']['server_pid'],
             label + ': same actual server PID')
-    require(o['hello'].get('capabilities') == ['sessions', 'owner'], label + ': owner capabilities')
+    require(o['hello'].get('capabilities') == ['sessions', 'owner', 'handover'], label + ': owner capabilities')
     expected_groups = [dict(layout={'Split': dict(axis='Columns', first={'Leaf': a}, second={'Leaf': b})}, focus=b)]
     require(o['workspace'].get('groups') == expected_groups and o['workspace'].get('active') == 0,
             label + ': exact split/focus/active')

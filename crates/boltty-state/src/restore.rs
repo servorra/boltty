@@ -10,6 +10,12 @@
 //! has new output, when the last client leaves and when the server stops. A closed pane's file goes at once, and so
 //! does output that was cleared; with `restore_layout` off or `restore_scrollback_lines` at 0 the files go.
 //!
+//! A folder that others can write to, or that cannot be read or written (a full disk, a read-only file system), is said
+//! in a notice. Nothing in it is changed until it is right. Tabs a start could not bring back because of it come back
+//! then, beside those opened meanwhile, and only after that is anything saved again. What a start brought back stays on
+//! the disk as it was until all of it could be written anew. A state file that is damaged, and output that cannot be
+//! read, are kept in a folder `damaged-<unix time>` beside the new ones.
+//!
 //! What comes back when a server starts with nothing open: the tabs and splits, each pane in its folder (in the home
 //! folder when the folder is gone), with its saved output dimmed above the restored line. Programs start again only
 //! from `restore_programs`, in a pane whose running command was exactly an entry, typing the entry from the settings;
@@ -78,6 +84,14 @@ const INSIDE_LOOK: Duration = Duration::from_secs(5);
 const NEW_LOOK: Duration = Duration::from_secs(1);
 /// How long a program counts as new: until then it may still be starting what it runs.
 const NEW: Duration = Duration::from_secs(10);
+/// How often the restore's folder is looked at: whether it may be used.
+const FOLDER_LOOK: Duration = Duration::from_secs(1);
+/// How often a folder in which a file could not be read or written is tried again.
+const TRY_AGAIN: Duration = Duration::from_secs(3);
+/// The folders that keep what could not be read.
+const DAMAGED: &str = "damaged-";
+/// How often a workspace that changes under the tabs brought back beside others is tried again.
+const WORKSPACE_TRIES: usize = 5;
 /// How often the file in which a running agent names its conversation is read, and the most it may hold.
 const CONVERSATION_LOOK: Duration = Duration::from_secs(5);
 const CONVERSATION_FILE_BYTES: u64 = 64 << 10;
@@ -176,37 +190,75 @@ fn now_secs() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 
-/// Writes `bytes` to `path` whole: a private temporary file in the same folder, synced, then renamed over it. The
-/// planted `world-readable` leaves the file readable by everyone.
+/// Writes `bytes` to `path` whole: a private temporary file in the same folder, synced, then renamed over it.
 fn write_whole(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let temp = write_beside(path, bytes)?;
+    fs::rename(&temp, path).map_err(|e| {
+        let _ = fs::remove_file(&temp);
+        e.to_string()
+    })
+}
+
+/// Writes `bytes` to a private temporary file beside `path`, synced, and gives its path. The planted `world-readable`
+/// leaves the file readable by everyone.
+fn write_beside(path: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
     let dir = path.parent().ok_or("invalid restore path")?;
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos();
     let temp = dir.join(format!(".{}-{}-{stamp}.tmp", path.file_name().and_then(|n| n.to_str()).unwrap_or("file"), std::process::id()));
     let result = (|| {
-        let mut file = platform::create_private_file(&temp).map_err(|e| e.to_string())?;
-        file.write_all(bytes).map_err(|e| e.to_string())?;
-        file.sync_all().map_err(|e| e.to_string())?;
+        let mut file = platform::create_private_file(&temp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
         if fault("world-readable") {
             use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&temp, fs::Permissions::from_mode(0o644)).map_err(|e| e.to_string())?;
+            fs::set_permissions(&temp, fs::Permissions::from_mode(0o644))?;
         }
-        fs::rename(&temp, path).map_err(|e| e.to_string())
+        Ok::<(), std::io::Error>(())
     })();
-    if result.is_err() {
-        let _ = fs::remove_file(&temp);
+    match result {
+        Ok(()) => Ok(temp),
+        Err(error) => {
+            let _ = fs::remove_file(&temp);
+            Err(error.to_string())
+        }
     }
-    result
 }
 
-/// Reads a private file of at most `most` bytes: Err(true) when it is larger, Err(false) when it cannot be read.
-fn read_capped(path: &Path, most: u64) -> Result<Vec<u8>, bool> {
-    let mut file = platform::read_private_file(path).map_err(|_| false)?;
+/// Why a saved file was not read.
+#[derive(Debug, PartialEq, Eq)]
+enum Unread {
+    Gone,
+    TooLarge,
+    /// The file and what the system says.
+    Failed(String),
+}
+
+/// Reads a private file of at most `most` bytes.
+fn read_capped(path: &Path, most: u64) -> Result<Vec<u8>, Unread> {
+    let failed = |error: std::io::Error| match error.kind() {
+        std::io::ErrorKind::NotFound => Unread::Gone,
+        // Refused for what the file is, not by the system.
+        std::io::ErrorKind::PermissionDenied if error.raw_os_error().is_none() => {
+            let shown = path.display();
+            Unread::Failed(format!("{shown} must be a file of yours that nobody else can open: chmod 600 {shown}"))
+        }
+        _ => Unread::Failed(format!("{}: {error}", path.display())),
+    };
+    let mut file = platform::read_private_file(path).map_err(failed)?;
     let mut bytes = Vec::new();
-    Read::by_ref(&mut file).take(most + 1).read_to_end(&mut bytes).map_err(|_| false)?;
+    Read::by_ref(&mut file).take(most + 1).read_to_end(&mut bytes).map_err(failed)?;
     if bytes.len() as u64 > most {
-        return Err(true);
+        return Err(Unread::TooLarge);
     }
     Ok(bytes)
+}
+
+/// A file in the restore's folder that could not be read or written: why, how much was to be written, and when that was
+/// last tried.
+struct Failed {
+    why: String,
+    size: usize,
+    at: Instant,
 }
 
 /// One pane as the state file keeps it.
@@ -357,27 +409,28 @@ enum Told {
 }
 
 /// The conversation that the file `source` (its path, with the process's pid in the place of `{pid}`, and the field)
-/// names for the first of `processes` that has one.
-fn told_by_file(source: (&str, &str), processes: &[(u32, u64)]) -> Told {
+/// names for the first of `processes` that has one, and that file as it was before it was read.
+fn told_by_file(source: (&str, &str), processes: &[(u32, u64)]) -> (Told, Option<(PathBuf, platform::FileStamp)>) {
     let (file, field) = source;
     for (pid, start) in processes {
         let named = file.replace("{pid}", &pid.to_string());
         let path = match named.strip_prefix("~/") {
             Some(rest) => match platform::home_dir() {
                 Some(home) => home.join(rest),
-                None => return Told::NoFile,
+                None => return (Told::NoFile, None),
             },
             None => PathBuf::from(named),
         };
+        let stamp = platform::file_stamp(&path);
         let bytes = match platform::read_process_file(&path, CONVERSATION_FILE_BYTES, *start) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(_) => return Told::Unreadable,
+            Err(_) => return (Told::Unreadable, None),
         };
         if fault("session-file-rewritten") {
             let _ = fs::write(&path, &bytes);
         }
-        let Ok(value) = serde_json::from_slice::<Value>(&bytes) else { return Told::Unreadable };
+        let Ok(value) = serde_json::from_slice::<Value>(&bytes) else { return (Told::Unreadable, None) };
         // The planted `conversation-from-folder` takes what the folder's newest file names instead.
         let newest = || {
             let files = fs::read_dir(path.parent()?).ok()?.flatten();
@@ -388,9 +441,12 @@ fn told_by_file(source: (&str, &str), processes: &[(u32, u64)]) -> Told {
         if fault("session-file-kept") {
             eprintln!("boltty: {}: {value}", path.display());
         }
-        return conversation_id(&value[field]).map_or(Told::Unreadable, Told::Conversation);
+        return match conversation_id(&value[field]) {
+            Some(conversation) => (Told::Conversation(conversation), stamp.map(|stamp| (path, stamp))),
+            None => (Told::Unreadable, None),
+        };
     }
-    Told::NoFile
+    (Told::NoFile, None)
 }
 
 /// The conversation of an agent's process as last looked up.
@@ -400,6 +456,8 @@ struct Known {
     at: Instant,
     process: Running,
     conversation: Option<String>,
+    /// The file that named it, as it was then: while it stays so there is nothing new to read.
+    file: Option<(PathBuf, platform::FileStamp)>,
     /// It is what the agent was started with, and no file of this process has said anything yet.
     given: bool,
     /// Since when looks have found nothing: after a few seconds of that the conversation is unknown.
@@ -784,7 +842,7 @@ fn look_again(first: Instant, usual: Duration) -> Duration {
 /// What the server's restore keeps between its looks.
 struct Kept {
     settings: Settings,
-    /// The state file's bytes as last written, so an unchanged state is not written again.
+    /// The state as last written, without its time, so an unchanged state is not written again.
     state: Option<Vec<u8>>,
     /// When the state last changed, and the bytes it changed to: written a second after.
     state_changed: Option<(Instant, Vec<u8>)>,
@@ -828,6 +886,23 @@ struct Kept {
     save_due: bool,
     /// The panes open at the last look: one gone since, with nothing held, was closed.
     panes: BTreeSet<String>,
+    /// Why nothing can be saved, as last said, until something is saved again; and when the folder was last looked at
+    /// and whether it could be used then.
+    refused: Option<String>,
+    looked: Option<Instant>,
+    usable: bool,
+    /// The last read or write that failed, until trying it again works.
+    failed: Option<Failed>,
+    /// The start could not bring back what the folder holds: nothing in it is written or removed until then.
+    owed: bool,
+    /// What the folder holds was brought back, and is replaced as a whole once all of it could be written anew.
+    replaces: bool,
+    /// Output brought back while the stored secrets were not known, by its new pane: what is saved of it until then.
+    carried: HashMap<String, String>,
+    /// The old panes whose saved output could not be read: their files are set aside, not removed.
+    unread: BTreeSet<String>,
+    /// Bringing it back later failed. It is not tried again, and stays for the next start.
+    stuck: bool,
 }
 
 /// The session server's restore after a restart.
@@ -870,6 +945,15 @@ impl Restore {
                 held: false,
                 save_due: false,
                 panes: BTreeSet::new(),
+                refused: None,
+                looked: None,
+                usable: true,
+                failed: None,
+                owed: false,
+                replaces: false,
+                carried: HashMap::new(),
+                unread: BTreeSet::new(),
+                stuck: false,
             }),
         })
     }
@@ -880,7 +964,145 @@ impl Restore {
         let base = restore.parent().ok_or("invalid restore folder")?;
         fs::create_dir_all(base.parent().ok_or("invalid restore folder")?).map_err(|e| e.to_string())?;
         for folder in [base, restore, &self.folder] {
-            platform::create_private_directory(folder).map_err(|e| e.to_string())?;
+            platform::create_private_directory(folder).map_err(|e| {
+                let (shown, why) = (folder.display().to_string(), e.to_string());
+                if why.contains(&shown) { why } else { format!("{shown}: {why}") }
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Whether the folder can be used now. A new reason why not is said in a notice (the planted
+    /// `open-state-folder-unsaid` does not say it), and `say_saved_again` says that it is over.
+    fn look_at_folder(&self, kept: &mut Kept) -> bool {
+        kept.looked = Some(Instant::now());
+        let refused = self.ensure_folder().err().or_else(|| self.still_failing(kept));
+        kept.usable = refused.is_none();
+        if let Some(why) = refused
+            && kept.refused.as_ref() != Some(&why)
+        {
+            let holds = kept.owed && self.holds_state();
+            if holds {
+                self.engine.set_tabs_held(Some(why.clone()));
+            }
+            if !fault("open-state-folder-unsaid") {
+                let said = if holds {
+                    format!("The saved tabs did not come back, and nothing is saved: {why}")
+                } else {
+                    format!("Tabs and output are not saved for a restart: {why}")
+                };
+                self.engine.notice(&said);
+                self.engine.set_saving_problem(Some(said));
+            }
+            kept.refused = Some(why);
+        }
+        kept.usable
+    }
+
+    /// Why the read or write that failed last still does; None once it works. It is tried every few seconds, a write with
+    /// a file as large as what is to be written.
+    fn still_failing(&self, kept: &mut Kept) -> Option<String> {
+        let owed = kept.owed;
+        let failed = kept.failed.as_mut()?;
+        if failed.at.elapsed() < TRY_AGAIN {
+            return Some(failed.why.clone());
+        }
+        failed.at = Instant::now();
+        let room = self.folder.join(".room");
+        let written = write_whole(&room, &vec![b'.'; failed.size]);
+        let _ = fs::remove_file(&room);
+        let why = match written {
+            Err(why) => Some(self.named(&why)),
+            Ok(()) if owed => match read_capped(&self.folder.join(STATE), STATE_BYTES) {
+                Err(Unread::Failed(why)) => Some(why),
+                _ => None,
+            },
+            Ok(()) => None,
+        };
+        match why {
+            Some(why) => failed.why = why,
+            None => kept.failed = None,
+        }
+        kept.failed.as_ref().map(|failed| failed.why.clone())
+    }
+
+    /// What the system says about a file of the folder, with the folder's name.
+    fn named(&self, why: &str) -> String {
+        format!("{}: {why}", self.folder.display())
+    }
+
+    /// Notes that `size` bytes could not be written, or a file not read, and why: nothing is written until it works again.
+    fn note_failure(&self, kept: &mut Kept, why: String, size: usize) {
+        eprintln!("boltty: restore: {why}");
+        kept.failed = Some(Failed { why, size, at: Instant::now() });
+        kept.usable = false;
+    }
+
+    /// Writes a file of the folder whole; false, with the reason noted, when that fails.
+    fn store(&self, kept: &mut Kept, path: &Path, bytes: &[u8]) -> bool {
+        // Why the folder is refused is said by the next look at it.
+        if self.ensure_folder().is_err() {
+            kept.usable = false;
+            return false;
+        }
+        match write_whole(path, bytes) {
+            Ok(()) => true,
+            Err(why) => {
+                self.note_failure(kept, self.named(&why), bytes.len());
+                false
+            }
+        }
+    }
+
+    /// Says that saving goes on, when the last notice said that it does not.
+    fn say_saved_again(&self, kept: &mut Kept, said: &str) {
+        if kept.refused.take().is_some() && !fault("open-state-folder-unsaid") {
+            self.engine.notice(said);
+        }
+        self.engine.set_saving_problem(None);
+    }
+
+    /// Whether there is a state file, also one that cannot be opened.
+    fn holds_state(&self) -> bool {
+        !matches!(fs::symlink_metadata(self.folder.join(STATE)), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
+    }
+
+    /// How many bytes the folder's files hold, with room for the state as it will be.
+    fn size_on_disk(&self) -> usize {
+        let files = fs::read_dir(&self.folder).into_iter().flatten().flatten();
+        let sizes = files.filter_map(|file| file.metadata().ok()).filter(fs::Metadata::is_file).map(|about| about.len());
+        usize::try_from(sizes.sum::<u64>()).unwrap_or(usize::MAX).min(64 << 20) + 4096
+    }
+
+    /// Moves the output of `panes` into a new folder beside the other files, and with `state` the state file too. Gives
+    /// that folder.
+    fn set_aside(&self, panes: &BTreeSet<String>, state: bool) -> Result<PathBuf, String> {
+        let mut place = self.folder.join(format!("{DAMAGED}{}", now_secs()));
+        for more in 2.. {
+            if fs::symlink_metadata(&place).is_err() {
+                break;
+            }
+            place = self.folder.join(format!("{DAMAGED}{}-{more}", now_secs()));
+        }
+        platform::create_private_directory(&place).map_err(|e| self.named(&e.to_string()))?;
+        let files = panes.iter().map(|pane| format!("{pane}{SCROLLBACK}")).chain(state.then(|| STATE.to_owned()));
+        for name in files {
+            match fs::rename(self.folder.join(&name), place.join(&name)) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(self.named(&error.to_string())),
+                _ => {}
+            }
+        }
+        Ok(place)
+    }
+
+    /// Sets a state file aside that cannot be brought back, with all saved output, and says so. The planted
+    /// `damaged-state-dropped` leaves them to be replaced.
+    fn start_fresh(&self, why: &str) -> Result<(), String> {
+        let place = if fault("damaged-state-dropped") { None } else { Some(self.set_aside(&self.files_on_disk(), true)?) };
+        eprintln!("boltty: restore: {why}");
+        self.engine.notice("The saved tabs could not be read. Boltty started fresh.");
+        if let Some(place) = place {
+            self.engine.notice(&format!("The damaged file and the saved output are kept in {}.", place.display()));
         }
         Ok(())
     }
@@ -911,6 +1133,22 @@ impl Restore {
         }
         kept.files.clear();
         kept.saved.clear();
+        kept.carried.clear();
+        kept.unread.clear();
+        // What was set aside goes by the same settings.
+        for place in fs::read_dir(&self.folder).into_iter().flatten().flatten() {
+            let aside = place.file_name().to_string_lossy().starts_with(DAMAGED);
+            if !aside || !place.file_type().is_ok_and(|kind| kind.is_dir()) {
+                continue;
+            }
+            for file in fs::read_dir(place.path()).into_iter().flatten().flatten() {
+                if !kept.settings.layout || file.file_name().to_string_lossy().ends_with(SCROLLBACK) {
+                    let _ = fs::remove_file(file.path());
+                }
+            }
+            // Only an empty one goes.
+            let _ = fs::remove_dir(place.path());
+        }
         if !kept.settings.layout {
             let _ = fs::remove_file(self.folder.join(STATE));
             kept.state = None;
@@ -929,8 +1167,20 @@ impl Restore {
             self.engine.configure_conversations(settings.conversation_days, settings.conversation_mib);
         }
         kept.settings = settings;
+        // The agents may name other files now.
+        kept.known.clear();
         if !kept.settings.layout || kept.settings.lines == 0 {
             self.remove_all(&mut kept);
+        }
+        // With the layout off nothing is kept, so there is nothing to bring back or to say.
+        if !kept.settings.layout {
+            kept.owed = false;
+            kept.replaces = false;
+            kept.stuck = false;
+            kept.failed = None;
+            kept.refused = None;
+            self.engine.set_saving_problem(None);
+            self.engine.set_tabs_held(None);
         }
     }
 
@@ -958,32 +1208,59 @@ impl Restore {
     }
 
     fn start(&self, defer_save: bool) {
-        let result = self.restore_inner();
+        // A folder that is refused is left as it is: what it holds comes back once it is right (`tick`). The planted
+        // `open-state-files-removed` goes on as if it held nothing.
+        let removes = fault("open-state-files-removed");
+        let took_over = !self.engine.tab_ids().is_empty();
+        let usable = {
+            let mut kept = self.kept.lock().unwrap();
+            let layout = kept.settings.layout;
+            kept.owed = !removes && layout && !took_over;
+            let usable = !layout || self.look_at_folder(&mut kept);
+            if kept.owed && !usable {
+                kept.ready = true;
+                return;
+            }
+            kept.owed = false;
+            usable || removes
+        };
+        // So is one that cannot be read or written. The planted `failed-restore-goes-on` goes on.
+        if let Err(why) = self.restore_inner() {
+            let size = self.size_on_disk();
+            let mut kept = self.kept.lock().unwrap();
+            self.note_failure(&mut kept, why, size);
+            if !removes && !fault("failed-restore-goes-on") {
+                kept.owed = true;
+                self.look_at_folder(&mut kept);
+                kept.ready = true;
+                return;
+            }
+            kept.failed = None;
+            kept.usable = true;
+        }
         self.engine.conversations_at_start();
         let mut kept = self.kept.lock().unwrap();
         kept.ready = true;
         kept.panes = self.engine.tab_ids().into_iter().collect();
-        if let Err(message) = result {
-            eprintln!("boltty: restore: {message}");
-        }
-        drop(kept);
-        // The old panes' files are read, and a file with no pane is left from something else: they go (the planted
-        // `files-kept` keeps them). The restored panes are kept at once under their new ids.
-        if !fault("files-kept") {
-            let panes: BTreeSet<String> = self.engine.tab_ids().into_iter().collect();
-            for pane in self.files_on_disk() {
-                if !panes.contains(&pane) {
-                    let _ = fs::remove_file(self.file(&pane));
+        if took_over {
+            // A file with no pane is left from something else: it goes (the planted `files-kept` keeps it).
+            if !fault("files-kept") && usable {
+                for pane in self.files_on_disk().difference(&kept.panes) {
+                    let _ = fs::remove_file(self.file(pane));
                 }
             }
-        }
-        if defer_save {
-            self.kept.lock().unwrap().save_due = true;
         } else {
+            // The restored panes are kept at once under their new ids, in the place of the old ones.
+            kept.replaces = kept.settings.layout;
+        }
+        kept.save_due = defer_save;
+        drop(kept);
+        if !defer_save {
             self.save_now(true);
         }
     }
 
+    /// Brings back what the folder holds. Err when it cannot be read or written now: then nothing was opened or changed.
     fn restore_inner(&self) -> Result<(), String> {
         let settings = self.kept.lock().unwrap().settings.clone();
         // A server that took over a running one (a handover) keeps its live panes and reads none of this. The planted
@@ -998,36 +1275,84 @@ impl Restore {
             return Ok(());
         }
         self.ensure_folder()?;
-        let state_path = self.folder.join(STATE);
-        let bytes = match read_capped(&state_path, STATE_BYTES) {
-            Ok(bytes) => bytes,
-            Err(_) if !state_path.exists() => return self.migrate(),
-            Err(_) => {
-                self.engine.notice("The saved tabs could not be read. Boltty started fresh.");
-                return Err("the state file could not be read".into());
+        self.bring_back_saved(&settings, false).map(drop)
+    }
+
+    /// Reads the state file and opens what it holds, `beside` the tabs that are open or on a server with nothing open.
+    /// Whether any tab came back; Err as for `restore_inner`.
+    fn bring_back_saved(&self, settings: &Settings, beside: bool) -> Result<bool, String> {
+        if !self.holds_state() {
+            if !beside && let Err(why) = self.migrate() {
+                eprintln!("boltty: restore: {why}");
             }
-        };
-        let saved = match parse_state(&bytes) {
-            Ok(saved) => saved,
-            Err(why) => {
-                self.engine.notice("The saved tabs could not be read. Boltty started fresh.");
-                return Err(why);
-            }
-        };
-        if saved.groups.is_empty() {
-            return Ok(());
+            return Ok(false);
         }
+        let saved = match read_capped(&self.folder.join(STATE), STATE_BYTES) {
+            Ok(bytes) => parse_state(&bytes),
+            Err(Unread::Gone) => return Ok(false),
+            Err(Unread::TooLarge) => Err("the state file is too large".to_owned()),
+            Err(Unread::Failed(why)) => return Err(why),
+        };
+        let saved = match saved {
+            Ok(saved) if saved.groups.is_empty() => return Ok(false),
+            Ok(saved) => saved,
+            Err(why) => return self.start_fresh(&why).map(|()| false),
+        };
         let restoring = self.folder.join(RESTORING);
         let interrupted = restoring.exists() && !fault("programs-restarted");
-        write_whole(&restoring, b"restoring\n")?;
-        let result = self.bring_back(&saved, &settings, interrupted);
+        write_whole(&restoring, b"restoring\n").map_err(|why| self.named(&why))?;
+        let result = self.bring_back(&saved, settings, interrupted, beside);
         let _ = fs::remove_file(&restoring);
         if interrupted {
             self.engine.notice(
                 "Tabs and output are back; no program was started. The server stopped while restoring last time.",
             );
         }
-        result
+        match result {
+            Ok(()) => Ok(true),
+            Err(why) if beside => {
+                eprintln!("boltty: restore: {why}");
+                let said = "The saved tabs could not be brought back beside the open ones. They stay saved for the \
+                            next start of the session server, and nothing else is saved until then.";
+                self.engine.notice(said);
+                self.engine.set_saving_problem(Some(said.to_owned()));
+                self.engine.set_tabs_held(Some(why));
+                self.kept.lock().unwrap().stuck = true;
+                Ok(false)
+            }
+            Err(why) => self.start_fresh(&why).map(|()| false),
+        }
+    }
+
+    /// Brings back what a start had to leave because the folder could not be used, beside the tabs opened since, and
+    /// saves from then on. If it cannot come back it stays as it is, and nothing is saved over it.
+    fn bring_back_late(&self) {
+        let settings = self.kept.lock().unwrap().settings.clone();
+        let result = self.bring_back_saved(&settings, !self.engine.tab_ids().is_empty());
+        let size = self.size_on_disk();
+        let mut kept = self.kept.lock().unwrap();
+        let back = match result {
+            Ok(back) => back,
+            Err(why) => return self.note_failure(&mut kept, why, size),
+        };
+        if kept.stuck {
+            return;
+        }
+        self.engine.conversations_at_start();
+        kept.owed = false;
+        kept.replaces = true;
+        let saved = self.save_all(&mut kept, true, Save::Now);
+        if saved {
+            self.say_saved_again(&mut kept, if back {
+                "The saved tabs are back, and tabs and output are saved again."
+            } else {
+                "Tabs and output are saved again."
+            });
+        } else if back {
+            // What keeps them from being saved is said by the next look at the folder.
+            self.engine.notice("The saved tabs are back.");
+            kept.refused = Some(String::new());
+        }
     }
 
     /// After a handover the panes are the same panes: each takes its restore id back from the state file, and what runs
@@ -1083,12 +1408,16 @@ impl Restore {
             return Ok(());
         };
         let result = layout_store::restore(&self.engine, &old, true);
-        let _ = fs::remove_file(&old);
+        // One that could not be read stays.
+        if result.is_ok() {
+            let _ = fs::remove_file(&old);
+        }
         result.map(drop)
     }
 
-    /// Opens the saved panes, shows each one's output and line, sets the layout, and starts what was listed.
-    fn bring_back(&self, saved: &Saved, settings: &Settings, interrupted: bool) -> Result<(), String> {
+    /// Opens the saved panes, shows each one's output and line, sets the layout, and starts what was listed. `beside`
+    /// other tabs, these stay as they are, the one in front too, and the saved ones join the window used last.
+    fn bring_back(&self, saved: &Saved, settings: &Settings, interrupted: bool, beside: bool) -> Result<(), String> {
         let engine = &self.engine;
         let defaults = engine.call("v3.shell_defaults", json!({}))?;
         let home = defaults["home"].as_str().map(str::to_owned).or_else(|| platform::home_dir().map(|h| h.to_string_lossy().into_owned())).unwrap_or_else(|| "/".into());
@@ -1119,32 +1448,32 @@ impl Restore {
             })
         };
         let result = (|| {
+            let front = Owner::workspace_get(engine)?;
+            let front = front.groups.get(front.active).map(|group| group.focus.clone()).filter(|_| beside);
+            // Each pane's saved output: skipped, and named in the notice, when it is too large or unreadable. All of it is
+            // read before any pane opens: a new pane may have the id of an old one, whose file it then writes.
+            let mut texts = BTreeMap::new();
+            for old in saved.groups.iter().flat_map(|group| group.layout.leaves()).filter(|_| settings.lines > 0) {
+                match read_capped(&self.file(&old), OUTPUT_BYTES as u64) {
+                    Ok(bytes) => {
+                        texts.insert(old, String::from_utf8_lossy(&bytes).into_owned());
+                    }
+                    Err(Unread::Gone) => {}
+                    Err(Unread::TooLarge) if all_or_nothing => return Err("a saved output is too large".to_owned()),
+                    Err(unread) => {
+                        let why = if unread == Unread::TooLarge { "larger than 1 MiB" } else { "could not be read" };
+                        skipped.push((name_of(&old), why));
+                        self.kept.lock().unwrap().unread.insert(old);
+                    }
+                }
+            }
             for group in &saved.groups {
                 for old in group.layout.leaves() {
                     let pane = saved.panes.get(&old).ok_or("missing saved pane")?;
                     let tab = engine.call("open_tab", json!({"rows": pane.rows, "cols": pane.cols, "allow_agent": false}))?;
                     let id = tab["tab_id"].as_str().ok_or("missing new pane id")?.to_owned();
                     created.push(id.clone());
-                    // The pane's saved output: skipped, and named in the notice, when it is too large or unreadable.
-                    let text = if settings.lines == 0 {
-                        String::new()
-                    } else {
-                        match read_capped(&self.file(&old), crate::restore::OUTPUT_BYTES as u64) {
-                            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
-                            Err(true) => {
-                                if all_or_nothing {
-                                    return Err("a saved output is too large".to_owned());
-                                }
-                                skipped.push((name_of(&old), "larger than 1 MiB"));
-                                String::new()
-                            }
-                            Err(false) if self.file(&old).exists() => {
-                                skipped.push((name_of(&old), "could not be read"));
-                                String::new()
-                            }
-                            Err(false) => String::new(),
-                        }
-                    };
+                    let text = texts.remove(&old).unwrap_or_default();
                     let Again { start, conversation, folder, says, .. } = again.remove(&old).unwrap_or_default();
                     let folder = folder.as_ref().unwrap_or(&pane.cwd);
                     let gone = !Path::new(folder).is_dir();
@@ -1179,9 +1508,9 @@ impl Restore {
                     }
                     engine.show_restored(&id, &text, &line, &after).map_err(|e| e.message)?;
                     // Nothing of the pane can be saved until the stored secrets are known, and its old file goes: what
-                    // was saved, masked then, stays saved under the pane's new name.
-                    if engine.secrets_held() && !text.is_empty() && settings.lines > 0 {
-                        write_whole(&self.file(&id), text.as_bytes())?;
+                    // was saved, masked then, is saved under the pane's new name.
+                    if engine.secrets_held() && !text.is_empty() {
+                        self.kept.lock().unwrap().carried.insert(id.clone(), text);
                     }
                     // A pane's own mode comes back before its shell starts, so the first prompt already follows it.
                     if let Some(classic) = pane.classic {
@@ -1223,7 +1552,6 @@ impl Restore {
                     ids.insert(old, id);
                 }
             }
-            let workspace = Owner::workspace_get(engine)?;
             let groups = saved
                 .groups
                 .iter()
@@ -1236,15 +1564,29 @@ impl Restore {
                     })
                 })
                 .collect::<Result<Vec<_>, String>>()?;
-            Owner::workspace_set(engine, &Workspace { revision: workspace.revision, groups, active: saved.active })?;
+            for tried in 1.. {
+                let workspace = Owner::workspace_get(engine)?;
+                // Beside other tabs these come first; each new pane has had a tab of its own until now.
+                let mut all = workspace.groups;
+                all.retain(|group| beside && !group.layout.leaves().iter().any(|pane| created.contains(pane)));
+                let place = front.as_ref().and_then(|front| all.iter().position(|group| group.layout.contains(front)));
+                let active = place.unwrap_or(all.len() + saved.active);
+                all.extend(groups.iter().cloned());
+                match Owner::workspace_set(engine, &Workspace { revision: workspace.revision, groups: all, active }) {
+                    Ok(_) => break,
+                    // A window changed its tabs in between.
+                    Err(_) if beside && tried < WORKSPACE_TRIES => {}
+                    Err(why) => return Err(why),
+                }
+            }
             for (old, handle) in &saved.handles {
                 if let Some(id) = ids.get(old) {
                     let _ = engine.call("v3.tab_rename", json!({"tab_id": id, "handle": handle}));
                 }
             }
             // The window groups, each with the panes of its tabs as they are now. The planted fault
-            // `restore-forgets-windows` leaves them out.
-            if !fault("restore-forgets-windows") {
+            // `restore-forgets-windows` leaves them out. Tabs that come back beside others are in a window already.
+            if !beside && !fault("restore-forgets-windows") {
                 let restored = saved
                     .windows
                     .iter()
@@ -1271,7 +1613,9 @@ impl Restore {
             for id in created {
                 let _ = engine.call("close_tab", json!({"tab_id": id}));
             }
-            self.engine.notice("The saved tabs could not be read. Boltty started fresh.");
+            let mut kept = self.kept.lock().unwrap();
+            kept.carried.clear();
+            kept.unread.clear();
             return result;
         }
         if !skipped.is_empty() {
@@ -1411,7 +1755,7 @@ impl Restore {
         });
         let said = said.flatten();
         // The planted `file-before-report` believes the file first.
-        let filed = || source.is_some_and(|source| matches!(told_by_file(source, &processes()), Told::Conversation(_)));
+        let filed = || source.is_some_and(|source| matches!(told_by_file(source, &processes()).0, Told::Conversation(_)));
         let said = said.filter(|_| !(fault("file-before-report") && filed()));
         match (&said, own) {
             // The planted `clear-ignored` goes on with what was open before, `file-after-clear` with the file.
@@ -1456,7 +1800,14 @@ impl Restore {
             return ran;
         }
         // The planted `half-file-final` never looks again after a file it could not read.
-        let told = source.map_or(Told::NoFile, |source| told_by_file(source, &processes()));
+        let unchanged = last.as_ref().and_then(|known| {
+            let (path, stamp) = known.file.as_ref().filter(|_| known.missed.is_none())?;
+            (platform::file_stamp(path) == Some(*stamp)).then(|| known.conversation.clone()).flatten()
+        });
+        let (told, file) = match unchanged {
+            Some(conversation) => (Told::Conversation(conversation), last.as_ref().and_then(|known| known.file.clone())),
+            None => source.map_or((Told::NoFile, None), |source| told_by_file(source, &processes())),
+        };
         // Not once the agent reported something else, even if that was refused. The planted
         // `conversation-lost-on-second-restart` forgets it.
         let started_with = || {
@@ -1481,7 +1832,7 @@ impl Restore {
         if given {
             agent.folder = self.started_in(id, kept);
         }
-        let known = Known { first, at: Instant::now(), process: process.clone(), conversation, given, missed };
+        let known = Known { first, at: Instant::now(), process: process.clone(), conversation, file, given, missed };
         kept.known.insert(id.to_owned(), known);
         ran
     }
@@ -1739,7 +2090,7 @@ impl Restore {
             terminals[&id]["used"] = json!(place);
             kept.used.insert(id, place);
         }
-        let mut value = json!({"version": state_version(), "saved_at": now_secs(), "active": workspace.active, "groups": workspace.groups, "terminals": terminals});
+        let mut value = json!({"version": state_version(), "saved_at": null, "active": workspace.active, "groups": workspace.groups, "terminals": terminals});
         // The window groups go beside the groups. The planted fault `windows-inside-groups` writes each tab's window
         // into its group, which an older server refuses.
         let windows = engine.windows_saved();
@@ -1762,37 +2113,113 @@ impl Restore {
         serde_json::to_vec(&value).ok()
     }
 
-    /// The state's bytes without its time, so a state that did not change is not written again.
-    fn without_time(bytes: &[u8]) -> Vec<u8> {
-        serde_json::from_slice::<Value>(bytes)
-            .map(|mut value| {
-                value["saved_at"] = Value::Null;
-                serde_json::to_vec(&value).unwrap_or_default()
-            })
-            .unwrap_or_default()
+    /// The state `undated`, as `state_now` gives it, with the time it is written. States are compared without it, a few
+    /// times a second, so it goes in only here.
+    fn dated(undated: &[u8]) -> Vec<u8> {
+        const NONE: &[u8] = b"\"saved_at\":null";
+        // No text in the state can look like it: there its quotes are escaped.
+        let Some(at) = undated.windows(NONE.len()).position(|part| part == NONE) else { return undated.to_vec() };
+        let mut dated = undated[..at].to_vec();
+        dated.extend_from_slice(format!("\"saved_at\":{}", now_secs()).as_bytes());
+        dated.extend_from_slice(&undated[at + NONE.len()..]);
+        dated
     }
 
     /// Saves pane `id`'s output now; an empty pane, or one showing a full-screen program, keeps its file as it is.
     /// The time noted for the save is from before the text is read, so output that arrives meanwhile counts as new.
-    /// The planted `saved-time-after-text` notes the time afterwards.
+    /// The planted `saved-time-after-text` notes the time afterwards, and `unsaved-output-forgotten` counts output whose
+    /// file could not be written as saved.
     fn save_output(&self, id: &str, kept: &mut Kept) {
-        let lines = kept.settings.lines;
+        // The text is held back until the stored secrets are known: the file stays, and the pane is still due.
+        let Some((text, (saved_at, history))) = self.output_now(id, kept.settings.lines) else { return };
+        if let Some(text) = text {
+            if self.store(kept, &self.file(id), text.as_bytes()) {
+                kept.files.insert(id.to_owned());
+            } else if !fault("unsaved-output-forgotten") {
+                // What could not be written is still due, at the next pass.
+                if let Some((_, known)) = kept.saved.get_mut(id) {
+                    *known = history;
+                }
+                return;
+            }
+        }
+        kept.saved.insert(id.to_owned(), (saved_at, history));
+    }
+
+    /// Pane `id`'s output to save, with what `Kept::saved` notes of it: no text for an empty pane or one showing a
+    /// full-screen program. None while it is held back.
+    fn output_now(&self, id: &str, lines: usize) -> Option<(Option<String>, (Instant, usize))> {
         let begun = Instant::now();
         let text = match self.engine.agent_conversation(id, lines, OUTPUT_BYTES) {
             Ok(Some(text)) => Some(text),
-            _ => match self.engine.saved_output(id, lines, OUTPUT_BYTES) {
-                Ok(text) => text,
-                // The text is held back until the stored secrets are known: the file stays, and the pane is still due.
-                Err(_) => return,
-            },
+            _ => self.engine.saved_output(id, lines, OUTPUT_BYTES).ok()?,
         };
         let history = self.engine.history_size(id).unwrap_or(0);
-        let saved_at = if fault("saved-time-after-text") { Instant::now() } else { begun };
-        kept.saved.insert(id.to_owned(), (saved_at, history));
-        let Some(text) = text else { return };
-        if self.ensure_folder().is_ok() && write_whole(&self.file(id), text.as_bytes()).is_ok() {
-            kept.files.insert(id.to_owned());
+        Some((text, (if fault("saved-time-after-text") { Instant::now() } else { begun }, history)))
+    }
+
+    /// Replaces what the last server kept, now that it is brought back, with what this one has: every new file is
+    /// written beside the old ones first, so that nothing is lost when that fails. True once it is done.
+    fn replace(&self, kept: &mut Kept, save: Save) -> bool {
+        let Some(now) = self.state_now(kept, save) else { return false };
+        if self.ensure_folder().is_err() {
+            return false;
         }
+        let lines = kept.settings.lines;
+        let (mut files, mut notes) = (Vec::new(), Vec::new());
+        for pane in self.engine.tab_ids().into_iter().filter(|_| lines > 0) {
+            let (text, note) = self.output_now(&pane, lines).unzip();
+            notes.extend(note.map(|note| (pane.clone(), note)));
+            if let Some(text) = text.flatten().or_else(|| kept.carried.get(&pane).cloned()) {
+                files.push((pane, text));
+            }
+        }
+        let state = Self::dated(&now);
+        let mut written = Vec::new();
+        let result = files
+            .iter()
+            .map(|(pane, text)| (self.file(pane), text.as_bytes()))
+            .chain([(self.folder.join(STATE), state.as_slice())])
+            .try_for_each(|(path, bytes)| write_beside(&path, bytes).map(|temp| written.push((temp, path))))
+            .map_err(|why| self.named(&why))
+            .and_then(|()| if kept.unread.is_empty() { Ok(()) } else { self.set_aside(&kept.unread, false).map(drop) });
+        if let Err(why) = result {
+            for (temp, _) in written {
+                let _ = fs::remove_file(temp);
+            }
+            self.engine.set_tabs_held(Some(why.clone()));
+            let size = files.iter().map(|(_, text)| text.len()).sum::<usize>() + state.len();
+            self.note_failure(kept, why, size);
+            return false;
+        }
+        kept.unread.clear();
+        // From here on no room is needed. The state goes last.
+        let mut failed = None;
+        for (temp, path) in written {
+            if let Err(error) = fs::rename(&temp, &path) {
+                let _ = fs::remove_file(&temp);
+                failed = Some(self.named(&error.to_string()));
+            }
+        }
+        if let Some(why) = failed {
+            self.note_failure(kept, why, state.len());
+            return false;
+        }
+        kept.files = files.into_iter().map(|(pane, _)| pane).collect();
+        // The old panes' files are read, and a file with no pane is left from something else: they go (the planted
+        // `files-kept` keeps them).
+        if !fault("files-kept") {
+            for pane in self.files_on_disk().difference(&kept.files) {
+                let _ = fs::remove_file(self.file(pane));
+            }
+        }
+        kept.saved.extend(notes);
+        kept.state = Some(now);
+        kept.state_changed = None;
+        kept.carried.clear();
+        kept.replaces = false;
+        self.engine.set_tabs_held(None);
+        true
     }
 
     /// One look, a few times a second: the layout a second after it changed; the output of panes with new output
@@ -1809,7 +2236,9 @@ impl Restore {
         if self.engine.layout_saves_held() {
             let begins = !kept.held;
             kept.held = true;
-            if begins && kept.settings.layout && kept.settings.lines > 0 {
+            if begins && kept.replaces {
+                self.replace(&mut kept, Save::Now);
+            } else if begins && kept.settings.layout && kept.settings.lines > 0 && !kept.owed {
                 for pane in self.engine.tab_ids() {
                     self.save_output(&pane, &mut kept);
                 }
@@ -1858,15 +2287,36 @@ impl Restore {
                 self.type_start(start, &mut kept);
             }
         }
+        if kept.looked.is_none_or(|at| at.elapsed() >= FOLDER_LOOK) {
+            self.look_at_folder(&mut kept);
+        }
+        if kept.owed {
+            // The planted `held-tabs-wait-for-restart` leaves them for the next start.
+            let comes_back = kept.usable && !kept.stuck && !fault("held-tabs-wait-for-restart");
+            drop(kept);
+            if comes_back {
+                self.bring_back_late();
+            }
+            return;
+        }
+        if !kept.usable && !fault("unsaved-output-forgotten") {
+            return;
+        }
+        // After a time without saves everything unsaved is written at once.
+        if kept.usable && (kept.replaces || kept.refused.is_some()) {
+            if self.save_all(&mut kept, false, Save::Now) {
+                self.say_saved_again(&mut kept, "Tabs and output are saved again.");
+            }
+            return;
+        }
         // The layout: written a second after it changed.
         if let Some(now) = self.state_now(&mut kept, Save::Look) {
-            let changed = kept.state.as_deref().map(Self::without_time) != Some(Self::without_time(&now));
+            let changed = kept.state.as_ref() != Some(&now);
             if changed {
                 match &kept.state_changed {
-                    Some((since, bytes)) if Self::without_time(bytes) == Self::without_time(&now) => {
+                    Some((since, bytes)) if *bytes == now => {
                         if since.elapsed() >= Duration::from_secs(1)
-                            && self.ensure_folder().is_ok()
-                            && write_whole(&self.folder.join(STATE), &now).is_ok()
+                            && self.store(&mut kept, &self.folder.join(STATE), &Self::dated(&now))
                         {
                             kept.state = Some(now);
                             kept.state_changed = None;
@@ -1934,35 +2384,96 @@ impl Restore {
 
     fn save(&self, all: bool, shutdown: bool) {
         let mut kept = self.kept.lock().unwrap();
-        if !kept.ready || !kept.settings.layout {
+        if !kept.ready || !kept.settings.layout || kept.owed {
             return;
         }
-        if let Some(now) = self.state_now(&mut kept, if shutdown { Save::Shutdown } else { Save::Now })
-            && self.ensure_folder().is_ok()
-            && write_whole(&self.folder.join(STATE), &now).is_ok()
-        {
-            kept.state = Some(now);
-            kept.state_changed = None;
+        self.save_all(&mut kept, all, if shutdown { Save::Shutdown } else { Save::Now });
+    }
+
+    /// Writes the state, and with `all` every pane's output (else those with new output). False when something could not
+    /// be written. The planted `saved-files-swapped-singly` writes over what a restart brought back file by file.
+    fn save_all(&self, kept: &mut Kept, all: bool, save: Save) -> bool {
+        if kept.replaces && !fault("saved-files-swapped-singly") {
+            return self.replace(kept, save);
         }
-        if kept.settings.lines == 0 {
-            return;
+        let Some(now) = self.state_now(kept, save) else { return false };
+        if !self.store(kept, &self.folder.join(STATE), &Self::dated(&now)) {
+            return false;
         }
-        for pane in self.engine.tab_ids() {
+        kept.state = Some(now);
+        kept.state_changed = None;
+        for pane in self.engine.tab_ids().into_iter().filter(|_| kept.settings.lines > 0).collect::<Vec<_>>() {
             let since = kept.saved.get(&pane).map(|(at, _)| *at);
             let new_output = match (since, self.engine.last_output(&pane).ok()) {
                 (Some(saved), Some(output)) => output > saved,
                 _ => true,
             };
             if all || new_output {
-                self.save_output(&pane, &mut kept);
+                self.save_output(&pane, kept);
+            }
+            if !kept.usable {
+                return false;
             }
         }
+        kept.replaces = false;
+        true
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_time_goes_into_the_state_as_it_is_written() {
+        let state = json!({"version": 2, "saved_at": null, "active": 0, "groups": [{"name": "\"saved_at\":null"}], "terminals": {"t1": {"command": "\"saved_at\":null"}}});
+        let written = Restore::dated(&serde_json::to_vec(&state).unwrap());
+        let read: Value = serde_json::from_slice(&written).unwrap();
+        assert!(read["saved_at"].as_i64().is_some_and(|at| (now_secs() - at).abs() <= 1));
+        assert_eq!(read["groups"], state["groups"]);
+        assert_eq!(read["terminals"], state["terminals"]);
+    }
+
+    /// A restore in a folder of its own, which the test removes.
+    fn in_folder(name: &str) -> Restore {
+        let top = std::env::temp_dir().join(format!("boltty-restore-{name}-{}", std::process::id()));
+        fs::create_dir_all(&top).unwrap();
+        let settings = Settings::of(&Config::default());
+        let restore = Restore::new(Engine::new(), &top.join("s.sock"), settings).unwrap();
+        Restore { folder: top.join("state/restore/x"), ..restore }
+    }
+
+    #[test]
+    fn a_damaged_state_file_is_kept_aside_with_its_output() {
+        let restore = in_folder("damaged");
+        restore.ensure_folder().unwrap();
+        fs::write(restore.folder.join(STATE), "{").unwrap();
+        fs::write(restore.file("t1"), "text").unwrap();
+        let first = restore.set_aside(&restore.files_on_disk(), true).unwrap();
+        assert_eq!(fs::read(first.join(STATE)).unwrap(), b"{");
+        assert_eq!(fs::read(first.join("t1.scrollback")).unwrap(), b"text");
+        assert!(!restore.holds_state() && restore.files_on_disk().is_empty());
+        // Another one goes into a folder of its own.
+        fs::write(restore.file("t1"), "later").unwrap();
+        assert_ne!(restore.set_aside(&restore.files_on_disk(), true).unwrap(), first);
+        assert_eq!(fs::read(first.join("t1.scrollback")).unwrap(), b"text");
+        fs::remove_dir_all(restore.socket.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_file_says_why_it_was_not_read() {
+        let restore = in_folder("unread");
+        restore.ensure_folder().unwrap();
+        let path = restore.folder.join(STATE);
+        assert_eq!(read_capped(&path, 4), Err(Unread::Gone));
+        write_whole(&path, b"12345").unwrap();
+        assert_eq!(read_capped(&path, 5), Ok(b"12345".to_vec()));
+        assert_eq!(read_capped(&path, 4), Err(Unread::TooLarge));
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert!(matches!(read_capped(&path, 4), Err(Unread::Failed(why)) if why.starts_with(&path.display().to_string())));
+        fs::remove_dir_all(restore.socket.parent().unwrap()).unwrap();
+    }
 
     #[test]
     fn a_socket_names_the_same_folder_every_time_and_another_one_another() {

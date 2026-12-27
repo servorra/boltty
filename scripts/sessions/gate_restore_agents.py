@@ -79,6 +79,9 @@ Checks (expected values fixed before the build). "Agent" is gate-agent, resumed 
   R20d the keyring silent, eight reboots one after another: the same three after each
   R20c an agent typed while the keyring is silent, a reboot, still silent: it comes back with its conversation; no file of
        the saved tabs holds the words typed with it at any moment
+  R21  a value that becomes a secret later: an agent runs with a word in its command line that no pattern knows, and
+       state.json holds it. The word is stored in the keyring as a model's key and the server is told of the model: within
+       6 s state.json holds the same command with a star for each of its bytes, and the word nowhere
 
 Prints "PASS Rn name" or "FAIL Rn name: why" per check, then "gate-restore-agents: PASS" (exit 0) or
 "gate-restore-agents: FAIL Rn ..." (exit 1). FAULTS lists each planted fault and the checks it must fail.
@@ -1254,6 +1257,30 @@ def r20c(suite: Suite, expect: Expect) -> None:
         expect.equal("started", h.starts(mark), want)
 
 
+def r21(suite: Suite, expect: Expect) -> None:
+    word, host = "plum-orchard-lantern-meadow", "127.0.0.1:9"
+    address = f"http://{host}/v1"
+    with keyring_server(suite) as (h, keyring):
+        h.pane("typed", f"gate-agent --label {word}")
+        file = h.restore_folder / "state.json"
+
+        def command() -> str | None:
+            panes = json.loads(file.read_text())["terminals"].values()
+            return next((pane.get("command") for pane in panes if Path(pane["cwd"]).name == "typed"), None)
+
+        # Without this the check would pass on a line that was never saved, or was masked from the start.
+        wait(lambda: command() is not None, REREAD + 6)
+        if not expect.equal("the command saved before", command(), f"gate-agent --label {word}"):
+            return
+        keyring.store_key(host, address, word)
+        model = {"name": "gate-model", "kind": "local", "server": "lmstudio", "protocol": "openai", "url": address}
+        assert h.owner
+        h.owner.call(4, "ai_models_set", ai_models=[{**model, "model": "gate"}], ai_default="gate-model")
+        wait(lambda: word not in file.read_text(), 6)
+        expect.equal("the command saved 6 s after the word was stored", command(), f"gate-agent --label {'*' * len(word)}")
+        expect.that(word not in file.read_text(), "state.json still holds the word")
+
+
 CHECKS: dict[str, tuple[str, Callable[[Suite, Expect], None]]] = {
     "R1": ("typed-agent-back", r1),
     "R2": ("not-an-agent", r2),
@@ -1301,6 +1328,7 @@ CHECKS: dict[str, tuple[str, Callable[[Suite, Expect], None]]] = {
     "R20b": ("silent-keyring-twice", r20b),
     "R20c": ("typed-while-silent", r20c),
     "R20d": ("silent-keyring-eight-times", r20d),
+    "R21": ("secret-known-later", r21),
 }
 # Each planted fault (BOLTTY_CONTROL_FAULT on the server) and the checks it must fail; every other check passes.
 FAULTS: dict[str, list[str]] = {
@@ -1369,6 +1397,7 @@ FAULTS: dict[str, list[str]] = {
     "ended-agent-resumed": ["R16", "R19b", "R19c"],
     "agent-lost-on-update": ["R18"],
     "stopping-agent-forgotten": ["R19"],
+    "masked-line-kept": ["R21"],
     # Not R20d: its reboots follow within the 25 s in which a start counts as what was typed.
     "held-line-is-nothing": ["R20b", "R20c"],
 }

@@ -7,8 +7,6 @@
 use boltty_api::Client;
 use serde_json::{Value, json};
 
-use crate::field_paste;
-
 /// The longest text the server looks for, in bytes.
 pub const QUERY_LIMIT: usize = 256;
 /// The largest view the server may answer with, either way and in cells: a bigger one is a broken answer.
@@ -184,31 +182,8 @@ impl PaneFind {
         count_label(&self.query, self.found.total)
     }
 
-    /// Text typed into the bar: the matches of the longer text, the first one current.
-    pub fn type_text(&mut self, client: &Client, typed: &str) -> Result<(), String> {
-        if typed.is_empty() {
-            return Ok(());
-        }
-        let query = extended(&self.query, typed)?;
-        self.search(client, query, false, false)
-    }
-
-    /// The clipboard's text after what is typed (see [`field_paste::paste`]): the matches of the longer text, the first
-    /// one current.
-    pub fn paste(&mut self, client: &Client, text: &str) -> Result<(), String> {
-        let mut query = self.query.clone();
-        if !field_paste::paste(&mut query, &mut false, text, &field_paste::Rule::search(QUERY_LIMIT))? {
-            return Ok(());
-        }
-        self.search(client, query, false, false)
-    }
-
-    /// Backspace: the last character goes, and the matches of what is left are found.
-    pub fn backspace(&mut self, client: &Client) -> Result<(), String> {
-        let mut query = self.query.clone();
-        if query.pop().is_none() {
-            return Ok(());
-        }
+    /// The bar's text is `query` now: its matches, the first one current.
+    pub fn find(&mut self, client: &Client, query: String) -> Result<(), String> {
         self.search(client, query, false, false)
     }
 

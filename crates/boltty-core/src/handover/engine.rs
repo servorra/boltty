@@ -11,7 +11,7 @@
 
 use super::{
     Command, Commands, CoreError, Engine, Inner, ResultState, State, Tab, actions, agent_session, ai_help, error,
-    events, window_changes,
+    events, kept_output::{KEPT_MOST, KeptOutput}, window_changes,
 };
 use crate::handover::{
     Reader, Result, Writer, restore_ago, restore_ago_opt, restore_serde, restore_string_opt, save_ago, save_ago_opt,
@@ -33,8 +33,6 @@ use std::{
 /// count.
 const MAX_TABS: usize = 4096;
 const MAX_COMMANDS: usize = 1 << 20;
-/// A command keeps the newest 8 MiB of its output, raw and masked.
-const MAX_OUTPUT: usize = 8 * 1024 * 1024;
 
 /// A server update in progress: the state written and the terminals taken back from their threads.
 pub struct Handover {
@@ -114,17 +112,17 @@ fn save_result(w: &mut Writer, state: &ResultState) {
     save_string_opt(w, failure.as_deref());
 }
 
-fn restore_deque(r: &mut Reader<'_>) -> Result<VecDeque<u8>> {
-    let len = r.usize_max(MAX_OUTPUT, "a command's kept output")?;
+fn restore_kept(r: &mut Reader<'_>) -> Result<KeptOutput> {
+    let len = r.usize_max(KEPT_MOST, "a command's kept output")?;
     let mut out = VecDeque::with_capacity(len);
     for _ in 0..len {
         out.push_back(r.u8()?);
     }
-    Ok(out)
+    Ok(KeptOutput::carried(out))
 }
 
 fn restore_result(r: &mut Reader<'_>, tab: &Tab) -> Result<ResultState> {
-    let safe = restore_deque(r)?;
+    let safe = restore_kept(r)?;
     let safe_total = r.u64()?;
     let mut maskers = [None, None];
     for masker in &mut maskers {
@@ -147,7 +145,7 @@ fn restore_result(r: &mut Reader<'_>, tab: &Tab) -> Result<ResultState> {
         second,
         masking_failed: r.bool()?,
         finished_event: r.bool()?,
-        output: restore_deque(r)?,
+        output: restore_kept(r)?,
         total: r.u64()?,
         exited: r.bool()?,
         drained: r.bool()?,
@@ -472,6 +470,7 @@ fn save_tab(w: &mut Writer, tab: &Tab, carried: Option<(&Arc<Command>, &Released
         ai,
         tool_armed,
         pane_signal: _,
+        masked_line: _,
         reader_cache: _,
         side: _,
         reports,
@@ -554,6 +553,7 @@ fn restore_tab(
         actions: Mutex::new(actions::ActionState::default()),
         last_actor: Mutex::new(String::new()),
         agent_tool: Mutex::new(None),
+        masked_line: Mutex::new(None),
         agent: Mutex::new(None::<Arc<agent_session::AgentSession>>),
         ai: Mutex::new(ai_help::Conversation::default()),
         tool_armed: AtomicBool::new(false),

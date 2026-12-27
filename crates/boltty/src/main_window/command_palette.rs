@@ -6,8 +6,10 @@
 
 use boltty_core::layout::Axis;
 use boltty_state::{
-    command_palette::{Command, Context as PaletteContext, Entry, Query, entries, rank, scroll_to_show},
+    command_palette::{Command, Context as PaletteContext, Entry, QUERY_LIMIT, entries, rank, scroll_to_show},
+    field_paste::Rule,
     keys::{Action, Chord, Key, action_for, chords_for},
+    line_field::LineField,
     list_selection::ListKey,
 };
 use gpui::{
@@ -17,11 +19,11 @@ use gpui::{
 
 use super::{MainWindow, SCREEN as MAIN_SCREEN, chord_of};
 use crate::{
-    clipboard_text::pasted_by,
     control_look::paint,
     controls::{Control, Group, Kind},
     icons::Icon,
     popover::{Area, Opener, Placement},
+    text_field::{Look, TextField},
     tokens as t,
 };
 
@@ -42,7 +44,7 @@ const PANE_NAME: &str = "this pane";
 /// What the open palette keeps: what was typed, the pane it opened over, and the first row in view.
 #[derive(Default)]
 pub(super) struct PaletteState {
-    query: Query,
+    query: TextField,
     pane: Option<String>,
     first: usize,
 }
@@ -97,6 +99,7 @@ fn keystroke_of(chord: Chord) -> Keystroke {
         Key::Tab => "tab".into(),
         Key::Backspace => "backspace".into(),
         Key::Delete => "delete".into(),
+        Key::Insert => "insert".into(),
         Key::Up => "up".into(),
         Key::Down => "down".into(),
         Key::Left => "left".into(),
@@ -178,6 +181,7 @@ impl MainWindow {
             pane: pane.clone(),
         };
         self.palette_state = PaletteState {
+            query: TextField::new(LineField::new(Rule::search(QUERY_LIMIT))),
             pane,
             ..PaletteState::default()
         };
@@ -221,6 +225,7 @@ impl MainWindow {
             }),
         };
         let query = self.palette_state.query.text();
+        let query = query.as_str();
         let mut found = entries(&context, query);
         // The help panel's own window, with AI features on: after the Help panel row when that is listed, else
         // before the offer to run the query.
@@ -261,8 +266,8 @@ impl MainWindow {
         found
     }
 
-    /// A key while the palette's own line has the keyboard: the list's keys, then typing and Backspace, which filter
-    /// the list and select its first row again. True when the key was taken.
+    /// A key while the palette's own line has the keyboard: the list's keys, then the field's. True when the key was
+    /// taken.
     fn palette_typed(
         &mut self,
         event: &KeyDownEvent,
@@ -272,9 +277,9 @@ impl MainWindow {
         if !self.popover.holds_keyboard(window) {
             return false;
         }
-        let stroke = &event.keystroke;
-        if let Some(chord) = chord_of(stroke) {
-            match self.popover.list_key(chord) {
+        let field = self.palette_state.query.clone();
+        if let Some(chord) = chord_of(&event.keystroke) {
+            match self.popover.list_key_under(chord, field.is_empty()) {
                 ListKey::Moved => {
                     cx.notify();
                     return true;
@@ -286,29 +291,20 @@ impl MainWindow {
                 ListKey::Ignored => {}
             }
         }
-        let modifiers = &stroke.modifiers;
-        let pasted = pasted_by(stroke, cx);
-        if pasted.is_none() && (modifiers.control || modifiers.alt || modifiers.platform) {
+        let Some(told) = field.key(event, cx) else {
             return false;
-        }
-        let paste = pasted.is_some();
-        let changed = if let Some(text) = pasted {
-            let outcome = self.palette_state.query.paste(&text);
-            self.paste_outcome(outcome, cx)
-        } else if chord_of(stroke).is_some_and(|chord| chord.key == Key::Backspace) {
-            self.palette_state.query.backspace()
-        } else {
-            stroke
-                .key_char
-                .as_deref()
-                .is_some_and(|typed| self.palette_state.query.insert(typed))
         };
-        if changed {
-            self.palette_state.first = 0;
-            self.popover.restart_list(self.palette_entries().len());
-            cx.notify();
+        if self.field_told(told, cx) {
+            self.palette_filtered(cx);
         }
-        changed || paste
+        true
+    }
+
+    /// After the query changed: the list starts again at its first row.
+    fn palette_filtered(&mut self, cx: &mut Context<Self>) {
+        self.palette_state.first = 0;
+        self.popover.restart_list(self.palette_entries().len());
+        cx.notify();
     }
 
     /// Runs the row at `index` of the list, after closing the palette, which gives the pane back its keyboard.
@@ -517,7 +513,7 @@ impl MainWindow {
             .flex_col()
             .w(px(t::PALETTE_WIDTH))
             .max_w(window.viewport_size().width - px(2.0 * t::POPOVER_WINDOW_MARGIN))
-            .child(self.palette_line(holds, hair))
+            .child(self.palette_line(hair, cx))
             .child(rows)
             .child(self.palette_footer(hair));
         let keys = cx.entity();
@@ -540,35 +536,29 @@ impl MainWindow {
 
     /// The search line: the icon, what was typed (or the placeholder) and the caret while the line has the keyboard.
     /// Its bottom edge is the line between it and the rows, inside its `PALETTE_INPUT_HEIGHT`.
-    fn palette_line(&self, holds: bool, hair: f32) -> AnyElement {
+    fn palette_line(&self, hair: f32, cx: &Context<Self>) -> AnyElement {
         let colors = &self.colors;
-        let typed = self.palette_state.query.text();
         let line = t::PALETTE_INPUT_HEIGHT - hair;
-        let (text, ink) = if typed.is_empty() {
-            (PLACEHOLDER.to_owned(), colors.muted_foreground)
-        } else {
-            (typed.to_owned(), colors.foreground)
-        };
+        let field = self.palette_state.query.clone();
+        let typed = field.text();
+        let look = Look {
+            text: t::TEXT_TITLE,
+            line,
+            caret: (t::CARET_WIDTH, t::PALETTE_CARET_HEIGHT),
+            gap: t::SPACE_2,
+            placeholder: Some((PLACEHOLDER.into(), colors.muted_foreground)),
+            ..Look::new("palette", SCREEN, None, colors, self.kit.record())
+        }
+        .typed_with(self.popover.own_focus());
+        let tell = Self::field_tell(cx, |this, _, cx| this.palette_filtered(cx));
         // The text fills the line's height, so the landmark the design gate measures it in is the whole line.
         let text = div()
             .relative()
+            .flex_1()
             .min_w_0()
-            .overflow_hidden()
-            .whitespace_nowrap()
-            .text_ellipsis()
-            .line_height(px(line))
-            .text_size(px(t::TEXT_TITLE))
             .font_weight(FontWeight(f32::from(t::WEIGHT_REGULAR)))
-            .text_color(paint(ink, 1.0))
-            .child(text)
-            .child(self.kit.record().landmark_with_text("popover-input", 0, typed.to_owned()));
-        let caret = holds.then(|| {
-            div()
-                .flex_none()
-                .w(px(t::CARET_WIDTH))
-                .h(px(t::PALETTE_CARET_HEIGHT))
-                .bg(paint(colors.foreground, 1.0))
-        });
+            .child(field.into_line(look, tell))
+            .child(self.kit.record().landmark_with_text("popover-input", 0, typed));
         let mut row = div()
             .flex()
             .flex_none()
@@ -585,18 +575,7 @@ impl MainWindow {
                     .size(px(t::ICON_SIZE_ROW))
                     .text_color(paint(colors.muted_foreground, 1.0)),
             );
-        // The caret stands where the next letter goes: before the placeholder, after typed text.
-        let words = div()
-            .flex()
-            .flex_1()
-            .min_w_0()
-            .items_center()
-            .gap(px(t::SPACE_2));
-        row = if typed.is_empty() {
-            row.child(words.children(caret).child(text))
-        } else {
-            row.child(words.child(text).children(caret))
-        };
+        row = row.child(text);
         row.into_any_element()
     }
 

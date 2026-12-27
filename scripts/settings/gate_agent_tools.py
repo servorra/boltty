@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """Gate for the agent tools on Settings > Agents: Add agent, Remove, up to 32 tools, and what a page reset leaves.
 
-Usage: gate_agent_tools.py [--app PATH] [--fault NAME] [--only AG1|...|AG7] [--keep]
+Usage: gate_agent_tools.py [--app PATH] [--fault NAME] [--only AG1|...|AG8] [--keep]
 
 Record contract (screen "settings", Settings > Agents):
   - tool N (0 to 31) is the row with key "agents.N.acp_command": its landmark agent-tool-row (index N, field agent: the
@@ -30,6 +30,10 @@ F = name "Fake Tool", command "fake-tool --x".
                     is gone and agents is exactly as before. Fault page-reset-clears-agents.
   AG7 AI off        With post_ai true the page has no tool row, no Remove and no Add agent.
                     Fault postai-agent-tool-rows.
+  AG8 sheet again   The editor closed after typing in it, then opened again with Add agent: both fields are empty, and
+                    with no click "x" gives "x" in Name, then Tab and "y" gives "y" in Command. Three times: closed with
+                    Escape after a name alone; closed with Escape after a name and a command; closed with Done, which
+                    adds F. Escape writes nothing. No planted fault.
 
 Prints one "PASS AGn name" or "FAIL AGn name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Window faults
 go in BOLTTY_CONTROL_FAULT (--fault NAME).
@@ -59,6 +63,7 @@ GATE = kit.Gate(
         "AG5": "limits",
         "AG6": "page-reset",
         "AG7": "ai-off",
+        "AG8": "sheet-again",
     },
     faults={
         "agent-add-not-written": "AG1",
@@ -261,5 +266,43 @@ def ag7():
     return wrong
 
 
+def sheet_text(win):
+    """The text in the editor's fields, Name then Command, as the record has it."""
+    fields = {c["label"]: c.get("field_text") for c in kit.ui.controls(win)
+              if c.get("group") == "agent-editor" and c["kind"] == "field"}
+    return fields.get("Name"), fields.get("Command")
+
+
+def empty_again(win, wrong, what):
+    """Opens the editor and types in it as it stands: a click would start the field's edit anew."""
+    open_editor(win)
+    time.sleep(0.5)
+    steps = (("opened", (), ("", "")), ('"x" typed', ("x",), ("x", "")), ('Tab and "y"', ("Tab", "y"), ("x", "y")))
+    for step, keys, want in steps:
+        if keys:
+            win.key(*keys)
+        kit.expect(wrong, f"{what}, {step}", lambda: sheet_text(win), want, seconds=1.5)
+    drop_editor(win)
+
+
+def ag8():
+    wrong = []
+    with window({"agents": DEFAULTS}) as win:
+        kit.open_page(win, "Agents")
+        before = kit.raw(win)
+        for what, name, command in (("after a name", "Old name", ""), ("after both", "Old name", "old-command")):
+            fill(win, name, command)
+            kit.expect(wrong, f"{what}, typed", lambda: sheet_text(win), (name, command))
+            drop_editor(win)
+            empty_again(win, wrong, what)
+        kit.unchanged(wrong, "Escape", win, before)
+        fill(win, FAKE["name"], FAKE["command"])
+        kit.click(win, kit.reach(win, "agent-editor", "Done"))
+        kit.expect(wrong, "agents after Done", lambda: kit.agents_of(win), [*DEFAULTS, FAKE])
+        empty_again(win, wrong, "after Done")
+        kit.expect(wrong, "agents at the end", lambda: kit.agents_of(win), [*DEFAULTS, FAKE])
+    return wrong
+
+
 if __name__ == "__main__":
-    sys.exit(GATE.run({"AG1": ag1, "AG2": ag2, "AG3": ag3, "AG4": ag4, "AG5": ag5, "AG6": ag6, "AG7": ag7}))
+    sys.exit(GATE.run({"AG1": ag1, "AG2": ag2, "AG3": ag3, "AG4": ag4, "AG5": ag5, "AG6": ag6, "AG7": ag7, "AG8": ag8}))

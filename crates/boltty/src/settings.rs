@@ -26,6 +26,7 @@ use boltty_state::{
     field_paste::{LINE, Rule, SECRET, paste},
     config::{Config, DefaultValue, SettingDefault, default_of},
     keys::{Chord, Key},
+    line_field::LineField,
     settings::Settings,
     themes::{Appearance, Colors, Theme},
 };
@@ -43,6 +44,7 @@ use crate::{
     control_record::{ControlRecord, Faults},
     controls::{Control, Group, Kind, Kit, interface_font},
     icons::Icon,
+    text_field::{Look, Tell, TextField, Told},
     theme_card::{Face, Mark},
     tokens as t,
     window_theme::ThemeLists,
@@ -450,8 +452,30 @@ pub struct Row {
     /// A small button by an empty field that writes a text into it: beside the field, or under it when the two do not
     /// fit side by side. Gone while the field holds anything, also what is still being typed.
     pub fill_button: Option<(SharedString, ButtonAction)>,
+    /// The row is part of a card.
+    pub card: Option<CardPart>,
     /// Boxes under the row, each naming something the row does not cover, with a small button.
     pub notes: Vec<Note>,
+}
+
+/// A row's place in a card that several rows make together (an agent tool's): its label stands left of its field.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CardPart {
+    /// The card's first row: its title and Remove on a line of their own, then its field under this label.
+    Head(&'static str),
+    /// A row further down, whose title is its field's label.
+    Middle,
+    /// The last one.
+    Last,
+}
+
+/// Whether a line parts `row` from the one above it: not within a card, nor between a card and the words that lead to it.
+fn parted(above: &Row, row: &Row) -> bool {
+    match row.card {
+        None => true,
+        Some(CardPart::Head(_)) => above.card.is_some(),
+        Some(CardPart::Middle | CardPart::Last) => false,
+    }
 }
 
 /// A box under a row: what it is about, what it says of it, and its button.
@@ -574,7 +598,16 @@ impl Row {
             chevron: None,
             fill_button: None,
             notes: Vec::new(),
+            card: None,
         }
+    }
+
+    /// The row as part of a card, its description as its field's tooltip.
+    #[must_use]
+    pub fn card(mut self, part: CardPart) -> Self {
+        self.card = Some(part);
+        self.fill = true;
+        self
     }
 
     /// A row with a sentence where its control would be.
@@ -1153,6 +1186,10 @@ pub enum Request {
     Store(Changes),
     /// A click on the field of row `index`: it takes the keyboard and starts an edit.
     Edit(usize),
+    /// The mouse or an input method did something to the text of row `index`'s field.
+    Typed(usize, Told),
+    /// The same in the sign-in dialog's paste field.
+    Pasted(Told),
     /// A click on the slider of row `index`, at the pointer.
     Slide(usize),
     /// The wheel over the body, in logical px down, and whether it was a wheel notch (which glides).
@@ -1190,11 +1227,33 @@ pub enum KeyOutcome {
     Preview(Option<String>),
 }
 
-/// A field's edit: the row, the text as typed, and whether Ctrl+A selected all of it (typing then replaces it).
+/// A field's edit: the row, and what is typed in it.
 struct Edit {
     row: usize,
-    text: String,
-    select_all: bool,
+    typing: Typing,
+}
+
+enum Typing {
+    /// A row's one-line field.
+    Line(TextField),
+    /// A text area: the text as typed, and whether Ctrl+A selected all of it (typing then replaces it).
+    Area { text: String, select_all: bool },
+}
+
+impl Edit {
+    fn text(&self) -> String {
+        match &self.typing {
+            Typing::Line(field) => field.text(),
+            Typing::Area { text, .. } => text.clone(),
+        }
+    }
+}
+
+/// A row's one-line field from one frame to the next, with the row it was made for.
+struct Line {
+    row: (&'static str, SharedString),
+    field: TextField,
+    secret: bool,
 }
 
 /// The Settings window's state, kept by the main window.
@@ -1228,6 +1287,8 @@ pub struct SettingsWindow {
     give_back: Option<FocusHandle>,
     /// Each field's focus, by its row's place on the page.
     fields: Vec<FocusHandle>,
+    /// The one-line fields by row; None for a row without one.
+    lines: Vec<Option<Line>>,
     /// A text area's scroll, by its row's place: the text scrolls to its end while it is typed in.
     areas: Vec<ScrollHandle>,
     /// Each theme card's focus and last drawn box, dark then light, by its place in the list.
@@ -1305,6 +1366,7 @@ impl SettingsWindow {
             focus: cx.focus_handle(),
             give_back: None,
             fields: Vec::new(),
+            lines: Vec::new(),
             areas: Vec::new(),
             cards: Default::default(),
             card_boxes: Rc::default(),
@@ -1690,6 +1752,9 @@ impl SettingsWindow {
             self.fields.push(cx.focus_handle());
         }
         window.focus(&self.fields[index].clone(), cx);
+        // A sheet opened again starts empty, not with what was typed in it the last time.
+        let rows = self.rows();
+        self.refresh_lines(&rows);
         self.begin_edit(index);
     }
 
@@ -1703,6 +1768,9 @@ impl SettingsWindow {
             self.fields.push(cx.focus_handle());
         }
         window.focus(&self.fields[index].clone(), cx);
+        // The setting may have changed since the last frame: the edit starts with its text, not with what was drawn.
+        let rows = self.rows();
+        self.refresh_lines(&rows);
         self.begin_edit(index);
     }
 
@@ -2052,6 +2120,7 @@ impl SettingsWindow {
         }
         self.open = false;
         self.edit = None;
+        self.lines.clear();
         self.cursor = None;
         self.previewing = false;
         self.sheet = None;
@@ -2145,6 +2214,11 @@ impl SettingsWindow {
         self.store.as_ref().ok().and_then(Settings::unknown_notice)
     }
 
+    /// The sentence saying that others can change the settings file.
+    pub fn open_notice(&self) -> Option<String> {
+        self.store.as_ref().ok().and_then(Settings::open_notice)
+    }
+
     /// The settings file's current problem, as the window's notice says it.
     pub fn problem_notice(&self) -> Option<String> {
         self.store.as_ref().ok().and_then(Settings::problem_notice)
@@ -2188,6 +2262,7 @@ impl SettingsWindow {
         self.page = page;
         self.scroll = 0.0;
         self.edit = None;
+        self.lines.clear();
         // The Add agent editor closes with its page; a theme file sheet stays open.
         if self
             .sheet
@@ -2260,18 +2335,74 @@ impl SettingsWindow {
         {
             self.commit();
         }
-        if let Some(RowControl::Field { text, .. }) = self
-            .rows()
-            .get(row)
-            .filter(|row| row.enabled)
-            .map(|row| &row.control)
-        {
-            self.edit = Some(Edit {
-                row,
-                text: text.clone(),
-                select_all: false,
-            });
+        let rows = self.rows();
+        let Some(shown) = rows.get(row).filter(|row| row.enabled) else {
+            return;
+        };
+        let RowControl::Field { text, .. } = &shown.control else {
+            return;
+        };
+        let typing = if shown.multiline.is_some() {
+            Typing::Area { text: text.clone(), select_all: false }
+        } else {
+            Typing::Line(self.line(row, shown, text))
+        };
+        self.edit = Some(Edit { row, typing });
+    }
+
+    /// The one-line field of row `index`, made with `text` when the row had none.
+    fn line(&mut self, index: usize, row: &Row, text: &str) -> TextField {
+        if self.lines.len() <= index {
+            self.lines.resize_with(index + 1, || None);
         }
+        let key = (row.key, row.label.clone());
+        let kept = self.lines[index].as_ref().filter(|line| line.row == key && line.secret == row.secret);
+        if let Some(line) = kept {
+            return line.field.clone();
+        }
+        let line = if row.secret { LineField::new(SECRET).secret() } else { LineField::new(LINE) };
+        let field = TextField::new(line);
+        field.set(text);
+        self.lines[index] = Some(Line { row: key, field: field.clone(), secret: row.secret });
+        field
+    }
+
+    /// Before a frame: every field no edit is open on shows its setting.
+    fn refresh_lines(&mut self, rows: &[Row]) {
+        for (index, row) in rows.iter().enumerate() {
+            let RowControl::Field { text, .. } = &row.control else {
+                continue;
+            };
+            if row.multiline.is_some() || self.edit.as_ref().is_some_and(|edit| edit.row == index) {
+                continue;
+            }
+            let field = self.line(index, row, text);
+            if field.text() != *text {
+                field.set(text);
+            }
+        }
+    }
+
+    /// The mouse or an input method did `told` in the field of row `row`. A changed text is an edit: the settings
+    /// to write are those of the edit it ends.
+    pub fn field_told(&mut self, row: usize, told: Told) -> Option<Changes> {
+        self.refused = None;
+        match told {
+            Told::Moved => None,
+            Told::Refused(why) => {
+                self.refused = Some(why);
+                None
+            }
+            Told::Changed => self.move_edit(row),
+        }
+    }
+
+    /// Starts an edit on row `row`; one open in another field ends, as leaving it does: its settings to write.
+    pub fn move_edit(&mut self, row: usize) -> Option<Changes> {
+        let other = self.edit.as_ref().is_some_and(|edit| edit.row != row);
+        let left = if other { self.commit() } else { None };
+        self.begin_edit(row);
+        left
     }
 
     /// The edit's text, as the row's parse makes it a value: the settings to write, or None (the banner says why
@@ -2286,7 +2417,7 @@ impl SettingsWindow {
         // Accounts & models keeps what is typed in its fields (keys, addresses, tokens) for its buttons; none of it
         // is a setting.
         if row.key.starts_with("account.") {
-            self.accounts.typed.insert(row.key, edit.text);
+            self.accounts.typed.insert(row.key, edit.text());
             return None;
         }
         // A sheet's field keeps its text for Apply; nothing is written.
@@ -2296,7 +2427,7 @@ impl SettingsWindow {
                 .as_mut()
                 .and_then(|sheet| sheet.values.get_mut(place))
             {
-                *value = edit.text;
+                *value = edit.text();
             }
             return None;
         }
@@ -2304,11 +2435,12 @@ impl SettingsWindow {
         if row.secret {
             return None;
         }
-        if *text == edit.text {
+        let typed = edit.text();
+        if *text == typed {
             self.accounts.row_errors.remove(row.key);
             return None;
         }
-        match parse(&edit.text) {
+        match parse(&typed) {
             Ok(value) => {
                 self.accounts.row_errors.remove(row.key);
                 // Out of range, nothing is stored and the field shows the setting again.
@@ -2498,44 +2630,25 @@ impl SettingsWindow {
         KeyOutcome::Ignored
     }
 
-    /// A key in the sign-in dialog's paste field: Backspace takes a character off, Enter asks for the code to be used,
-    /// typed or pasted text is added without its line breaks.
-    fn paste_key(&mut self, chord: Chord, typed: Option<&str>, cx: &App) -> KeyOutcome {
-        let field = pages::accounts::PASTE_FIELD;
-        match chord.key {
-            _ if is_paste(chord) => {
-                let code = self.accounts.typed.entry(field).or_default();
-                self.accounts.paste_error = paste(code, &mut false, &clipboard_text::read(cx), &SECRET).err();
+    /// A key in the sign-in dialog's paste field: Enter asks for the code to be used, the rest is the field's.
+    fn paste_key(&mut self, chord: Chord, typed: Option<&str>, cx: &mut App) -> KeyOutcome {
+        if chord.key == Key::Enter {
+            self.accounts.submit_paste = true;
+            return KeyOutcome::Taken;
+        }
+        let typed = typed.filter(|_| !chord.mods.ctrl && !chord.mods.alt);
+        match self.accounts.paste_line.act(Some(chord), typed, cx) {
+            Some(told) => {
+                self.accounts.paste_told(told);
                 KeyOutcome::Taken
             }
-            Key::Enter => {
-                self.accounts.submit_paste = true;
-                KeyOutcome::Taken
-            }
-            Key::Backspace => {
-                self.accounts.typed.entry(field).or_default().pop();
-                KeyOutcome::Taken
-            }
-            _ => match typed.filter(|_| !chord.mods.ctrl && !chord.mods.alt) {
-                Some(typed) => {
-                    self.accounts
-                        .typed
-                        .entry(field)
-                        .or_default()
-                        .extend(typed.chars().filter(|c| !c.is_control()));
-                    KeyOutcome::Taken
-                }
-                None => KeyOutcome::Ignored,
-            },
+            None => KeyOutcome::Ignored,
         }
     }
 
     /// A key in the field of row `row`.
-    fn field_key(&mut self, row: usize, chord: Chord, typed: Option<&str>, cx: &App) -> KeyOutcome {
-        let (most, secret) = self
-            .rows()
-            .get(row)
-            .map_or((None, false), |row| (row.multiline, row.secret));
+    fn field_key(&mut self, row: usize, chord: Chord, typed: Option<&str>, cx: &mut App) -> KeyOutcome {
+        let most = self.rows().get(row).and_then(|row| row.multiline);
         let area = most.is_some();
         // In a text area Enter adds a line; Ctrl+Enter writes it, as Enter does in a one-line field.
         if chord.key == Key::Enter && !chord.mods.alt && chord.mods.ctrl == area {
@@ -2549,31 +2662,35 @@ impl SettingsWindow {
             };
         }
         self.begin_edit(row);
-        let Some(edit) = self.edit.as_mut() else {
-            return KeyOutcome::Ignored;
+        let (text, select_all) = match self.edit.as_mut().map(|edit| &mut edit.typing) {
+            None => return KeyOutcome::Ignored,
+            Some(Typing::Line(field)) => {
+                let typed = typed.filter(|_| !chord.mods.ctrl && !chord.mods.alt);
+                return match field.clone().act(Some(chord), typed, cx) {
+                    Some(Told::Refused(why)) => {
+                        self.refused = Some(why);
+                        KeyOutcome::Taken
+                    }
+                    Some(_) => KeyOutcome::Taken,
+                    None => KeyOutcome::Ignored,
+                };
+            }
+            Some(Typing::Area { text, select_all }) => (text, select_all),
         };
         if chord.mods.ctrl && !chord.mods.alt && chord.key == Key::Char('a') {
-            edit.select_all = true;
+            *select_all = true;
             return KeyOutcome::Taken;
         }
-        if secret {
-            clipboard_text::copy_secret_fault(Some(chord), &edit.text, self.faults, cx);
-        }
         if is_paste(chord) {
-            let rule = match most {
-                Some(most) => Rule::area(most),
-                None if secret => SECRET,
-                None => LINE,
-            };
-            self.refused = paste(&mut edit.text, &mut edit.select_all, &clipboard_text::read(cx), &rule).err();
+            let rule = most.map_or(LINE, Rule::area);
+            self.refused = paste(text, select_all, &clipboard_text::read(cx), &rule).err();
             return KeyOutcome::Taken;
         }
         if chord.key == Key::Backspace {
-            if edit.select_all {
-                edit.text.clear();
-                edit.select_all = false;
+            if std::mem::take(select_all) {
+                text.clear();
             } else {
-                edit.text.pop();
+                text.pop();
             }
             return KeyOutcome::Taken;
         }
@@ -2585,18 +2702,16 @@ impl SettingsWindow {
 
     /// Text typed with a key the key table has no chord for (Space, and letters of other layouts), into the field
     /// that has the keyboard. True when a field took it.
-    pub fn typed(&mut self, typed: &str, window: &Window) -> bool {
+    pub fn typed(&mut self, typed: &str, window: &Window, cx: &mut App) -> bool {
         if self
             .accounts
             .paste_focus
             .as_ref()
             .is_some_and(|handle| handle.is_focused(window))
         {
-            self.accounts
-                .typed
-                .entry(pages::accounts::PASTE_FIELD)
-                .or_default()
-                .extend(typed.chars().filter(|c| !c.is_control()));
+            if let Some(told) = self.accounts.paste_line.act(None, Some(typed), cx) {
+                self.accounts.paste_told(told);
+            }
             return true;
         }
         match self
@@ -2604,12 +2719,18 @@ impl SettingsWindow {
             .iter()
             .position(|field| field.is_focused(window))
         {
-            Some(row) => self.insert(row, typed),
+            Some(row) => {
+                self.begin_edit(row);
+                match self.edit.as_ref().map(|edit| &edit.typing) {
+                    Some(Typing::Line(field)) => field.clone().act(None, Some(typed), cx).is_some(),
+                    _ => self.insert(row, typed),
+                }
+            }
             None => false,
         }
     }
 
-    /// Adds typed text to the edit of row `row`, replacing it all after Ctrl+A. Control characters are not text.
+    /// Adds typed text to the text area of row `row`, replacing it all after Ctrl+A. Control characters are not text.
     fn insert(&mut self, row: usize, typed: &str) -> bool {
         // A text area takes line breaks (pasted ones as `\n`); no field takes another control character.
         let area = self
@@ -2631,14 +2752,13 @@ impl SettingsWindow {
             return false;
         }
         self.begin_edit(row);
-        let Some(edit) = self.edit.as_mut() else {
+        let Some(Edit { typing: Typing::Area { text, select_all }, .. }) = self.edit.as_mut() else {
             return false;
         };
-        if edit.select_all {
-            edit.text.clear();
-            edit.select_all = false;
+        if std::mem::take(select_all) {
+            text.clear();
         }
-        edit.text.push_str(typed);
+        text.push_str(typed);
         true
     }
 
@@ -3174,6 +3294,7 @@ impl SettingsWindow {
         while self.fields.len() < rows.len() {
             self.fields.push(cx.focus_handle());
         }
+        self.refresh_lines(&rows);
         *self.row_boxes.borrow_mut() = vec![None; rows.len()];
         let lengths = [Appearance::Dark, Appearance::Light]
             .map(|appearance| self.themes.list(appearance).len());
@@ -3223,7 +3344,7 @@ impl SettingsWindow {
                         )),
                 );
                 drawn.labels += 1;
-            } else if index > 0 && dividers {
+            } else if index > 0 && dividers && parted(&rows[index - 1], row) {
                 column = column.child(
                     div()
                         .relative()
@@ -3302,6 +3423,9 @@ impl SettingsWindow {
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
+        if let Some(part) = &row.card {
+            return self.card_part(index, row, part, kit, colors, host, window, cx);
+        }
         let record = kit.record();
         let place = index as u32;
         let changed = state.as_ref().is_some_and(|(changed, _)| *changed);
@@ -3639,6 +3763,140 @@ impl SettingsWindow {
             .into_any_element()
     }
 
+    /// Row `index` as part of a card: the head's title with Remove as a cross at its right end, and the label with the
+    /// field beside it, or under it where the panel is too narrow for both.
+    #[allow(clippy::too_many_arguments)]
+    fn card_part(
+        &self,
+        index: usize,
+        row: &Row,
+        part: &CardPart,
+        kit: &Kit,
+        colors: &Colors,
+        host: &Host,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let record = kit.record();
+        let place = index as u32;
+        let mut fields = serde_json::Map::new();
+        fields.insert("key".into(), json!(row.key));
+        fields.insert("value".into(), json!(row.value_text()));
+        fields.insert("changed".into(), json!(false));
+        fields.insert("default".into(), Value::Null);
+        let title = || record.landmark_with_text("settings-row-title", place, row.label.to_string());
+        let head = matches!(part, CardPart::Head(_)).then(|| {
+            let remove = row.remove.map(|(list, item)| {
+                let host = Rc::clone(host);
+                let button = Control::new(
+                    Kind::CardButton,
+                    FIRST_OPTION_ID + OPTIONS_PER_ROW * place + RESET_PLACE,
+                    "Remove",
+                )
+                .icon(Icon::Close)
+                .tooltip(format!("Remove {}", row.label))
+                .group(Group::horizontal(row_group(row.key)))
+                .enabled(row.enabled)
+                .scrolls()
+                .on_click(move |window, cx| host(Request::Button(ButtonAction::Remove(list, item)), window, cx));
+                kit.build(SCREEN, button, window, cx)
+            });
+            div()
+                .flex()
+                .items_center()
+                .gap(px(t::SPACE_8))
+                .w_full()
+                .min_h(px(t::SETTINGS_CARD_HEAD_HEIGHT))
+                .child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .text_size(px(t::TEXT_TITLE))
+                        .font_weight(FontWeight(f32::from(t::WEIGHT_MEDIUM)))
+                        .text_color(paint(colors.foreground, 1.0))
+                        .child(row.label.clone())
+                        .child(title()),
+                )
+                .children(remove)
+        });
+        let words: SharedString = match part {
+            CardPart::Head(label) => (*label).into(),
+            CardPart::Middle | CardPart::Last => row.label.clone(),
+        };
+        // As high as a field, its words in the middle, so they line up with the field also when a button is under it.
+        let label = div()
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .w(px(t::SETTINGS_CARD_LABEL_WIDTH))
+            .min_h(px(t::FIELD_HEIGHT))
+            .line_height(px(t::TEXT_DESCRIPTION * t::INTER_LINE_SPAN))
+            .text_size(px(t::TEXT_DESCRIPTION))
+            .text_color(paint(colors.muted_foreground, 1.0))
+            .child(div().min_w_0().child(words))
+            .children(head.is_none().then(title));
+        let control = self.control(index, row, kit, colors, host, window, cx);
+        let line = div()
+            .flex()
+            .flex_wrap()
+            .items_start()
+            .gap_x(px(t::SPACE_12))
+            .w_full()
+            .child(label)
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w(px(t::SETTINGS_CARD_FIELD_MIN_WIDTH))
+                    .min_h(px(t::FIELD_HEIGHT))
+                    .items_center()
+                    .child(control),
+            );
+        let (above, below) = match part {
+            CardPart::Head(_) => (t::SPACE_4, 0.0),
+            CardPart::Middle => (t::SPACE_6, 0.0),
+            CardPart::Last => (t::SPACE_6, t::SPACE_12),
+        };
+        let boxes = Rc::clone(&self.row_boxes);
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .gap(px(t::SPACE_8))
+            .w_full()
+            .pt(px(above))
+            .pb(px(below))
+            .children(head)
+            .child(line)
+            .child(record.landmark_with_fields("settings-row", place, fields))
+            .children(
+                row.landmarks
+                    .iter()
+                    .cloned()
+                    .map(|(name, index, fields)| record.landmark_with_fields(name, index, fields)),
+            )
+            .child(
+                canvas(
+                    move |bounds, _, _| {
+                        if let Some(slot) = boxes.borrow_mut().get_mut(index) {
+                            *slot = Some(bounds);
+                        }
+                    },
+                    |_, (), _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            )
+            .into_any_element()
+    }
+
     /// One of the boxes under row `index`: its words, and its button at the right end.
     #[allow(clippy::too_many_arguments)]
     fn note_box(
@@ -3783,7 +4041,7 @@ impl SettingsWindow {
             RowControl::Field { text, .. } => {
                 let focus = self.fields[index].clone();
                 let editing = self.edit.as_ref().filter(|edit| edit.row == index);
-                let typed = editing.map_or(text.as_str(), |edit| edit.text.as_str());
+                let typed = &editing.map_or_else(|| text.clone(), Edit::text);
                 // A secret is drawn as dots and recorded as dots (the planted fault records what was typed).
                 let dots = "\u{2022}".repeat(typed.chars().count());
                 // After Show a secret is drawn and recorded as typed; the planted `key-field-plain` never masks it.
@@ -3794,7 +4052,8 @@ impl SettingsWindow {
                 } else {
                     typed
                 };
-                let selected = editing.is_some_and(|edit| edit.select_all);
+                let selected =
+                    editing.is_some_and(|edit| matches!(edit.typing, Typing::Area { select_all: true, .. }));
                 let typing = focus.is_focused(window);
                 let area = row.multiline;
                 // A text area's placeholder, none under the planted `prompt-no-placeholder`.
@@ -3804,21 +4063,6 @@ impl SettingsWindow {
                     .filter(|_| !self.faults.prompt_no_placeholder())
                     .map(ToString::to_string)
                     .unwrap_or_default();
-                let hint = row.placeholder.as_ref().filter(|_| area.is_none() && shown.is_empty() && !typing);
-                let inside = if let Some(hint) = hint {
-                    field_hint(hint, colors)
-                } else if area.is_some() {
-                    area_text(
-                        (shown, &placeholder),
-                        selected,
-                        typing,
-                        index,
-                        &self.areas[index],
-                        colors,
-                    )
-                } else {
-                    field_text(shown, selected, typing, colors, window)
-                };
                 let field_host = Rc::clone(host);
                 let width = row.field_width.unwrap_or(t::SETTINGS_FIELD_WIDTH);
                 // A disabled row's field (Settings > Sessions with Restore layout off) is drawn disabled and takes
@@ -3853,10 +4097,38 @@ impl SettingsWindow {
                 } else {
                     field
                 };
+                let field = field.focus(focus.clone());
+                let line = self.lines.get(index).and_then(Option::as_ref).filter(|_| enabled && area.is_none());
+                let field = if let Some(line) = line {
+                    let look = Look {
+                        caret: (t::hairline(window.scale_factor()), t::CARET_HEIGHT),
+                        // A hint gives way to typing at once, before the first letter.
+                        placeholder: row
+                            .placeholder
+                            .clone()
+                            .filter(|_| !typing)
+                            .map(|hint| (hint, colors.muted_foreground)),
+                        hidden: masked,
+                        record_hidden: Some(masked && !self.faults.key_field_records_text()),
+                        ..Look::new("settings", SCREEN, Some(id), colors, kit.record())
+                    }
+                    .typed_with(Some(focus));
+                    let told_host = Rc::clone(host);
+                    let tell: Tell =
+                        Rc::new(move |told, window, cx| told_host(Request::Typed(index, told), window, cx));
+                    line.field.clone().into_control(field, look, tell)
+                } else if area.is_some() {
+                    let areas = &self.areas[index];
+                    field
+                        .field_text(recorded)
+                        .content(area_text((shown, &placeholder), selected, typing, index, areas, colors))
+                } else {
+                    let hint = row.placeholder.as_ref().filter(|_| shown.is_empty());
+                    field
+                        .field_text(recorded)
+                        .content(hint.map_or_else(|| still_text(shown, colors), |hint| field_hint(hint, colors)))
+                };
                 let mut field = field
-                    .focus(focus)
-                    .field_text(recorded)
-                    .content(inside)
                     .scrolls()
                     .enabled(enabled)
                     .on_click(move |window, cx| {
@@ -3864,6 +4136,10 @@ impl SettingsWindow {
                             field_host(Request::Edit(index), window, cx);
                         }
                     });
+                // A card has no room for the row's description: it is what the field says under the pointer.
+                if row.card.is_some() && !row.description.is_empty() {
+                    field = field.tooltip(row.description.clone());
+                }
                 if let Some(group) = row.record_group {
                     field = field.group(Group::horizontal(group));
                 } else if !row.key.is_empty() {
@@ -3929,15 +4205,15 @@ impl SettingsWindow {
                     .shrinks()
                     .scrolls()
                     .on_click(move |window, cx| host(Request::Button(action), window, cx));
+                    // In a card the field takes the room the button leaves, and all of it when the button is under it.
+                    let least = row.field_width.unwrap_or(t::SETTINGS_FIELD_WIDTH);
                     return div()
                         .flex()
-                        .flex_none()
+                        .flex_1()
                         .flex_wrap()
                         .items_center()
-                        .justify_end()
                         .gap(px(t::SPACE_8))
-                        .max_w(px(t::AI_MODEL_FIELD_WIDTH))
-                        .child(field)
+                        .child(div().flex_1().min_w(px(least)).child(field))
                         .child(kit.build(SCREEN, button, window, cx))
                         .into_any_element();
                 }
@@ -3945,9 +4221,10 @@ impl SettingsWindow {
                     // A field that fills its row takes what its words leave, but never less than a model field's
                     // width: beside long words it goes to a line of its own instead of shrinking to a sliver.
                     if row.fill {
+                        let least = if row.card.is_some() { 0.0 } else { t::AI_MODEL_FIELD_WIDTH };
                         return div()
                             .flex_1()
-                            .min_w(px(t::AI_MODEL_FIELD_WIDTH))
+                            .min_w(px(least))
                             .child(field)
                             .into_any_element();
                     }
@@ -4321,37 +4598,21 @@ fn swatch(colour: [u8; 4], colors: &Colors, record: &ControlRecord) -> AnyElemen
         .into_any_element()
 }
 
-/// A field's inside: its text (all of it on the selection colour after Ctrl+A) and the caret while it is typed in.
-fn field_text(
-    shown: &str,
-    selected: bool,
-    typing: bool,
-    colors: &Colors,
-    window: &Window,
-) -> AnyElement {
-    let mut words = div()
-        .min_w_0()
-        .overflow_hidden()
-        .whitespace_nowrap()
-        .text_color(paint(colors.foreground, 1.0))
-        .child(shown.to_owned());
-    if selected {
-        words = words.bg(paint(colors.accent, 1.0));
-    }
-    let caret = typing.then(|| {
-        div()
-            .flex_none()
-            .w(px(t::hairline(window.scale_factor())))
-            .h(px(t::CARET_HEIGHT))
-            .bg(paint(colors.foreground, 1.0))
-    });
+/// The inside of a field that takes no edit now.
+fn still_text(shown: &str, colors: &Colors) -> AnyElement {
     div()
         .flex()
         .items_center()
         .w_full()
         .text_size(px(t::TEXT_UI))
-        .child(words)
-        .children(caret)
+        .child(
+            div()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_color(paint(colors.foreground, 1.0))
+                .child(shown.to_owned()),
+        )
         .into_any_element()
 }
 

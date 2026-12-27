@@ -84,19 +84,32 @@ class Theme:
             expected["theme"],
             expected_values.load_tokens()["switcher_pill"]["selected_lift"]["value"],
         )
+        self.selected_segment_edge = self.border if is_light(expected["theme"]) else None
+
+
+def lightness(rgb):
+    """How light a colour looks, from 0 to 255."""
+    return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
+
+
+def theme_rgb(theme, role):
+    """An opaque colour of the theme's file."""
+    path = REPO_ROOT / "assets/themes" / f"{theme}.json"
+    return hex_rgb(json.loads(path.read_text(encoding="utf-8"))["colors"][role])
+
+
+def is_light(theme):
+    return lightness(theme_rgb(theme, "background")) > 127.5
 
 
 def selected_segment_fill(theme, lift):
     """The selected segment's fill, raised off the switcher's pill (the maintainer's decision of 2026-11-26): in a dark
-    theme the theme file's muted colour `lift` of the way to its foreground, in a light theme its card colour."""
-    colours = json.loads(
-        (REPO_ROOT / "assets/themes" / f"{theme}.json").read_text(encoding="utf-8")
-    )["colors"]
-    rgb = {role: np.asarray(hex_rgb(colours[role]), dtype=float) for role in ("background", "card", "muted", "foreground")}
-    luminance = 0.2126 * rgb["background"][0] + 0.7152 * rgb["background"][1] + 0.0722 * rgb["background"][2]
-    if luminance > 127.5:
-        return rgb["card"]
-    return np.round(rgb["muted"] + lift * (rgb["foreground"] - rgb["muted"]))
+    theme the theme file's muted colour `lift` of the way to its foreground; in a light theme the lighter of its
+    background and card colours, with an edge in the border colour (his decision of 2026-12-27)."""
+    if is_light(theme):
+        return max(theme_rgb(theme, "card"), theme_rgb(theme, "background"), key=lightness)
+    muted = theme_rgb(theme, "muted")
+    return np.round(muted + lift * (theme_rgb(theme, "foreground") - muted))
 
 
 class Canvas:
@@ -602,6 +615,9 @@ def draw_control(
             theme.tab_ring_alpha * fade,
             outline=hair,
         )
+    elif kind == "segment" and control["checked"] and theme.selected_segment_edge and fault != "chosen-segment-no-edge":
+        edge, alpha = theme.selected_segment_edge
+        canvas.rounded(box, radius, edge, alpha * fade, outline=hair)
     elif kind in (
         "button",
         "button-small",

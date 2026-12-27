@@ -114,7 +114,7 @@ impl MainWindow {
             let modifiers = &event.keystroke.modifiers;
             let taken = !modifiers.control
                 && !modifiers.alt
-                && typed.is_some_and(|typed| self.settings.typed(typed, window));
+                && typed.is_some_and(|typed| self.settings.typed(typed, window, cx));
             if taken {
                 cx.notify();
             }
@@ -272,7 +272,17 @@ impl MainWindow {
                     self.store_settings(&changes, cx);
                 }
             }
-            Request::Edit(row) => self.settings.begin_edit(row),
+            Request::Edit(row) => {
+                if let Some(changes) = self.settings.move_edit(row) {
+                    self.store_settings(&changes, cx);
+                }
+            }
+            Request::Typed(row, told) => {
+                if let Some(changes) = self.settings.field_told(row, told) {
+                    self.store_settings(&changes, cx);
+                }
+            }
+            Request::Pasted(told) => self.settings.accounts().paste_told(told),
             Request::Slide(row) => {
                 if let Some(changes) = self.settings.slide(row, &self.kit, window) {
                     self.store_settings(&changes, cx);
@@ -417,6 +427,9 @@ impl MainWindow {
         if self.settings_problem_changed() {
             cx.notify();
         }
+        if self.settings_open_changed() {
+            cx.notify();
+        }
         // A theme file added, changed or taken away in the themes folder shows in the lists and the window, and so
         // does a change of Omarchy's current theme (its card comes and goes with its file).
         let faults = self.kit.record().faults();
@@ -456,6 +469,15 @@ impl MainWindow {
         self.notice = Some(left).filter(|left| left != sentence);
     }
 
+    /// Adds a sentence to the notice, after what it says already.
+    pub(super) fn add_to_notice(&mut self, sentence: &str) {
+        self.notice = Some(match self.notice.take() {
+            Some(notice) if notice.contains(sentence) => notice,
+            Some(notice) => format!("{notice}. {sentence}"),
+            None => sentence.to_owned(),
+        });
+    }
+
     /// Says a new problem of the settings file in the notice, and stops saying one that is gone. A problem is said
     /// once it stands at two looks in a row: a file being written is broken for a moment. True when the notice changed.
     fn settings_problem_changed(&mut self) -> bool {
@@ -482,6 +504,23 @@ impl MainWindow {
             // The keys ignored in the same file stay named beside it.
             let ignored = self.settings.unknown_notice().filter(|ignored| self.notice.as_ref() == Some(ignored));
             self.notice = Some(ignored.map_or(sentence.clone(), |ignored| format!("{sentence}. {ignored}")));
+        }
+        true
+    }
+
+    /// Says in the notice that others can change the settings file or its folder, from the first look on, and stops
+    /// saying it once they cannot. True when the notice changed. The planted `open-settings-folder-unsaid` says nothing.
+    fn settings_open_changed(&mut self) -> bool {
+        let now = self.settings.open_notice();
+        if now == self.settings_open || self.kit.record().faults().is("open-settings-folder-unsaid") {
+            return false;
+        }
+        if let Some(was) = std::mem::replace(&mut self.settings_open, now.clone()) {
+            self.take_from_notice(&was);
+        }
+        if let Some(sentence) = now {
+            eprintln!("boltty: {sentence}");
+            self.add_to_notice(&sentence);
         }
         true
     }

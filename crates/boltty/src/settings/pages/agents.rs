@@ -12,7 +12,7 @@ use boltty_state::config::{AgentTool, CONVERSATION_MISSING, Config, NotifyCorner
 
 use crate::{
     control_record::Faults,
-    settings::{ButtonAction, PageContext, Row, SheetKind, row_group, text, whole_number},
+    settings::{ButtonAction, CardPart, PageContext, Row, SheetKind, row_group, text, whole_number},
     tokens as t,
 };
 
@@ -285,7 +285,7 @@ fn conversation_row(config: &Config, index: usize) -> Row {
     let tool = &config.agents[index];
     let key = CONVERSATION_KEYS[index];
     if tool.keeps_its_conversation() && tool.resume_conversation_command.is_none() {
-        return Row::says(key, TITLE, format!("{} does not tell its conversation yet.", tool.name)).user_data();
+        return Row::says(key, TITLE, format!("{} does not tell its conversation yet.", tool.name)).card(CardPart::Last).user_data();
     }
     let example = tool.usual_resume(true).unwrap_or_else(|| "claude --resume {conversation}".to_owned());
     let agents = config.agents.clone();
@@ -299,6 +299,7 @@ fn conversation_row(config: &Config, index: usize) -> Row {
     .placeholder(format!("e.g. {example}"))
     .field_width(t::SETTINGS_CONVERSATION_WIDTH)
     .fill_button(fill(tool, index, true))
+    .card(CardPart::Last)
     .writes(move |value: &Value| {
         let text = value.as_str().unwrap_or_default().to_owned();
         let list = with_changed(&agents, index, |agent| agent.resume_conversation_command = Some(text.clone()));
@@ -455,7 +456,8 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
     }
 }
 
-/// The Agents page's own rows.
+/// The Agents page's own rows. An agent tool is a card of three: its name with Remove and its Blocks command, its Resume
+/// command, and its command for a pane's own conversation.
 fn page_rows(context: &PageContext<'_>) -> Vec<Row> {
     let config = context.config;
     let faults = context.faults;
@@ -538,6 +540,8 @@ fn page_rows(context: &PageContext<'_>) -> Vec<Row> {
         row = row
             .landmark("agent-tool-row", index as u32, fields)
             .removable(index)
+            .placeholder("Empty: its own screen")
+            .card(CardPart::Head("Blocks command"))
             .user_data();
         rows.push(row);
         // The resume command, typed in the pane's folder after a restart; empty, the pane comes back as a shell
@@ -554,7 +558,13 @@ fn page_rows(context: &PageContext<'_>) -> Vec<Row> {
             let text = value.as_str().unwrap_or_default();
             vec![("agents", Some(with_changed(&agents, index, |agent| agent.resume_command = Some(text.to_owned()))))]
         }));
-        rows.push(resume.fill_button(fill(tool, index, false)).user_data());
+        rows.push(
+            resume
+                .placeholder("Empty: a shell")
+                .fill_button(fill(tool, index, false))
+                .card(CardPart::Middle)
+                .user_data(),
+        );
         rows.push(conversation_row(config, index));
         // The planted fault `adapter-install-button`: a button that offers to install the adapter.
         if !blocks && faults.adapter_install_button() {

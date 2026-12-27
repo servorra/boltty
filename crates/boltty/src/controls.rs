@@ -277,6 +277,7 @@ struct Plate {
     width: f32,
     corner: f32,
     color: Color,
+    edge: Option<Color>,
     key: String,
 }
 
@@ -1545,6 +1546,7 @@ impl Kit {
             width: width.value,
             corner,
             color: crate::control_look::selected_segment(&self.colors),
+            edge: crate::control_look::selected_segment_edge(&self.colors),
             key: group.name.to_owned(),
         });
         part.lifted = true;
@@ -1703,7 +1705,8 @@ impl Kit {
         {
             // The planted fault: the tool row's bordered box, in the border role.
             Some(colors.border)
-        } else if control.plate_only && state != State::Focus {
+        } else if (control.plate_only || flat || lifted) && state != State::Focus {
+            // The sliding plate has the selected segment's edge.
             None
         } else {
             border(kind, state, control.checked, colors)
@@ -1807,6 +1810,7 @@ impl Kit {
         }
         match control.kind.cursor() {
             CursorStyle::IBeam if faults.field_pointer() => CursorStyle::PointingHand,
+            CursorStyle::IBeam if faults.is("field-cursor-arrow") => CursorStyle::Arrow,
             CursorStyle::PointingHand if faults.cursor_arrow_on_controls() => CursorStyle::Arrow,
             style => style,
         }
@@ -2381,11 +2385,13 @@ fn plate_canvas(part: &PlatePart, hair: f32, record: ControlRecord) -> AnyElemen
                     bounds.size.height + px(2.0 * hair),
                 ),
             );
-            window.paint_quad(
-                gpui::PaintQuad::new(place)
-                    .background(paint(plate.color, 1.0))
-                    .corner_radii(gpui::Corners::all(px(plate.corner))),
-            );
+            let mut quad = gpui::PaintQuad::new(place)
+                .background(paint(plate.color, 1.0))
+                .corner_radii(gpui::Corners::all(px(plate.corner)));
+            if let Some(edge) = plate.edge {
+                quad = quad.border_widths(px(hair)).border_color(paint(edge, 1.0));
+            }
+            window.paint_quad(quad);
             let left = f32::from(place.origin.x) * window.scale_factor();
             record.motion_field("segment", &plate.key, "plate_x", serde_json::json!(left));
         },

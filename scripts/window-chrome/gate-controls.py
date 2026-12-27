@@ -25,6 +25,8 @@ Checks, for each screen and scale (the check's name is the first word after FAIL
   radius        the pressed fill's top-left corner: the area it leaves out of its corner square is r^2 (1 - pi/4).
   border-width  under keyboard focus, at the middle of the left edge: the border is one device pixel in ring, the pixel
                 inside it is the focus fill, outside it the 2 px ring (round(2 x scale) device px) at 25 %.
+                At rest, the chosen segment of a switcher: in a light theme one device pixel in the border colour,
+                then the fill; in a dark theme the fill from the first pixel.
   text-centring the label's baseline, fitted to the label's own ink rows against the Inter file at 100 x size, sits
                 on the device row where the cap height's middle falls on the box's middle, snapped as the renderer snaps
                 it (snapped_baseline), +-0.5 device px.
@@ -75,6 +77,7 @@ Planted faults (--simulate --fault NAME; each must fail the check named):
   press-fires a control fires on press, not on release           -> release
   tab-skip    the third control in reading order skips Tab       -> tab-order
   border-2px  the focus border drawn two device pixels wide      -> border-width
+  chosen-segment-no-edge  with --theme graphite-light: the chosen segment has no edge -> border-width
 Window faults for the pointer's shape (--fault NAME on a boltty built with control-faults):
   cursor-arrow-on-controls  the kinds that take the hand show the arrow       -> cursor
   field-pointer             a field shows the hand, not the I-beam            -> cursor
@@ -129,6 +132,7 @@ FAULTS = {
     "click-takes-focus": "click-focus",
     "active-tab-grows": "tab-stable",
     "selected-segment-hover": "hover-colour",
+    "chosen-segment-no-edge": "border-width",  # only a light theme has the edge: --theme graphite-light
     "palette-no-run": "filter",  # the palette drops its offer to run the typed text (real window)
     # G4's faults, planted in the Settings simulation (--settings). row-padding is the design gate's.
     "setting-not-written": "config-roundtrip",
@@ -269,26 +273,32 @@ SECTION_ITEM_HEIGHT = None
 BODY_MARGIN = 4
 # The selected segment's grey: raised off the switcher's pill (see expected_selected_segment).
 SELECTED_SEGMENT = None
+# Whether the theme is a light one, where the selected segment has an edge in the border colour.
+LIGHT = False
+
+
+def lightness(rgb):
+    """How light a colour looks, from 0 to 255."""
+    return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
+
+
+def theme_rgb(theme, role):
+    """An opaque colour of the theme's file (assets/themes)."""
+    value = json.loads((REPO / "assets/themes" / f"{theme}.json").read_text(encoding="utf-8"))["colors"][role]
+    return [int(value[i : i + 2], 16) for i in (1, 3, 5)]
 
 
 def expected_selected_segment(theme, lift):
     """The selected segment's fill as a grey level, from the decided raised look (the tokens' switcher_pill
-    selected_lift): in a dark theme the theme's muted colour `lift` of the way to its foreground, in a light theme its
-    card colour. The colours are the theme file's (assets/themes), the palette the rulebook names for Graphite."""
-    colours = json.loads((REPO / "assets/themes" / f"{theme}.json").read_text(encoding="utf-8"))["colors"]
-
-    def rgb(role):
-        value = colours[role]
-        return [int(value[i : i + 2], 16) for i in (1, 3, 5)]
-
-    background = rgb("background")
-    luminance = 0.2126 * background[0] + 0.7152 * background[1] + 0.0722 * background[2]
-    if luminance > 127.5:
-        fill = rgb("card")
+    selected_lift): in a dark theme the theme's muted colour `lift` of the way to its foreground, in a light theme the
+    lighter of its background and card colours (the maintainer's decision of 2026-12-27). The colours are the theme
+    file's (assets/themes), the palette the rulebook names for Graphite."""
+    if LIGHT:
+        fill = max(theme_rgb(theme, "card"), theme_rgb(theme, "background"), key=lightness)
     else:
         fill = [
             round(muted + lift * (ink - muted))
-            for muted, ink in zip(rgb("muted"), rgb("foreground"))
+            for muted, ink in zip(theme_rgb(theme, "muted"), theme_rgb(theme, "foreground"))
         ]
     return round(sum(fill) / 3)
 
@@ -330,10 +340,12 @@ def use_expected(scale, theme):
         INTER_CAP, \
         EXPECTED, \
         SECTION_ITEM_HEIGHT, \
-        SELECTED_SEGMENT
+        SELECTED_SEGMENT, \
+        LIGHT
     EXPECTED = expected_values.build(scale, theme)
     tokens = expected_values.load_tokens()
     SECTION_ITEM_HEIGHT = tokens["settings"]["nav_item_height"]["px"]
+    LIGHT = lightness(theme_rgb(theme, "background")) > 127.5
     SELECTED_SEGMENT = expected_selected_segment(theme, tokens["switcher_pill"]["selected_lift"]["value"])
     KINDS = {}
     for kind, spec in EXPECTED["controls"].items():
@@ -1586,7 +1598,7 @@ def border_blend(ctl, fill):
     elif kind == "tab" and ctl.get("checked") and ctl.get("group") != "editor-tabs":
         # The active window tab keeps its inner ring; the active editor tab is marked by its plate alone.
         over, alpha = FOREGROUND, TAB_RING_ALPHA
-    elif kind in BORDERED:
+    elif kind in BORDERED or (kind == "segment" and ctl.get("checked") and LIGHT):
         over, alpha = BORDER_OVER, BORDER_ALPHA
     else:
         return fill
@@ -2034,6 +2046,8 @@ class Screen:
                     want,
                     got,
                 )
+            if c["kind"] == "segment" and c.get("checked") and c["state"] != "focus":
+                self.chosen_edge(a, c, bg)
             fill = want if want is not None else bg
             if c.get("label_box") and c["label"] and KINDS[c["kind"]][2]:
                 off = baseline_offset(a, c, self.s, fill)
@@ -2087,6 +2101,26 @@ class Screen:
                     good = peak >= limit - COLOUR_TOL and peak <= bg - 20
                     want = f"darkest at least {limit} (-{COLOUR_TOL}) and drawn"
                 self.ok("disabled", good, name_of(c) + " label ink", want, peak)
+
+    def chosen_edge(self, a, c, bg):
+        """The chosen segment at rest, read inward from the middle of its left edge and of its top edge: hair(scale)
+        pixels of its edge (none in a dark theme), then its fill; a disabled one is faded whole over the tray."""
+        edge = border_blend(c, SELECTED_SEGMENT)
+        want = [edge] * hair(self.s) + [SELECTED_SEGMENT]
+        if not c["enabled"]:
+            want = [blend(bg, v, DISABLED_ALPHA) for v in want]
+        x, y, w, h = (int(round(v)) for v in c["box"])
+        for side, got in (
+            ("left", [grey(a, x + i, y + h // 2) for i in range(len(want))]),
+            ("top", [grey(a, x + w // 2, y + i) for i in range(len(want))]),
+        ):
+            self.ok(
+                "border-width",
+                all(near(g, v) for g, v in zip(got, want)),
+                f"{name_of(c)} at rest, {side} edge inward",
+                [round(v) for v in want],
+                got,
+            )
 
     def hover_checks(self):
         for c in self.record["controls"]:
@@ -3287,9 +3321,25 @@ class Screen:
         for _ in range(40):
             control = find()
             if control is None or control.get("visible", True):
-                return control
+                return self.at_rest(find)
             self.wheel(2)
-        return find()
+        return self.at_rest(find)
+
+    def at_rest(self, find):
+        """What `find` gives once its box has stood still for 0.3 s: the page glides after a turn of the wheel, and a
+        click at a box read on the way lands beside the control."""
+        control = find()
+        still = time.monotonic()
+        end = still + 4
+        while control is not None and time.monotonic() < end:
+            time.sleep(0.05)
+            now = find()
+            if now is None or now["box"] != control["box"]:
+                still = time.monotonic()
+            elif time.monotonic() - still >= 0.3:
+                return now
+            control = now
+        return control
 
     def config_refusal(self):
         """The error the window shows for its config file once it has had 2.5 s to read it, or None."""
@@ -3690,6 +3740,7 @@ class Screen:
                 "end-shells-wrong-focus": [self.tab_checks],
                 # The page's disabled rows are below the first screenful: the scrolled views judge them too.
                 "disabled-label-full-ink": [self.rest_checks, self.scroll_checks],
+                "chosen-segment-no-edge": [self.rest_checks],
             }[FAULT]
         for step in steps:
             try:

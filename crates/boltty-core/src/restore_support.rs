@@ -70,6 +70,11 @@ pub(super) fn program_check(tab_id: &str) -> Result<Value, CoreError> {
     answer(tab_id)
 }
 
+/// Why tabs and output are not saved for a restart, as the window's notice says it (one server per process).
+static SAVING_PROBLEM: Mutex<Option<String>> = Mutex::new(None);
+/// Why the tabs saved by an earlier run have not come back, while they wait.
+static TABS_HELD: Mutex<Option<String>> = Mutex::new(None);
+
 /// Removes every control character (C0, DEL, C1) but the line breaks, and the bidirectional controls: what is left
 /// can only be text.
 pub fn plain_text(text: &str) -> String {
@@ -189,6 +194,27 @@ impl Engine {
         }
     }
 
+    /// Says why tabs and output are not saved for a restart, or with None that nothing keeps them from it.
+    pub fn set_saving_problem(&self, problem: Option<String>) {
+        *SAVING_PROBLEM.lock().unwrap() = problem.map(|problem| self.0.1.policy.owner_label(&problem));
+    }
+
+    /// Why tabs and output are not saved for a restart, for `look_state`.
+    pub(crate) fn saving_problem(&self) -> Option<String> {
+        SAVING_PROBLEM.lock().unwrap().clone()
+    }
+
+    /// Says that the tabs an earlier run saved wait to come back, and why; None once they are back.
+    pub fn set_tabs_held(&self, why: Option<String>) {
+        *TABS_HELD.lock().unwrap() = why;
+    }
+
+    /// Why the tabs an earlier run saved have not come back, while they wait: a server that takes over does not know
+    /// about them and would save its own over them.
+    pub(crate) fn tabs_held(&self) -> Option<String> {
+        TABS_HELD.lock().unwrap().clone()
+    }
+
     /// The limits of the saved AI conversations, from the server's config: days unused and MiB in all.
     pub fn configure_conversations(&self, days: u32, mib: u32) {
         ai_store::configure(days, mib);
@@ -242,7 +268,7 @@ impl Engine {
         let line = command.as_ref().map(|command| plain_text(command.trim())).filter(|command| !command.is_empty());
         // Masked like everything else that reaches the state file: a command line may hold a secret.
         let command = command
-            .and_then(|command| super::masking::saving(|| self.0.1.policy.text(command.trim(), true)).ok())
+            .and_then(|command| super::masking::saving(|| self.0.1.policy.line(command.trim(), &mut tab.masked_line.lock().unwrap())).ok())
             .map(|command| plain_text(command.trim())).filter(|command| !command.is_empty());
         let process = leader.or_else(|| {
             let own = front?.own?;

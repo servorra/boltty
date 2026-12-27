@@ -63,6 +63,11 @@ keeps an unknown element as you wrote it. A field Boltty does not read inside an
 (`Unknown setting "agents.Alpha.prompt_flag" (line 9) ...`); the tool still applies.
 Inside an entry of `ai_models` or `language_servers` it is still an error.
 
+**Only you should be able to change the file.** It names commands that Boltty runs. When
+others can write to `config.xml` or its folder, a notice on the status line says so with
+the command that fixes it (`chmod go-w <path>`), at the start and while the window is
+open. The settings stay in use.
+
 **A bad file does not stop Boltty.** When `config.xml` is not well-formed, or a
 setting holds a bad value, the window opens with the last good settings (the defaults
 at a cold start). A notice on the status line says so at once, also when the file
