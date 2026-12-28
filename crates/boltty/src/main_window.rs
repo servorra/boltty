@@ -99,6 +99,7 @@ mod tab_switcher;
 mod test_popover;
 mod tools;
 mod top_tabs;
+mod project_move;
 mod window_drag;
 mod windows;
 mod worktree_tabs;
@@ -434,6 +435,10 @@ pub struct MainWindow {
     top_tabs: top_tabs::TopTabs,
     /// Dragging tabs between windows (window_drag.rs).
     window_drag: window_drag::WindowDrag,
+    /// The last read of the workspace brought a pane this window did not have.
+    tabs_came: bool,
+    /// Moving whole projects to other windows.
+    moves: project_move::ProjectMoves,
     /// Compose-mark landmarks drawn this frame and the last one.
     compose_marks: std::cell::Cell<(u32, u32)>,
     tools: Tools,
@@ -798,6 +803,8 @@ impl MainWindow {
         setup.kit.record().declare_screen(settings::SCREEN);
         setup.kit.record().declare_screen(closed_windows::SCREEN);
         setup.kit.record().declare_screen(windows::MOVE_SCREEN);
+        setup.kit.record().declare_screen(project_move::MENU_SCREEN);
+        let moves_tabs = hello["capabilities"].as_array().is_some_and(|all| all.iter().any(|name| name == "tabs_move"));
         let mut settings = SettingsWindow::new(setup.config_file.clone(), cx);
         settings.set_post_ai(setup.post_ai, setup.overrides.post_ai);
         settings.set_themes(
@@ -878,6 +885,8 @@ impl MainWindow {
             },
             top_tabs: top_tabs::TopTabs::new(cx),
             window_drag: window_drag::WindowDrag::default(),
+            tabs_came: false,
+            moves: project_move::ProjectMoves::new(moves_tabs),
             compose_marks: std::cell::Cell::default(),
             help: help_panel::HelpPanel::default(),
             side_shells: HashMap::new(),
@@ -1059,8 +1068,10 @@ impl MainWindow {
         self.classic.keep_only(&leaves);
         // Programs in every pane, shown or not, may use the clipboard.
         self.clipboard.set_panes(leaves.clone());
+        let mut came = false;
         for id in leaves {
             if !self.panes.contains_key(&id) {
+                came = true;
                 let pane = self.start_pane(id.clone(), window, cx)?;
                 self.panes.insert(id, pane);
                 panes_changed = true;
@@ -1071,6 +1082,7 @@ impl MainWindow {
         }
         self.workspace = workspace;
         self.remember_startup_names();
+        self.tabs_came |= came;
         Ok(())
     }
 
@@ -1375,9 +1387,15 @@ impl MainWindow {
         // are no reason to stay. The planted fault `emptied-window-stays` keeps it open.
         let own = self.windows.own.is_some();
         let stays = own && self.kit.record().faults().is("emptied-window-stays");
+        // A window whose last project was sent away waits until the other window has all of it.
+        let stays = stays || self.project_leaving();
         if self.workspace.groups.is_empty() && !stays && (self.notice.is_none() || own) {
             cx.quit();
             return false;
+        }
+        // Tabs that came in may be a project sent here, whose files wait on the server.
+        if std::mem::take(&mut self.tabs_came) {
+            self.take_sent_project(window, cx);
         }
         // A tab whose focused pane is new is titled now, not at the next look, so its title does not jump.
         for id in self.tab_focuses() {
@@ -2019,7 +2037,19 @@ impl MainWindow {
                 window.remove_window();
             }
         };
-        Some(frame?.over(&self.kit, SCREEN, &self.colors, close, window, cx))
+        Some(frame?.over(&self.kit, SCREEN, &self.colors, self.dialog_covers(), close, window, cx))
+    }
+
+    /// Whether a dialog covers the window and its title bar.
+    fn dialog_covers(&self) -> bool {
+        self.settings.is_open()
+            || self.about.is_some()
+            || self.first_start.is_some()
+            || self.closed_dialog.is_some()
+            || self.servers_page.dialog.is_some()
+            || self.server_ask.is_some()
+            || self.asks_about_window()
+            || self.remote.as_ref().is_some_and(|link| link.reconnect.is_some())
     }
 
     fn title_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {

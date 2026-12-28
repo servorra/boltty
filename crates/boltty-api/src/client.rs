@@ -304,6 +304,12 @@ impl Client {
         *self.0.window.lock().unwrap() = Some(claimed.clone());
         Ok(claimed)
     }
+    /// Claims window group `window` for the window this client is already named as: after its own group went away.
+    pub fn claim_window_again(&self, window: &str) -> Result<String, CoreError> {
+        let id = self.0.client_id.lock().unwrap().clone();
+        let id = id.ok_or_else(|| fail("invalid_request", "this connection is not named as a window"))?;
+        self.name_client_window(&id, window)
+    }
     /// The window group this client claimed, if it claimed one.
     pub fn window(&self) -> Option<String> {
         self.0.window.lock().unwrap().clone()
@@ -625,6 +631,59 @@ impl Client {
             cache.pixels.retain(|key, _| retained.contains(key));
         }
         Ok(value)
+    }
+    /// Hands `text` to the server as a finished parcel, in pieces that each fit a request, and gives the parcel's id
+    /// for `tabs_move` or `tabs_drag_token`. Only a server whose hello lists `tabs_move` takes parcels.
+    pub fn parcel_put(&self, text: &str) -> Result<String, CoreError> {
+        let mut rest = text;
+        let mut parcel: Option<String> = None;
+        loop {
+            let (piece, after) = rest.split_at(boltty_core::parcel_piece(rest));
+            let mut args = json!({"data": piece, "last": after.is_empty()});
+            if let Some(parcel) = &parcel {
+                args["parcel"] = json!(parcel);
+            }
+            match self.exchange(3, "parcel_put", &args) {
+                Ok(answer) => {
+                    let id = answer["id"].as_str().ok_or_else(|| fail("transport_error", "Invalid parcel"))?;
+                    parcel = Some(id.to_owned());
+                }
+                Err(why) => {
+                    // What is there already is let go now, not when it runs out.
+                    if let Some(parcel) = parcel {
+                        let _ = self.exchange(3, "parcel_done", &json!({"parcel": parcel}));
+                    }
+                    return Err(why);
+                }
+            }
+            if after.is_empty() {
+                return parcel.ok_or_else(|| fail("transport_error", "Invalid parcel"));
+            }
+            rest = after;
+        }
+    }
+    /// Reads a whole parcel, named by `key` (`token`, `window` or `parcel`) and its value: its id, for `parcel_done`,
+    /// and its text. The pieces after the first are asked for by the id, so another parcel cannot come in between.
+    pub fn parcel_get(&self, key: &str, value: &str) -> Result<(String, String), CoreError> {
+        let mut answer = self.exchange(3, "parcel_get", &json!({key: value, "at": 0}))?;
+        let bad = || fail("transport_error", "Invalid parcel");
+        let id = answer["id"].as_str().ok_or_else(bad)?.to_owned();
+        let mut text = String::new();
+        loop {
+            text.push_str(answer["data"].as_str().ok_or_else(bad)?);
+            if text.len() > boltty_core::PARCEL_MOST {
+                return Err(bad());
+            }
+            let next = &answer["next"];
+            if next.is_null() {
+                return Ok((id, text));
+            }
+            // A piece that adds nothing would ask for the same one for ever.
+            if answer["data"] == "" || next.as_u64() != Some(text.len() as u64) {
+                return Err(bad());
+            }
+            answer = self.exchange(3, "parcel_get", &json!({"parcel": id, "at": text.len()}))?;
+        }
     }
     pub fn palette_action(
         &self,

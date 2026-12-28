@@ -11,10 +11,18 @@
 //! tab lands there; anywhere else in the window it joins as the last tab. The move is `tab_move` with the token, so a
 //! drag another program made up cannot move anything.
 //!
+//! A project's header dragged out of the window goes the same way under [`PROJECT_MIME`], with all its tabs and a token for
+//! them (`tabs_drag_token`) that has the project's files tied to it (project_move.rs). Over another window's side tabs
+//! the line lies between that window's projects; a window that has tabs of the same project shows that project's edge
+//! instead, which the tabs join.
+//!
 //! A source window whose last tab left this way quits, as any window does whose group the server removed
 //! (`window_gone`).
 
-use std::sync::Once;
+use std::{
+    path::{Path, PathBuf},
+    sync::Once,
+};
 
 use gpui::{
     AnyElement, App, Bounds, Context, DispatchPhase, DragOutcome, ExternalData, ExternalDragPayload,
@@ -28,6 +36,11 @@ use crate::control_look::paint;
 
 /// The MIME type of a tab dragged between Boltty windows.
 pub(super) const MIME: &str = "application/x-boltty-tab-drag";
+/// The MIME type of a project dragged between Boltty windows.
+pub(super) const PROJECT_MIME: &str = "application/x-boltty-project-drag";
+/// The edge around the project a dragged one joins: its landmark and its thickness.
+const JOIN: &str = "side-project-join";
+const JOIN_EDGE: f32 = 2.0;
 /// The drop line's landmark, the same one an in-window drag draws.
 const DROP_LINE: &str = "side-drop-line";
 /// The drop line's thickness, in logical pixels.
@@ -59,23 +72,100 @@ impl Payload {
     }
 }
 
-/// A tab dragged in from another window, while it is over this one.
+/// What a dragged project carries between windows, as JSON.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ProjectPayload {
+    instance: String,
+    window: String,
+    /// The project's top folder.
+    project: PathBuf,
+    /// Its tabs in order, each by its first pane.
+    tabs: Vec<String>,
+    /// The single-use token for exactly these tabs.
+    token: String,
+}
+
+impl ProjectPayload {
+    fn to_bytes(&self) -> Vec<u8> {
+        json!({
+            "instance": self.instance,
+            "window": self.window,
+            "project": self.project,
+            "tabs": self.tabs,
+            "token": self.token,
+        })
+        .to_string()
+        .into_bytes()
+    }
+
+    /// The payload in `bytes`: None unless every field has its type and there is a tab.
+    fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        let value: Value = serde_json::from_slice(bytes).ok()?;
+        let field = |name: &str| value.get(name).and_then(Value::as_str).map(str::to_owned);
+        let tabs = value.get("tabs")?.as_array()?.iter().map(|tab| tab.as_str().map(str::to_owned));
+        let tabs = tabs.collect::<Option<Vec<_>>>().filter(|tabs| !tabs.is_empty())?;
+        Some(Self {
+            instance: field("instance")?,
+            window: field("window")?,
+            project: PathBuf::from(field("project")?),
+            tabs,
+            token: field("token")?,
+        })
+    }
+}
+
+/// What is dragged between windows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Load {
+    Tab(Payload),
+    Project(ProjectPayload),
+}
+
+impl Load {
+    fn read(data: &ExternalData) -> Option<Self> {
+        if data.mime == PROJECT_MIME {
+            ProjectPayload::from_bytes(&data.bytes).map(Self::Project)
+        } else {
+            Payload::from_bytes(&data.bytes).map(Self::Tab)
+        }
+    }
+
+    fn instance(&self) -> &str {
+        match self {
+            Self::Tab(payload) => &payload.instance,
+            Self::Project(payload) => &payload.instance,
+        }
+    }
+}
+
+/// What this window is dragging out now.
+enum Outgoing {
+    /// A tab, by its first pane.
+    Tab(String),
+    /// A project, by its name.
+    Project(String),
+}
+
+/// Something dragged in from another window, while it is over this one.
 #[derive(Clone, Debug)]
 struct Incoming {
-    payload: Payload,
+    load: Load,
+    /// The bytes it was read from, to tell one drag from the next.
+    bytes: Vec<u8>,
     /// Whether this window takes it: same server, and this window holds a group.
     accepted: bool,
     /// Esc in this window refused it for the rest of its pass over the window.
     refused: bool,
     /// Over the side tabs: the line's box, and the tab (by first pane) it lands before; None before the end.
     line: Option<(Bounds<Pixels>, Option<String>)>,
+    /// The box of this window's own part of a dragged project, which it joins.
+    join: Option<Bounds<Pixels>>,
 }
 
 /// The window's part in drags between windows.
 #[derive(Default)]
 pub(super) struct WindowDrag {
-    /// The tab (by first pane) this window is dragging out now.
-    outgoing: Option<String>,
+    outgoing: Option<Outgoing>,
     incoming: Option<Incoming>,
 }
 
@@ -102,13 +192,17 @@ fn place_at(rows: &[(String, Bounds<Pixels>)], y: f32) -> Option<(Bounds<Pixels>
 
 /// The control record's line for a platform drag this window started: `started` while it runs (no outcome), `ended`
 /// with `dropped` or `cancelled` once the platform said how it ended.
-fn platform_drag_line(tab: &str, outcome: Option<DragOutcome>) -> Value {
+fn platform_drag_line(outgoing: &Outgoing, outcome: Option<DragOutcome>) -> Value {
+    let (kind, name) = match outgoing {
+        Outgoing::Tab(tab) => ("tab", tab),
+        Outgoing::Project(name) => ("project", name),
+    };
     match outcome {
-        None => json!({"record": "platform-drag", "state": "started", "tab": tab}),
+        None => json!({"record": "platform-drag", "state": "started", kind: name}),
         Some(outcome) => json!({
             "record": "platform-drag",
             "state": "ended",
-            "tab": tab,
+            kind: name,
             "outcome": if outcome == DragOutcome::Dropped { "dropped" } else { "cancelled" },
         }),
     }
@@ -121,11 +215,9 @@ impl MainWindow {
         &mut self,
         position: Point<Pixels>,
         window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> bool {
         let Some(Drag::Side(side)) = &self.drag else {
-            return false;
-        };
-        let Moving::Tab(tab) = &side.moving else {
             return false;
         };
         let viewport = window.viewport_size();
@@ -137,9 +229,14 @@ impl MainWindow {
         if inside || !side.moved || self.side_drag_cancelled() {
             return false;
         }
-        let tab = tab.clone();
+        let moving = side.moving.clone();
         let Some(own) = self.windows.own.clone() else {
             return false;
+        };
+        let tab = match moving {
+            Moving::Tab(tab) => tab,
+            Moving::Project(Some(key)) => return self.hand_project_to_platform(&key, own, window, cx),
+            Moving::Project(None) => return false,
         };
         let Ok(reply) = crate::request_log::exchange(
             &self.client,
@@ -161,14 +258,63 @@ impl MainWindow {
         let bytes = payload.to_bytes();
         let held = self.drag.take();
         if window.start_platform_drag(ExternalDragPayload::Data { mime: MIME.to_owned(), bytes }) {
-            self.kit.record().theme(platform_drag_line(&tab, None));
-            self.window_drag.outgoing = Some(tab);
+            let outgoing = Outgoing::Tab(tab);
+            self.kit.record().theme(platform_drag_line(&outgoing, None));
+            self.window_drag.outgoing = Some(outgoing);
             true
         } else {
             // The platform cannot start a drag now: the drag stays in the window, refused outside it.
             self.drag = held;
             false
         }
+    }
+
+    /// A project's header dragged out of the window: its files are opened once more to see that another window can,
+    /// then handed to the server under the drag's token. When one cannot be opened the drag ends here and the banner
+    /// says why. True when the in-window drag is over.
+    fn hand_project_to_platform(&mut self, key: &Path, own: String, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.projects_move() {
+            return false;
+        }
+        let packed = match self.pack_project(key, false, window.press_serial(), cx) {
+            Ok(packed) => packed,
+            Err(why) => {
+                self.drag = None;
+                let name = self.project_label(key, cx);
+                self.project_stays(&name, &why, cx);
+                return true;
+            }
+        };
+        let token = self.client.parcel_put(&packed.text).and_then(|parcel| {
+            crate::request_log::exchange(&self.client, 3, "tabs_drag_token", &json!({"tabs": packed.tabs, "parcel": parcel}))
+        });
+        let reply = match token {
+            Ok(reply) => reply,
+            Err(error) => {
+                self.drag = None;
+                self.project_stays(&packed.name, &error.message, cx);
+                return true;
+            }
+        };
+        let text = |name: &str| reply[name].as_str().unwrap_or_default().to_owned();
+        let payload = ProjectPayload {
+            instance: text("instance"),
+            window: own,
+            project: key.to_path_buf(),
+            tabs: packed.tabs.clone(),
+            token: text("token"),
+        };
+        let held = self.drag.take();
+        let data = ExternalDragPayload::Data { mime: PROJECT_MIME.to_owned(), bytes: payload.to_bytes() };
+        if !window.start_platform_drag(data) {
+            self.drag = held;
+            return false;
+        }
+        self.set_away(&packed);
+        let outgoing = Outgoing::Project(packed.name);
+        self.kit.record().theme(platform_drag_line(&outgoing, None));
+        self.window_drag.outgoing = Some(outgoing);
+        true
     }
 
     /// Esc during a drag between windows, in whichever window has the keyboard: the window dragging a tab out cancels
@@ -187,6 +333,7 @@ impl MainWindow {
         if !still {
             incoming.refused = true;
             incoming.line = None;
+            incoming.join = None;
             window.set_external_drop_accepted(false);
         }
         true
@@ -195,11 +342,19 @@ impl MainWindow {
     /// The drag this window started ended. A drop moved the tab (the target did it); a cancel, a drop on nothing or a
     /// refused drop changes nothing. The planted `drop-on-nothing-tears-off` puts a cancelled tab in a new window.
     fn outgoing_ended(&mut self, outcome: DragOutcome, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(tab) = self.window_drag.outgoing.take() else {
+        let Some(outgoing) = self.window_drag.outgoing.take() else {
             return;
         };
         // Written first, so the line marks the moment the platform said the drag ended, before any fault acts.
-        self.kit.record().theme(platform_drag_line(&tab, Some(outcome)));
+        self.kit.record().theme(platform_drag_line(&outgoing, Some(outcome)));
+        let tab = match outgoing {
+            Outgoing::Tab(tab) => tab,
+            Outgoing::Project(_) => {
+                self.end_away(outcome == DragOutcome::Dropped, cx);
+                self.after_window_change(window, cx);
+                return;
+            }
+        };
         if outcome == DragOutcome::Cancelled && self.kit.record().faults().is("drop-on-nothing-tears-off") {
             self.act(window, cx, move |this, _, _| {
                 crate::request_log::exchange(&this.client, 3, "tab_move", &json!({"tab_id": tab, "window": "new"}))
@@ -216,25 +371,56 @@ impl MainWindow {
             .window_drag
             .incoming
             .as_ref()
-            .is_none_or(|incoming| incoming.payload.to_bytes() != data.bytes);
+            .is_none_or(|incoming| incoming.bytes != data.bytes);
         if fresh {
-            let Some(payload) = Payload::from_bytes(&data.bytes) else {
+            let Some(load) = Load::read(data) else {
                 window.set_external_drop_accepted(false);
                 return;
             };
             let own = instance_of(self.server.socket());
             let other_ok = self.kit.record().faults().is("drag-accepts-other-instance");
-            let accepted = self.windows.own.is_some() && (payload.instance == own || other_ok);
-            self.window_drag.incoming = Some(Incoming { payload, accepted, refused: false, line: None });
+            let accepted = self.windows.own.is_some() && (load.instance() == own || other_ok);
+            let bytes = data.bytes.clone();
+            self.window_drag.incoming = Some(Incoming { load, bytes, accepted, refused: false, line: None, join: None });
         }
-        let line = self.side_line_at(position);
+        let project = match self.window_drag.incoming.as_ref().map(|incoming| &incoming.load) {
+            Some(Load::Project(payload)) => Some(payload.project.clone()),
+            _ => None,
+        };
+        let (line, join) = match project {
+            None => (self.side_line_at(position), None),
+            Some(key) => self.project_place(&key, position),
+        };
         let Some(incoming) = self.window_drag.incoming.as_mut() else {
             return;
         };
         let takes = incoming.accepted && !incoming.refused;
         incoming.line = if takes { line } else { None };
+        incoming.join = if takes { join } else { None };
         window.set_external_drop_accepted(takes);
         cx.notify();
+    }
+
+    /// Where project `key` lands for a pointer at `position`: the drop line with the tab it goes before, or the box of
+    /// this window's own part of the project, which it joins wherever in the window it is dropped (the planted
+    /// `project-join-apart` puts it beside that part instead).
+    #[allow(clippy::type_complexity)]
+    fn project_place(
+        &self,
+        key: &Path,
+        position: Point<Pixels>,
+    ) -> (Option<(Bounds<Pixels>, Option<String>)>, Option<Bounds<Pixels>>) {
+        if !self.vertical() {
+            return (None, None);
+        }
+        if !self.grouped() {
+            return (self.side_line_at(position), None);
+        }
+        let here = (0..self.workspace.groups.len()).any(|tab| self.tab_project(tab).as_deref() == Some(key));
+        if here && !self.kit.record().faults().is("project-join-apart") {
+            return (None, self.project_box(key));
+        }
+        (self.arriving_project_at(key, position), None)
     }
 
     /// The drop line for a pointer at `position` over the side list: None outside it.
@@ -281,8 +467,20 @@ impl MainWindow {
             window.set_external_drop_accepted(false);
             return;
         };
-        let Payload { tab, token, .. } = incoming.payload;
         let before = incoming.line.and_then(|(_, before)| before);
+        let Payload { tab, token, .. } = match incoming.load {
+            Load::Tab(payload) => payload,
+            Load::Project(payload) => {
+                let ProjectPayload { project, tabs, token, .. } = payload;
+                if let Err(why) = self.land_project(&tabs, &token, before.as_deref(), window, cx) {
+                    window.set_external_drop_accepted(false);
+                    let name = project.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+                    self.notice = Some(format!("{} was not moved: {why}.", super::side_tabs::escape(&name)));
+                    cx.notify();
+                }
+                return;
+            }
+        };
         self.act(window, cx, move |this, window, cx| {
             crate::request_log::exchange(
                 &this.client,
@@ -312,10 +510,28 @@ impl MainWindow {
         });
     }
 
-    /// The drop line of a tab dragged in from another window, over the side tabs.
+    /// The drop line of what is dragged in from another window, over the side tabs, or the edge around the project a
+    /// dragged one joins.
     pub(super) fn window_drop_layer(&self) -> Option<AnyElement> {
-        let (line, _) = self.window_drag.incoming.as_ref()?.line.clone()?;
         let record = self.kit.record();
+        let incoming = self.window_drag.incoming.as_ref()?;
+        if let (Some(area), Load::Project(payload)) = (incoming.join, &incoming.load) {
+            let name = payload.project.file_name().map(|name| name.to_string_lossy().into_owned());
+            let fields = json!({"project": name}).as_object().cloned().unwrap_or_default();
+            let edge = div()
+                .absolute()
+                .left(area.origin.x)
+                .top(area.origin.y)
+                .w(area.size.width)
+                .h(area.size.height)
+                .rounded(px(crate::tokens::RADIUS_MEDIUM))
+                .border(px(JOIN_EDGE))
+                .border_color(paint(self.tools.lines.colours.route(), 1.0))
+                .child(record.landmark_with_fields(JOIN, 0, fields));
+            let layer = div().absolute().top_0().left_0().size_full().child(edge);
+            return Some(deferred(layer).priority(2).into_any_element());
+        }
+        let (line, _) = incoming.line.clone()?;
         Some(
             deferred(
                 div().absolute().top_0().left_0().size_full().child(
@@ -343,7 +559,7 @@ impl MainWindow {
     /// and the end of a drag this window started.
     pub(super) fn window_drag_listener(cx: &mut Context<Self>) -> AnyElement {
         static ACCEPT: Once = Once::new();
-        ACCEPT.call_once(|| gpui::accept_external_drag_data([MIME]));
+        ACCEPT.call_once(|| gpui::accept_external_drag_data([MIME, PROJECT_MIME]));
         let (moves, drops, ends) = (cx.entity(), cx.entity(), cx.entity());
         canvas(
             |_, _, _| (),
@@ -390,7 +606,7 @@ impl MainWindow {
 fn dragged_tab(cx: &App) -> Option<ExternalData> {
     cx.active_drag()
         .and_then(|drag| drag.value.downcast_ref::<ExternalData>())
-        .filter(|data| data.mime == MIME)
+        .filter(|data| data.mime == MIME || data.mime == PROJECT_MIME)
         .cloned()
 }
 
@@ -402,17 +618,33 @@ mod tests {
     #[test]
     fn a_platform_drag_records_its_start_and_how_it_ended() {
         assert_eq!(
-            platform_drag_line("t7", None),
+            platform_drag_line(&Outgoing::Tab("t7".to_owned()), None),
             json!({"record": "platform-drag", "state": "started", "tab": "t7"})
         );
         assert_eq!(
-            platform_drag_line("t7", Some(DragOutcome::Dropped)),
+            platform_drag_line(&Outgoing::Tab("t7".to_owned()), Some(DragOutcome::Dropped)),
             json!({"record": "platform-drag", "state": "ended", "tab": "t7", "outcome": "dropped"})
         );
         assert_eq!(
-            platform_drag_line("t7", Some(DragOutcome::Cancelled)),
+            platform_drag_line(&Outgoing::Tab("t7".to_owned()), Some(DragOutcome::Cancelled)),
             json!({"record": "platform-drag", "state": "ended", "tab": "t7", "outcome": "cancelled"})
         );
+        assert_eq!(
+            platform_drag_line(&Outgoing::Project("alpha".to_owned()), Some(DragOutcome::Dropped)),
+            json!({"record": "platform-drag", "state": "ended", "project": "alpha", "outcome": "dropped"})
+        );
+    }
+
+    #[test]
+    fn a_project_payload_reads_back_and_one_without_tabs_reads_as_none() {
+        let bytes = br#"{"instance":"i","window":"w2","project":"/git/alpha","tabs":["t5","t7"],"token":"00ff"}"#;
+        let payload = ProjectPayload::from_bytes(bytes).unwrap();
+        assert_eq!((payload.project.as_path(), payload.tabs.len()), (std::path::Path::new("/git/alpha"), 2));
+        assert_eq!(ProjectPayload::from_bytes(&payload.to_bytes()), Some(payload));
+        for damaged in [r#""tabs":[],"#, r#""tabs":[5],"#, ""] {
+            let text = format!(r#"{{"instance":"i","window":"w2","project":"/a",{damaged}"token":"t"}}"#);
+            assert_eq!(ProjectPayload::from_bytes(text.as_bytes()), None, "{text}");
+        }
     }
 
     fn row(y: f32) -> Bounds<Pixels> {

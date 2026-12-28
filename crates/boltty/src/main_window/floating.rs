@@ -126,6 +126,9 @@ impl MainWindow {
         if screen == super::servers_page::MENU_SCREEN {
             return self.server_menu(window, cx);
         }
+        if screen == super::project_move::MENU_SCREEN {
+            return self.project_menu(window, cx);
+        }
         if screen == super::windows::MOVE_SCREEN {
             return self.move_to_window_menu(window, cx);
         }

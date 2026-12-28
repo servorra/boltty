@@ -143,12 +143,15 @@ impl Frame {
     }
 
     /// The buttons, the edges that resize and the hairline around the window: laid over everything else, so a dialog
-    /// that covers the window leaves it closable. `close` closes the window as the desktop's own close does.
+    /// that covers the window leaves it closable. While one does (`covered`) the whole bar moves the window, since nothing
+    /// in it takes a click then. `close` closes the window as the desktop's own close does.
+    #[allow(clippy::too_many_arguments)]
     pub fn over(
         &self,
         kit: &Kit,
         screen: &'static str,
         colors: &Colors,
+        covered: bool,
         close: impl Fn(&mut Window, &mut App) + Clone + 'static,
         window: &mut Window,
         cx: &mut App,
@@ -163,6 +166,10 @@ impl Frame {
         .cloned()
         .unwrap_or_default();
         let mut layer = div().absolute().inset_0();
+        if covered {
+            let bar = div().absolute().top_0().left_0().right_0().h(px(t::TITLE_BAR_HEIGHT));
+            layer = layer.child(grab(keeps_mouse(bar)));
+        }
         for (side, on_left) in [(&self.left, true), (&self.right, false)] {
             if side.is_empty() {
                 continue;

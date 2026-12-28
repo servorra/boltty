@@ -438,6 +438,24 @@ cancel. A cancel, or a drop where no Boltty window takes it, changes nothing: a 
 tear a tab off into a new window, since Wayland does not tell a drop on empty space from a cancel, so tearing off
 stays with **Move tab to new window**.
 
+**Moving a whole project.** With grouping by project on, a project moves to another window with all its tabs at once: drag
+its header out of the side tabs and over another window of the same session server, or use **Move project to new window**
+and **Move project to window** in the header's right-click menu, in the palette (for the shown tab's project) and, with
+tabs on top, in a tab's menu. Over the other window's side tabs a line shows where the project lands, between two
+projects; anywhere else in the window it joins as the last one. When that window has tabs of the same project already,
+an edge around them shows instead, and the moved tabs join them. "Other" is no project and stays.
+
+Everything of the project goes along: its tabs as a moved tab keeps them, the files open in editors beside its panes with
+their cursors, scroll and unsaved edits, a hidden editor still hidden, and text typed in an input or a compose box but not
+sent. In the other window one undo takes a file's unsaved edits back to what is on disk. The other window comes to the
+front with the project's last used tab. A single moved tab still leaves the editor beside it in its window.
+
+A project moves whole or not at all. When one of its files can no longer be opened, or the other window does not take the
+project within 10 seconds, it stays or comes back with everything in place, and a line under the title bar says `NAME was
+not moved: REASON. Everything is still here.` The unsaved text passes through the session server's memory only: it is
+never written to disk or a log, and programs in panes cannot read it. Moving a project needs a session server of 2.9.0 or
+later; with an older one the entries are not shown.
+
 **Closing a window** asks only about drafts (see [Closing](#closing)), then keeps its tabs in the session server as a
 closed window: its shells and agents run on. **Reopen closed window…** (the app menu, with the count of closed
 windows, the palette, and Settings > Servers) lists them newest first, each with its title, its tabs and when it

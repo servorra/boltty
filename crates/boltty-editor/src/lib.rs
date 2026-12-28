@@ -343,6 +343,31 @@ impl Editor {
         self.commit(edits, vec![Sel::cursor(caret)], Kind::Other)
     }
 
+    /// Makes the whole text `text` as one undo step that touches only what differs, so an undo goes back to the text
+    /// before in one go. True when the text is `text` now; false on a read-only file with another text.
+    pub fn overlay(&mut self, text: &str) -> bool {
+        let old = self.doc.text();
+        if old == text {
+            return true;
+        }
+        let mut start = old.bytes().zip(text.bytes()).take_while(|(a, b)| a == b).count();
+        while !old.is_char_boundary(start) || !text.is_char_boundary(start) {
+            start -= 1;
+        }
+        let most = old.len().min(text.len()) - start;
+        let mut tail = old.bytes().rev().zip(text.bytes().rev()).take(most).take_while(|(a, b)| a == b).count();
+        while !old.is_char_boundary(old.len() - tail) || !text.is_char_boundary(text.len() - tail) {
+            tail -= 1;
+        }
+        let edit = (start..old.len() - tail, text[start..text.len() - tail].to_owned());
+        self.replace_bytes(&[edit])
+    }
+
+    /// The file on disk is not what this text began from: a save asks first, as when the file changes meanwhile.
+    pub fn latch_disk_change(&mut self) {
+        self.doc.latch_conflict();
+    }
+
     /// Whether the file on disk changed since it was opened or saved (the check is latched: true until a reload).
     pub fn disk_changed(&mut self) -> bool {
         self.doc.refresh().map_or(true, |same| !same)

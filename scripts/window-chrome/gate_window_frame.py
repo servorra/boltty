@@ -36,10 +36,12 @@ Checks (each prints "PASS ID name" or "FAIL ID name: why"); boxes are the contro
   WF14 connect     A window that is connecting to a host has the three buttons and moves by its bar; Close window ends
                    it.
   WF15 side-tabs   With side tabs the three buttons are where WF1 has them, and the bar's bare middle moves the window.
+  WF16 settings-move  With Settings open a drag of the bar's bare middle by (90, 70) moves the window by (90, 70), its
+                   size unchanged, and Settings stays open.
 
 Planted faults (BOLTTY_CONTROL_FAULT, a control-faults build):
   frame-ignores-desktop  WF8    frame-over-framed  WF10    frame-under-dialogs  WF9
-The other checks fail on 2.8.0, which draws no frame of its own.
+The other checks fail on 2.8.0, which draws no frame of its own, and WF16 on 2.8.1, where a dialog covers the bar.
 
 Prints "gate_window_frame: PASS" (exit 0) or "gate_window_frame: FAIL ..." (exit 1) last.
 """
@@ -554,6 +556,21 @@ def wf15(desktop: Gnome) -> None:
     moves(desktop, window, (bare[0] - x, bare[1] - y))
 
 
+def wf16(desktop: Gnome) -> None:
+    window = desktop.boltty("wf16")
+    x, y, width, height = window.settle()
+    # The bar's own controls are read before the dialog covers them; the bare place between them stays the same.
+    bare = window.bare()
+    window.press_button("Settings")
+    need(wait(lambda: window.handle.controls("settings"), 5), "Settings opens")
+    time.sleep(0.3)
+    desktop.drag(bare, (90, 70))
+    expected = (x + 90, y + 70, width, height)
+    need(wait(lambda: near(window.box(), expected, 12) and window.box()[2:] == (width, height), 3),
+         f"moved to {expected}: {window.box()}")
+    need(window.handle.controls("settings"), "Settings is still open")
+
+
 def wf12(desktop: Gnome) -> None:
     window = desktop.boltty("wf12")
     window.settle()
@@ -604,6 +621,7 @@ CHECKS: dict[str, tuple[str, type[Desktop], Callable[[Any], None]]] = {
     "WF13": ("help", Gnome, wf13),
     "WF14": ("connect", Gnome, wf14),
     "WF15": ("side-tabs", Gnome, wf15),
+    "WF16": ("settings-move", Gnome, wf16),
     "WF10": ("framed", Sway, wf10),
 }
 NEEDS = {Gnome: ("gnome-shell", "gdbus", "dbus-daemon"), Sway: ("sway",)}

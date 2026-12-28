@@ -73,6 +73,9 @@ enum Item {
     MoveToNewWindow,
     /// Opens the list of the other open windows to move the tab into.
     MoveToWindow,
+    /// The same two for the tab's whole project (project_move.rs), with tabs on top, where no header has them.
+    ProjectToNewWindow,
+    ProjectToWindow,
 }
 
 impl Item {
@@ -84,6 +87,8 @@ impl Item {
             Self::DetachOthers => "Detach other clients",
             Self::MoveToNewWindow => "Move tab to new window",
             Self::MoveToWindow => "Move tab to window",
+            Self::ProjectToNewWindow => super::project_move::TO_NEW,
+            Self::ProjectToWindow => super::project_move::TO_WINDOW,
         }
     }
 }
@@ -487,6 +492,9 @@ impl MainWindow {
         if self.windows.entries() != super::windows::Entries::Hidden {
             self.windows.refresh(&self.client);
             rows.extend([Item::MoveToNewWindow, Item::MoveToWindow]);
+            if !self.vertical() && self.projects_move() && self.tab_project(tab).is_some() {
+                rows.extend([Item::ProjectToNewWindow, Item::ProjectToWindow]);
+            }
         }
         // The keyboard goes to the pane first, so Escape gives it back there.
         let pane = self.workspace.groups[tab].focus.clone();
@@ -523,8 +531,8 @@ impl MainWindow {
                     Item::Automatic => Icon::Reset,
                     Item::CopyAttach => Icon::Copy,
                     Item::DetachOthers => Icon::Hidden,
-                    Item::MoveToNewWindow => Icon::Plus,
-                    Item::MoveToWindow => Icon::ChevronRight,
+                    Item::MoveToNewWindow | Item::ProjectToNewWindow => Icon::Plus,
+                    Item::MoveToWindow | Item::ProjectToWindow => Icon::ChevronRight,
                 })
                 .group(MENU_ROWS)
                 .checked(selected == Some(index))
@@ -540,14 +548,15 @@ impl MainWindow {
             if item == Item::DetachOthers && !self.live.detach_others {
                 control = control.enabled(false).tooltip(super::sessions::NEVER_DETACH);
             }
-            if matches!(item, Item::MoveToNewWindow | Item::MoveToWindow) {
+            let to_window = matches!(item, Item::MoveToWindow | Item::ProjectToWindow);
+            if to_window || matches!(item, Item::MoveToNewWindow | Item::ProjectToNewWindow) {
                 if let super::windows::Entries::Greyed(why) = self.windows.entries() {
                     control = control.enabled(false).tooltip(why);
-                } else if item == Item::MoveToWindow && self.windows.others().is_empty() {
+                } else if to_window && self.windows.others().is_empty() {
                     control = control.enabled(false).tooltip("No other window is open.");
                 }
             }
-            if item == Item::MoveToWindow {
+            if to_window {
                 control = control.record_field("submenu", serde_json::json!(true));
             }
             rows = rows.child(self.kit.build(MENU_SCREEN, control, window, cx));
@@ -650,7 +659,15 @@ impl MainWindow {
             Some(Item::DetachOthers) if self.live.detach_others => self.detach_other_clients(tab, cx),
             Some(Item::DetachOthers) => {}
             Some(Item::MoveToNewWindow) => self.move_tab_to_window(tab, None, window, cx),
-            Some(Item::MoveToWindow) => self.open_move_to_window(tab, menu.at, window, cx),
+            Some(Item::MoveToWindow) => {
+                self.open_move_to_window(super::windows::What::Tab(tab), tab, menu.at, window, cx);
+            }
+            Some(Item::ProjectToNewWindow) => self.move_project_of(tab, None, window, cx),
+            Some(Item::ProjectToWindow) => {
+                if let Some(key) = self.tab_project(tab) {
+                    self.open_move_to_window(super::windows::What::Project(key), tab, menu.at, window, cx);
+                }
+            }
             None => {}
         }
     }

@@ -75,6 +75,10 @@ pub enum Command {
     MoveTabToNewWindow,
     /// Windows that own their tabs: move the shown tab into the open window of this id.
     MoveTabToWindow(String),
+    /// Move the shown tab's whole project into a new window of its own.
+    MoveProjectToNewWindow,
+    /// Move the shown tab's whole project into the open window of this id.
+    MoveProjectToWindow(String),
     /// Windows that own their tabs: move every other open window's tabs into this window.
     MergeWindows,
     /// Windows that own their tabs: the list of closed windows, to reopen one or end its shells.
@@ -112,6 +116,8 @@ pub struct Context {
     /// open windows by id and title, most recently used first. None while it shows every tab or its server keeps no
     /// window groups.
     pub windows: Option<Vec<(String, String)>>,
+    /// The shown tab is in a project that can move to another window as a whole.
+    pub project_moves: bool,
 }
 
 /// Every other action that has a shortcut, so the palette offers all of them: its name, as Settings' Keys page
@@ -300,6 +306,20 @@ fn commands(context: &Context) -> Vec<Entry> {
                 keys: None,
                 command: Command::MoveTabToWindow(id.clone()),
             });
+        }
+        if context.project_moves {
+            out.push(Entry {
+                label: "Move project to new window".to_owned(),
+                keys: None,
+                command: Command::MoveProjectToNewWindow,
+            });
+            for (id, title) in others {
+                out.push(Entry {
+                    label: format!("Move project to window: {title}"),
+                    keys: None,
+                    command: Command::MoveProjectToWindow(id.clone()),
+                });
+            }
         }
         out.push(Entry {
             label: "Merge all windows into this one".to_owned(),

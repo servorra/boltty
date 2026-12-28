@@ -2,7 +2,7 @@
 %global __brp_mangle_shebangs_exclude_from ^%{_prefix}/src/debug/
 
 Name:           boltty
-Version:        2.8.1
+Version:        2.9.0
 Release:        1%{?dist}
 Summary:        GPU-rendered terminal for coding agents
 # Boltty is MIT OR Apache-2.0; its bundled fonts are OFL-1.1 (Geist, Geist Mono, JetBrains Mono, Inter) and Bitstream-Vera (DejaVu).
@@ -62,6 +62,9 @@ find %{buildroot} -type d -exec chmod 00755 {} +
 %{_mandir}/man1/boltty.1*
 
 %changelog
+* Mon Dec 28 2026 Marc Mironescu <marcm@servorra.com> - 2.9.0-1
+- Move a whole project to another window
+
 * Mon Dec 28 2026 Marc Mironescu <marcm@servorra.com> - 2.8.1-1
 - Window buttons, moving and resizing on GNOME
 

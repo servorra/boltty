@@ -380,6 +380,33 @@ impl TerminalPane {
             .or(empty)
     }
 
+    /// What was typed in the pane and not sent: the command input's text and the compose box's. Over a shell's prompt an
+    /// open box holds the input's own text, so it counts as the input's.
+    pub fn unsent_texts(&self) -> (String, String) {
+        let draft = self.compose.draft.text().to_owned();
+        let shell = self.compose.plan.as_ref().is_some_and(|plan| plan.place.kind == Kind::Shell);
+        if self.compose.open && shell && self.input.is_some() {
+            return (draft, String::new());
+        }
+        let input = self.input.as_ref().map(|input| input.model.text().to_owned()).unwrap_or_default();
+        (input, draft)
+    }
+
+    /// Puts back what [`Self::unsent_texts`] gave in another window. Nothing is sent, and the box stays closed with its
+    /// text waiting in it.
+    pub fn resume_texts(&mut self, input: &str, compose: &str, cx: &mut Context<Self>) {
+        if !input.is_empty()
+            && let Some(line) = self.input.as_mut()
+        {
+            line.model.replace_text(input);
+        }
+        if !compose.is_empty() {
+            self.compose.draft.set_text(compose);
+            self.compose_saved();
+        }
+        cx.notify();
+    }
+
     /// The text rows that fit: the box opens [`OPEN_ROWS`] high and grows with its text to half the pane, and the
     /// pane keeps three terminal rows. None when not even one text row fits.
     fn compose_fit(&self, wanted: usize, spell_bar: bool) -> Option<usize> {

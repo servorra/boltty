@@ -102,7 +102,7 @@ pub(super) struct RemoteLink {
     /// The panes show the old server's screens: dimmed until "Show what runs now".
     stale: bool,
     /// The reconnect dialog over the window (Reconnect).
-    reconnect: Option<Entity<ConnectView>>,
+    pub(super) reconnect: Option<Entity<ConnectView>>,
     /// The state the record's last `remote-host` line said.
     said: std::cell::Cell<Option<&'static str>>,
     /// Keys kept while the link was down (only under the planted fault `keys-kept-while-down`).

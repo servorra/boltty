@@ -220,6 +220,10 @@ STEPS=(
     "one-frame|prove|scripts/terminal-pane/gate_one_frame.py --server $SERVER --old-server $OLD_267/boltty-server|~10"
     "one-frame-window|prove|scripts/terminal-pane/gate_one_frame_window.py --app $BOLTTY_BIN --server $SERVER --old-app $OLD_267/boltty|~10"
     "whole-text|prove|scripts/windows/gate_whole_text.py --app $BOLTTY_BIN|~10"
+    "project-move-server|prove|scripts/windows/gate_project_move_server.py --app $BOLTTY_BIN|~3"
+    "project-move|prove|scripts/windows/gate_project_move.py --app $BOLTTY_BIN --old-server $OLD_267/boltty-server|~15"
+    # The same checks on X11; their faults are proven on Wayland by the step before.
+    "project-move-x11|suite|scripts/windows/gate_project_move.py --x11 --app $BOLTTY_BIN --old-server $OLD_267/boltty-server|~6"
     "change-reader|prove|scripts/side-tabs/gate_change_reader.py --app $BOLTTY_BIN|~10"
     "ssh-transport|prove|scripts/remote/gate_ssh_transport.py --server $SERVER --cli $CLI --static $RUN_DIR/static$extra_ssh_transport|~35"
     "remote-window|prove|scripts/remote/gate_remote_window.py --app $BOLTTY_BIN --server $SERVER --cli $CLI|~60"
@@ -337,13 +341,13 @@ faults_for() {
 }
 
 # fault_arguments GATE FAULT CHECKS...: the arguments of the run that plants FAULT: --fault, and --only with the checks
-# the fault must fail when the gate takes --only, by an argument of its own or by the instance gates' shared parser.
+# the fault must fail when the gate takes --only, by an argument of its own or by the instance or window gates' shared parser.
 fault_arguments() {
     local gate=$1 fault=$2
     shift 2
     local only
     echo -n "--fault $fault"
-    if (($# > 0)) && grep -qE -- '"--only"|make_arg_parser\(' "$gate"; then
+    if (($# > 0)) && grep -qE -- '"--only"|make_arg_parser\(|make_parser\(' "$gate"; then
         only=$(IFS=,; echo "$*")
         echo -n " --only $only"
     fi

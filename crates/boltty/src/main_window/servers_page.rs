@@ -57,7 +57,7 @@ pub(super) struct ServersPage {
     /// The server whose card menu is open, by its place in the page's list.
     menu: Option<u8>,
     /// The open question, if any.
-    dialog: Option<Dialog>,
+    pub(super) dialog: Option<Dialog>,
 }
 
 /// An open question of the page, with its keyboard and what had the keyboard before.

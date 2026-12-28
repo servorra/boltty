@@ -2141,6 +2141,14 @@ impl MainWindow {
         }
     }
 
+    /// Shows project `key` folded, also one this window has not seen yet.
+    pub(super) fn fold_project(&mut self, key: PathBuf) {
+        let key = Some(key);
+        self.side.known.insert(key.clone());
+        self.side.open.remove(&key);
+        self.keep_folds();
+    }
+
     /// Writes the open and folded projects to the folds file. A failure leaves the file as it was: the folds then
     /// last until the window closes.
     /// A window with a group keeps its own under its id, so folding in one window folds nothing in another, and the
@@ -2341,6 +2349,7 @@ impl MainWindow {
         let key = section.key.clone();
         let this = cx.entity();
         let presser = cx.entity();
+        let (menu, menu_key) = (cx.entity(), section.key.clone());
         let (press_key, press_label, press_tabs) = (
             section.key.clone(),
             section.label.clone(),
@@ -2394,12 +2403,17 @@ impl MainWindow {
             .relative()
             .flex_none()
             .rounded_surface(self.kit.record(), "side-tree-head", t::RADIUS_MEDIUM)
-            .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                 let key = press_key.clone();
                 let label = press_label.clone();
                 presser.update(cx, |this, cx| {
+                    this.ask_to_be_followed(window, cx);
                     this.press_side_head(key, label, press_tabs, event.position, cx)
                 });
+            })
+            .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                let key = menu_key.clone();
+                menu.update(cx, |this, cx| this.open_project_menu(key, event.position, window, cx));
             })
             .child(self.kit.build(SCREEN, control, window, cx))
             .child(tree_lines::measure(slots.0))

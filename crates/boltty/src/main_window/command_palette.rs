@@ -68,7 +68,11 @@ fn icon_of(command: &Command) -> Icon {
         Command::MoveProject(_) => Icon::Folder,
         Command::StopServer | Command::StopRemoteServer | Command::Disconnect => Icon::Close,
         Command::ConnectHost => Icon::Plus,
-        Command::MoveTabToNewWindow | Command::MoveTabToWindow(_) | Command::MergeWindows => Icon::Sidebar,
+        Command::MoveTabToNewWindow
+        | Command::MoveTabToWindow(_)
+        | Command::MoveProjectToNewWindow
+        | Command::MoveProjectToWindow(_)
+        | Command::MergeWindows => Icon::Sidebar,
         Command::ReopenClosedWindow => Icon::Reset,
         Command::SearchHistory => Icon::Search,
         Command::NewWorktree(_) | Command::Worktrees => Icon::Folder,
@@ -223,6 +227,7 @@ impl MainWindow {
                     .map(|group| (group.id.clone(), group.title.clone()))
                     .collect()
             }),
+            project_moves: self.projects_move() && self.tab_project(self.workspace.active).is_some(),
         };
         let query = self.palette_state.query.text();
         let query = query.as_str();
@@ -356,6 +361,8 @@ impl MainWindow {
             Command::StopRemoteServer => self.ask_stop_remote(window, cx),
             Command::MoveTabToNewWindow => self.move_shown_tab(None, window, cx),
             Command::MoveTabToWindow(id) => self.move_shown_tab(Some(&id), window, cx),
+            Command::MoveProjectToNewWindow => self.move_project_of(self.workspace.active, None, window, cx),
+            Command::MoveProjectToWindow(id) => self.move_project_of(self.workspace.active, Some(&id), window, cx),
             Command::MergeWindows => self.merge_windows_here(window, cx),
             Command::ReopenClosedWindow => self.open_closed_windows(window, cx),
             Command::SearchHistory => {

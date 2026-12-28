@@ -18,12 +18,18 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
+    sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use serde_json::{Value, json};
 
-use super::{CoreError, Engine, State, error, fields, invalid, sessions::request_client, string};
+use super::{
+    CoreError, Engine, State, error, fields, invalid,
+    parcels::{Parcels, parcel_id},
+    sessions::request_client,
+    string,
+};
 use crate::{
     faults,
     handover::{Reader, Result as HandoverResult, Writer},
@@ -91,9 +97,22 @@ pub(crate) struct Windows {
     /// Drag tokens not yet spent: each with the tab it moves (its first pane) and when it runs out. They live only in
     /// this process: an update drops them, which ends a drag in flight.
     drag_tokens: BTreeMap<String, (String, Instant)>,
-    /// Groups a drag's move emptied that the planted fault `drag-last-tab-keeps-closed` keeps (they close at the end
-    /// of their grace instead of going away).
+    /// Unspent tokens for moving several tabs by one drag, as `drag_tokens` for one.
+    tabs_tokens: BTreeMap<String, TabsToken>,
+    /// The text windows hand each other (parcels.rs); an update drops it.
+    pub(super) parcels: Arc<Mutex<Parcels>>,
+    /// Groups a move emptied that the planted faults `drag-last-tab-keeps-closed` and `tabs-move-keeps-empty` keep
+    /// (they close at the end of their grace instead of going away).
     kept_after_drag: BTreeSet<String>,
+}
+
+/// What a token of `tabs_drag_token` stands for.
+struct TabsToken {
+    /// The first pane of each of its tabs.
+    tabs: BTreeSet<String>,
+    /// The parcel that goes along.
+    parcel: Option<String>,
+    until: Instant,
 }
 
 /// How many unspent drag tokens are kept; past it the one that runs out first goes.
@@ -109,11 +128,11 @@ fn drag_token_life() -> Duration {
 }
 
 /// 16 random bytes in lower-case hex, from the kernel; an error when it gives none, never a guessable token.
-fn random_token() -> Result<String, CoreError> {
+pub(super) fn random_token() -> Result<String, CoreError> {
     let mut bytes = [0_u8; 16];
     std::fs::File::open("/dev/urandom")
         .and_then(|mut random| std::io::Read::read_exact(&mut random, &mut bytes))
-        .map_err(|e| error("io_error", format!("no random bytes for a drag token: {e}")))?;
+        .map_err(|e| error("io_error", format!("no random bytes for a token: {e}")))?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
@@ -125,6 +144,14 @@ fn drag_instance() -> &'static str {
         let socket = std::env::var_os("BOLTTY_SOCKET").map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         boltty_model::sha256_hex(&socket)[..16].to_owned()
     })
+}
+
+/// The most panes one move of several tabs may name.
+const MOVED_PANES: usize = 1024;
+
+/// The pane a tab is named by: its first.
+fn first_pane(tab: &WorkspaceGroup) -> String {
+    tab.layout.leaves().into_iter().next().unwrap_or_default()
 }
 
 /// How many removed group ids are remembered for the hello's "is gone" answer.
@@ -247,6 +274,11 @@ impl Windows {
         for pane in group.layout.leaves() {
             self.pane_window.insert(pane, id.to_owned());
         }
+    }
+
+    /// The parcel tied to the unspent drag token `token`.
+    pub(super) fn token_parcel(&self, token: &str, now: Instant) -> Option<String> {
+        self.tabs_tokens.get(token).filter(|held| held.until > now).and_then(|held| held.parcel.clone())
     }
 
     /// Brings the groups up to date with the workspace and the clock: forgets ended panes, closes groups whose grace
@@ -743,14 +775,19 @@ impl Engine {
         }
     }
 
-    /// The v3 window operations (owner only): `windows_list`, `window_close`, `tab_move`, `windows_merge`,
-    /// `window_reopen` and `window_end`. None for any other operation.
+    /// The v3 window operations (owner only): `windows_list`, `window_close`, `tab_move`, `tabs_move`, `windows_merge`,
+    /// `window_reopen` and `window_end`, the drag tokens and the parcels. None for any other operation.
     pub(super) fn window_request(&self, op: &str, args: &Value) -> Option<Result<Value, CoreError>> {
         let allowed: &[&str] = match op {
             "windows_list" => &[],
             "window_close" | "window_reopen" | "window_end" => &["window"],
             "tab_move" => &["tab_id", "window", "token"],
             "tab_drag_token" => &["tab_id"],
+            "tabs_move" => &["tabs", "window", "before", "token", "parcel"],
+            "tabs_drag_token" => &["tabs", "parcel"],
+            "parcel_put" => &["parcel", "data", "last"],
+            "parcel_get" => &["token", "window", "parcel", "at"],
+            "parcel_state" | "parcel_done" => &["parcel"],
             "windows_merge" => &["into"],
             _ => return None,
         };
@@ -763,6 +800,12 @@ impl Engine {
             "window_close" => self.window_close(args),
             "tab_move" => self.tab_move(args, unchecked),
             "tab_drag_token" => self.tab_drag_token(args),
+            "tabs_move" => self.tabs_move(args, unchecked),
+            "tabs_drag_token" => self.tabs_drag_token(args),
+            "parcel_put" => self.parcel_put(args),
+            "parcel_get" => self.parcel_get(args),
+            "parcel_state" => self.parcel_state(args),
+            "parcel_done" => self.parcel_done(args),
             "windows_merge" => self.windows_merge(args, unchecked),
             "window_reopen" => self.window_reopen(args),
             _ => self.window_end(args, unchecked),
@@ -1042,6 +1085,206 @@ impl Engine {
         Ok(json!({"window": id}))
     }
 
+    /// The tabs a request's `tabs` names, one or more panes per tab: each tab once, in the order given.
+    /// With `skip_gone` (a planted fault) tabs that are gone are left out instead of refused.
+    fn tabs_named(s: &State, args: &Value, skip_gone: bool) -> Result<Vec<WorkspaceGroup>, CoreError> {
+        let panes: Vec<&str> = args
+            .get("tabs")
+            .and_then(Value::as_array)
+            .filter(|panes| (1..=MOVED_PANES).contains(&panes.len()))
+            .and_then(|panes| panes.iter().map(Value::as_str).collect())
+            .ok_or_else(|| invalid(format!("tabs must be a list of 1 to {MOVED_PANES} pane ids")))?;
+        let homes: BTreeMap<String, usize> = s
+            .workspace
+            .groups
+            .iter()
+            .enumerate()
+            .flat_map(|(index, group)| group.layout.leaves().into_iter().map(move |pane| (pane, index)))
+            .collect();
+        let mut taken = BTreeSet::new();
+        let mut tabs = Vec::new();
+        for pane in panes {
+            let Some(&index) = homes.get(pane) else {
+                if skip_gone {
+                    continue;
+                }
+                return Err(error("not_found", format!("no tab {pane}")));
+            };
+            if taken.insert(index) {
+                tabs.push(s.workspace.groups[index].clone());
+            }
+        }
+        Ok(tabs)
+    }
+
+    /// `tabs_drag_token`: a single-use token for moving these tabs together by a drag between windows, good for 30 s,
+    /// with the finished parcel that goes along.
+    fn tabs_drag_token(&self, args: &Value) -> Result<Value, CoreError> {
+        let parcel = args.get("parcel").is_some().then(|| parcel_id(args, "parcel")).transpose()?;
+        let token = random_token()?;
+        let life = drag_token_life();
+        let mut s = self.0.0.lock().unwrap();
+        let tabs = Self::tabs_named(&s, args, false)?.iter().map(first_pane).collect();
+        let now = Instant::now();
+        if let Some(parcel) = parcel {
+            s.windows.parcels.lock().unwrap().check(parcel, now)?;
+        }
+        let tokens = &mut s.windows.tabs_tokens;
+        tokens.retain(|_, held| held.until > now);
+        while tokens.len() >= DRAG_TOKENS {
+            let first_out = tokens.iter().min_by_key(|(_, held)| held.until).map(|(token, _)| token.clone());
+            match first_out {
+                Some(token) => tokens.remove(&token),
+                None => break,
+            };
+        }
+        tokens.insert(token.clone(), TabsToken { tabs, parcel: parcel.map(str::to_owned), until: now + life });
+        let expires_in = u64::try_from(life.as_millis().div_ceil(1000)).unwrap_or(u64::MAX);
+        Ok(json!({"token": token, "instance": drag_instance(), "expires_in": expires_in}))
+    }
+
+    /// `tabs_move`: moves several tabs to one window in one step, together and in the order given. Everything is
+    /// checked before anything changes, all under one lock, so no reader ever sees some of them moved.
+    fn tabs_move(&self, args: &Value, unchecked: bool) -> Result<Value, CoreError> {
+        let target = string(args, "window")?;
+        if target != "new" && !valid_id(target) {
+            return Err(invalid("window must be \"new\" or a window id: 1 to 64 printable ASCII characters"));
+        }
+        let before = args.get("before").is_some().then(|| string(args, "before")).transpose()?;
+        let token = args.get("token").is_some().then(|| string(args, "token")).transpose()?;
+        let parcel = args.get("parcel").is_some().then(|| parcel_id(args, "parcel")).transpose()?;
+        let mut s = self.0.0.lock().unwrap();
+        Self::windows_tidy(&mut s);
+        let now = Instant::now();
+        // The planted fault `tabs-move-skips-gone` moves the other tabs when one is gone.
+        let mut tabs = Self::tabs_named(&s, args, faults::planted("tabs-move-skips-gone"))?;
+        if target != "new" {
+            let found = s.windows.group(target).ok_or_else(|| error("not_found", format!("no window {target}")))?;
+            if !found.open && !unchecked {
+                return Err(invalid(format!("window {target} is closed")));
+            }
+        }
+        if let Some(before) = before {
+            let there = s.windows.pane_window.get(before).is_some_and(|window| window == target);
+            if !there || tabs.iter().any(|tab| tab.layout.contains(before)) {
+                return Err(invalid("before must be a pane of a tab of the window that is not moved itself"));
+            }
+        }
+        if let Some(token) = token {
+            // The planted fault `tabs-token-any-tabs` takes a token for any tabs.
+            let named: BTreeSet<String> = tabs.iter().map(first_pane).collect();
+            let valid = s.windows.tabs_tokens.get(token).is_some_and(|held| {
+                held.until > now && (held.tabs == named || faults::planted("tabs-token-any-tabs"))
+            });
+            if !valid {
+                return Err(error("permission_denied", "the drag token is not valid for these tabs"));
+            }
+        }
+        let parcels = s.windows.parcels.clone();
+        // Held until the parcel is bound, so it cannot run out in between.
+        let mut held = parcel.is_some().then(|| parcels.lock().unwrap());
+        if let (Some(held), Some(parcel)) = (&mut held, parcel) {
+            held.check(parcel, now)?;
+        }
+        // The last step that can be refused.
+        let id = if target == "new" { s.windows.create(None, now)? } else { target.to_owned() };
+        if let Some(token) = token {
+            s.windows.tabs_tokens.remove(token);
+        }
+        if let (Some(held), Some(parcel)) = (&mut held, parcel) {
+            held.bind(parcel, &id, now);
+        }
+        drop(held);
+        let from = tabs.first().and_then(|tab| s.windows.of_group(tab)).map(str::to_owned);
+        // The planted fault `tabs-move-before-ignored` puts the tabs last whatever `before` says.
+        let before = before.filter(|_| !faults::planted("tabs-move-before-ignored"));
+        // The planted fault `tabs-move-keeps-empty` keeps a window that loses its last tab.
+        if faults::planted("tabs-move-keeps-empty") {
+            let sources: Vec<String> =
+                tabs.iter().filter_map(|tab| s.windows.of_group(tab)).map(str::to_owned).collect();
+            s.windows.kept_after_drag.extend(sources);
+        }
+        // The planted fault `tabs-move-order-lost` sorts the tabs by their ids.
+        if faults::planted("tabs-move-order-lost") {
+            tabs.sort_by_key(|tab| {
+                let pane = first_pane(tab);
+                (pane.trim_start_matches(|c: char| !c.is_ascii_digit()).parse::<u64>().unwrap_or(u64::MAX), pane)
+            });
+        }
+        // The planted fault `tabs-move-one-by-one` moves tab by tab and lets go of the lock between them.
+        if faults::planted("tabs-move-one-by-one") {
+            for tab in &tabs {
+                Self::place_tabs(&mut s, std::slice::from_ref(tab), &id, before, target == "new");
+                drop(s);
+                self.0.1.workspace_signal.notify();
+                std::thread::sleep(Duration::from_millis(30));
+                s = self.0.0.lock().unwrap();
+            }
+        } else {
+            Self::place_tabs(&mut s, &tabs, &id, before, target == "new");
+        }
+        drop(s);
+        self.0.1.workspace_signal.notify();
+        self.0.1.window_signal.notify();
+        Ok(json!({"window": id, "from": from}))
+    }
+
+    /// Puts `tabs` in window `id`, in their order: directly before the tab holding pane `before`, else after the
+    /// window's last other tab. In a window made for them (`own_places`) they stay in the places they had in the
+    /// global order.
+    fn place_tabs(s: &mut State, tabs: &[WorkspaceGroup], id: &str, before: Option<&str>, own_places: bool) {
+        let panes: BTreeSet<String> = tabs.iter().flat_map(|tab| tab.layout.leaves()).collect();
+        let moves = |group: &WorkspaceGroup| panes.contains(&group.focus);
+        // Each window that shows one of the tabs and keeps others shows the next of those, else the one before.
+        let mut shown: Vec<(String, String)> = Vec::new();
+        for source in s.windows.groups.iter().filter(|g| g.open && g.id != id) {
+            let Some(holder) = &source.holder else { continue };
+            let own = |group: &WorkspaceGroup| s.windows.of_group(group) == Some(source.id.as_str());
+            let showing = s.clients.active(&s.workspace, holder);
+            let groups = &s.workspace.groups;
+            if !groups.get(showing).is_some_and(|group| own(group) && moves(group)) {
+                continue;
+            }
+            let stays = |group: &&WorkspaceGroup| own(group) && !moves(group);
+            let next = groups[showing..].iter().find(stays).or_else(|| groups[..showing].iter().rev().find(stays));
+            if let Some(next) = next {
+                shown.push((holder.clone(), next.focus.clone()));
+            }
+        }
+        for tab in tabs {
+            s.windows.assign(tab, id);
+        }
+        let active_pane = s.workspace.groups.get(s.workspace.active).map(|g| g.focus.clone());
+        let old = std::mem::take(&mut s.workspace.groups);
+        // As the state holds them now, names and focus included.
+        let mut moved: Vec<WorkspaceGroup> = Vec::with_capacity(tabs.len());
+        for tab in tabs {
+            moved.extend(old.iter().find(|group| group.layout.contains(&tab.focus)).cloned());
+        }
+        let groups = if own_places {
+            let mut moved = moved.into_iter();
+            old.into_iter().map(|group| if moves(&group) { moved.next().unwrap_or(group) } else { group }).collect()
+        } else {
+            // Where the first of them was, for a window that has no other tab.
+            let first = old.iter().position(&moves).unwrap_or(old.len());
+            let mut kept: Vec<WorkspaceGroup> = old.into_iter().filter(|group| !moves(group)).collect();
+            let at = before
+                .and_then(|pane| kept.iter().position(|group| group.layout.contains(pane)))
+                .or_else(|| kept.iter().rposition(|g| s.windows.of_group(g) == Some(id)).map(|last| last + 1))
+                .unwrap_or(first.min(kept.len()));
+            kept.splice(at..at, moved);
+            kept
+        };
+        s.workspace.active =
+            active_pane.and_then(|pane| groups.iter().position(|g| g.layout.contains(&pane))).unwrap_or(0);
+        s.workspace.groups = groups;
+        s.workspace.revision += 1;
+        for (client, pane) in shown {
+            s.clients.show(&client, pane);
+        }
+        Self::windows_tidy(s);
+    }
+
     fn windows_merge(&self, args: &Value, unchecked: bool) -> Result<Value, CoreError> {
         let into = id_field(args, "into")?.to_owned();
         let mut s = self.0.0.lock().unwrap();
@@ -1270,5 +1513,179 @@ mod restored_tests {
         assert_eq!(listed(&engine), (json!("w1"), json!("open"), json!(false), json!(1234)));
         assert_eq!(engine.window_hello("window-restored-test", "w1").unwrap(), "w1");
         assert_eq!(listed(&engine), (json!("w1"), json!("open"), json!(true), Value::Null));
+    }
+}
+
+#[cfg(test)]
+mod tabs_move_tests {
+    use super::*;
+
+    /// A server with the tabs t0 to t5 and three windows, each held by a client: `a` holds t0, t2, t3 and t5, `b` holds
+    /// t1, `c` holds t4. Each client has the first of its tabs in front.
+    fn three_windows() -> (Engine, [String; 3]) {
+        let engine = Engine::new();
+        {
+            let mut s = engine.0.0.lock().unwrap();
+            for pane in 0..6 {
+                s.workspace.add(format!("t{pane}"));
+            }
+        }
+        // The first window to claim a group takes every loose tab.
+        let windows = ["a", "b", "c"].map(|client| {
+            engine.client_attach(u64::from(client.as_bytes()[0]), client);
+            engine.window_hello(client, "new").unwrap()
+        });
+        let mut s = engine.0.0.lock().unwrap();
+        s.windows.pane_window.insert("t1".into(), windows[1].clone());
+        s.windows.pane_window.insert("t4".into(), windows[2].clone());
+        for (client, pane) in [("a", "t0"), ("b", "t1"), ("c", "t4")] {
+            s.clients.show(client, pane.into());
+        }
+        Engine::windows_tidy(&mut s);
+        drop(s);
+        (engine, windows)
+    }
+
+    fn call(engine: &Engine, op: &str, args: Value) -> Result<Value, CoreError> {
+        engine.owner_request(op, &args)
+    }
+
+    fn code(result: Result<Value, CoreError>) -> String {
+        result.err().map(|e| e.code).unwrap_or_default()
+    }
+
+    /// The tabs of `window` in order, joined by spaces.
+    fn tabs(engine: &Engine, window: &str) -> String {
+        let s = engine.0.0.lock().unwrap();
+        let own = s.workspace.groups.iter().filter(|g| s.windows.of_group(g) == Some(window));
+        own.map(first_pane).collect::<Vec<_>>().join(" ")
+    }
+
+    /// Every tab in the global order, joined by spaces.
+    fn order(engine: &Engine) -> String {
+        let s = engine.0.0.lock().unwrap();
+        s.workspace.groups.iter().map(first_pane).collect::<Vec<_>>().join(" ")
+    }
+
+    #[test]
+    fn tabs_go_after_the_last_tab_or_before_a_named_one_in_the_order_given() {
+        let (engine, [a, b, c]) = three_windows();
+        let moved = call(&engine, "tabs_move", json!({"tabs": ["t3", "t0", "t3"], "window": b})).unwrap();
+        assert_eq!(moved, json!({"window": b, "from": a}));
+        assert_eq!(tabs(&engine, &b), "t1 t3 t0");
+        assert_eq!(tabs(&engine, &a), "t2 t5");
+        // The first named tab comes from c, which it leaves empty: that window goes.
+        let moved = call(&engine, "tabs_move", json!({"tabs": ["t4", "t2"], "window": b, "before": "t3"})).unwrap();
+        assert_eq!(moved, json!({"window": b, "from": c}));
+        assert_eq!(tabs(&engine, &b), "t1 t4 t2 t3 t0");
+        assert!(engine.0.0.lock().unwrap().windows.group(&c).is_none());
+        // Asked again, with every one of them there already.
+        call(&engine, "tabs_move", json!({"tabs": ["t4", "t2"], "window": b, "before": "t3"})).unwrap();
+        assert_eq!(tabs(&engine, &b), "t1 t4 t2 t3 t0");
+    }
+
+    #[test]
+    fn tabs_moved_to_a_new_window_keep_their_places() {
+        let (engine, [a, ..]) = three_windows();
+        let moved = call(&engine, "tabs_move", json!({"tabs": ["t2", "t5"], "window": "new"})).unwrap();
+        let new = moved["window"].as_str().unwrap();
+        assert_eq!(moved["from"], json!(a));
+        assert_eq!(tabs(&engine, new), "t2 t5");
+        assert_eq!(order(&engine), "t0 t1 t2 t3 t4 t5");
+    }
+
+    #[test]
+    fn a_refused_move_changes_nothing() {
+        let (engine, [a, b, c]) = three_windows();
+        call(&engine, "window_close", json!({"window": c})).unwrap();
+        let unknown = "0".repeat(32);
+        let revision = engine.0.0.lock().unwrap().workspace.revision;
+        for (args, want) in [
+            (json!({"tabs": [], "window": b}), "invalid_request"),
+            (json!({"tabs": ["t0", 1], "window": b}), "invalid_request"),
+            (json!({"tabs": ["t0", "t9"], "window": b}), "not_found"),
+            (json!({"tabs": ["t0"], "window": "w99"}), "not_found"),
+            (json!({"tabs": ["t0"], "window": c}), "invalid_request"),
+            (json!({"tabs": ["t0", "t1"], "window": b, "before": "t1"}), "invalid_request"),
+            (json!({"tabs": ["t0"], "window": b, "before": "t2"}), "invalid_request"),
+            (json!({"tabs": ["t0"], "window": "new", "before": "t1"}), "invalid_request"),
+            (json!({"tabs": ["t0"], "window": "new", "token": unknown}), "permission_denied"),
+            (json!({"tabs": ["t0"], "window": "new", "parcel": unknown}), "not_found"),
+            (json!({"tabs": ["t0"], "window": "new", "parcel": "short"}), "invalid_request"),
+        ] {
+            assert_eq!(code(call(&engine, "tabs_move", args.clone())), want, "{args}");
+        }
+        let s = engine.0.0.lock().unwrap();
+        assert_eq!((s.workspace.revision, s.windows.groups.len()), (revision, 3));
+        drop(s);
+        assert_eq!((tabs(&engine, &a), tabs(&engine, &b)), ("t0 t2 t3 t5".into(), "t1".into()));
+    }
+
+    #[test]
+    fn the_source_shows_a_tab_it_still_has() {
+        let (engine, [_, b, _]) = three_windows();
+        let shown = |client: &str| {
+            let s = engine.0.0.lock().unwrap();
+            first_pane(&s.workspace.groups[s.clients.active(&s.workspace, client)])
+        };
+        engine.0.0.lock().unwrap().clients.show("a", "t2".into());
+        // The next tab that stays; the target goes on showing its own.
+        call(&engine, "tabs_move", json!({"tabs": ["t2", "t3"], "window": b})).unwrap();
+        assert_eq!((shown("a"), shown("b")), ("t5".into(), "t1".into()));
+        // None comes after it: the one before.
+        call(&engine, "tabs_move", json!({"tabs": ["t5"], "window": b})).unwrap();
+        assert_eq!(shown("a"), "t0");
+    }
+
+    #[test]
+    fn a_token_moves_exactly_its_tabs_once_and_names_its_parcel() {
+        let (engine, [_, b, _]) = three_windows();
+        let parcel = call(&engine, "parcel_put", json!({"data": "text", "last": true})).unwrap()["id"].clone();
+        let given = call(&engine, "tabs_drag_token", json!({"tabs": ["t0", "t2"], "parcel": parcel})).unwrap();
+        assert_eq!(given["expires_in"], 30);
+        let token = &given["token"];
+        let got = call(&engine, "parcel_get", json!({"token": token, "at": 0})).unwrap();
+        assert_eq!(got, json!({"data": "text", "next": null, "id": parcel}));
+        let moving = |tabs: Value| call(&engine, "tabs_move", json!({"tabs": tabs, "window": b, "token": token}));
+        assert_eq!(code(moving(json!(["t0"]))), "permission_denied");
+        assert_eq!(code(moving(json!(["t0", "t2", "t3"]))), "permission_denied");
+        moving(json!(["t0", "t2"])).unwrap();
+        assert_eq!(code(moving(json!(["t0", "t2"]))), "permission_denied");
+        assert_eq!(code(call(&engine, "parcel_get", json!({"token": token, "at": 0}))), "not_found");
+    }
+
+    #[test]
+    fn a_parcel_waits_for_the_window_its_tabs_went_to() {
+        let (engine, [_, b, _]) = three_windows();
+        let state = |parcel: &Value| call(&engine, "parcel_state", json!({"parcel": parcel})).unwrap()["state"].clone();
+        let parcel = call(&engine, "parcel_put", json!({"data": "text", "last": false})).unwrap()["id"].clone();
+        let args = json!({"tabs": ["t0"], "window": b, "parcel": parcel});
+        assert_eq!(code(call(&engine, "tabs_move", args.clone())), "invalid_request");
+        call(&engine, "parcel_put", json!({"parcel": parcel, "data": "", "last": true})).unwrap();
+        assert_eq!(code(call(&engine, "parcel_get", json!({"window": b, "at": 0}))), "not_found");
+        call(&engine, "tabs_move", args).unwrap();
+        assert_eq!(state(&parcel), "bound");
+        assert_eq!(call(&engine, "parcel_get", json!({"window": b, "at": 0})).unwrap()["id"], parcel);
+        call(&engine, "parcel_done", json!({"parcel": parcel})).unwrap();
+        assert_eq!(state(&parcel), "taken");
+        assert_eq!(state(&json!("0".repeat(32))), "gone");
+        let both = json!({"window": b, "parcel": parcel, "at": 0});
+        assert_eq!(code(call(&engine, "parcel_get", both)), "invalid_request");
+    }
+
+    #[test]
+    fn an_update_hands_over_no_parcel_and_no_token() {
+        let (engine, _) = three_windows();
+        let secret = "unsaved words";
+        let parcel = call(&engine, "parcel_put", json!({"data": secret, "last": true})).unwrap()["id"].clone();
+        call(&engine, "tabs_drag_token", json!({"tabs": ["t0"], "parcel": parcel})).unwrap();
+        let mut w = Writer::new();
+        engine.0.0.lock().unwrap().windows.save(&mut w);
+        let saved = w.into_bytes();
+        assert!(!saved.windows(secret.len()).any(|part| part == secret.as_bytes()));
+        let restored = Windows::restore(&mut Reader::new(&saved), Instant::now()).unwrap();
+        assert!(restored.tabs_tokens.is_empty());
+        let id = parcel.as_str().unwrap();
+        assert_eq!(restored.parcels.lock().unwrap().check(id, Instant::now()).unwrap_err().code, "not_found");
     }
 }

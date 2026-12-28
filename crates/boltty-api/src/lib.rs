@@ -44,6 +44,8 @@ mod status_tests;
 mod close_tests;
 #[cfg(test)]
 mod grace_tests;
+#[cfg(test)]
+mod parcel_tests;
 
 /// Serve v1 terminal operations and additive v2 actions until `stop` is set.
 /// Platform owns socket security/cleanup.
@@ -591,6 +593,11 @@ fn client(
                         let mut args = request.clone();
                         args["tab_id"] = response["result"]["tab_id"].clone();
                         engine.record_agent(&peer, connection_id, version, op, &args, code);
+                    } else if op == "parcel_put" {
+                        // The text of a parcel is kept nowhere, a refused one's included.
+                        let mut args = request.clone();
+                        args["data"] = Value::Null;
+                        engine.record_agent(&peer, connection_id, version, op, &args, code);
                     } else {
                         engine.record_agent(&peer, connection_id, version, op, &request, code);
                     }
@@ -855,6 +862,7 @@ fn dispatch(
                 "post_ai":engine.post_ai()});
             if groups {
                 hello["window_groups"] = json!(true);
+                hello["capabilities"] = json!(["sessions", "owner", "handover", "tabs_move"]);
             }
             if let Some(claimed) = claimed {
                 hello["window"] = json!(claimed);
@@ -942,7 +950,17 @@ fn dispatch(
         // The planted fault `stop-op-for-anyone` takes server_stop from any client.
         let anyone = op == "server_stop" && boltty_core::faults::stop_op_for_anyone()
             || boltty_core::faults::non_owner_window_op()
-                && matches!(op, "windows_list" | "window_close" | "tab_move" | "windows_merge" | "window_reopen" | "window_end")
+                && matches!(
+                    op,
+                    "windows_list"
+                        | "window_close"
+                        | "tab_move"
+                        | "tabs_move"
+                        | "windows_merge"
+                        | "window_reopen"
+                        | "window_end"
+                )
+            || boltty_core::faults::parcel_from_pane() && op == "parcel_get"
             || boltty_core::faults::drag_token_grants_pane() && op == "tab_move" && obj.get("token").is_some_and(Value::is_string);
         if !*owner && !anyone {
             return error(id, "permission_denied", "Owner authentication required");

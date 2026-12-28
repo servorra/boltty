@@ -340,7 +340,8 @@ impl MainWindow {
     pub(super) fn keeps_unsaved(&self, cx: &App) -> bool {
         !self.workspace.groups.is_empty()
             && !self.kit.record().faults().is("exit-loses-editor")
-            && !self.unsaved_files(cx).is_empty()
+            // Another window has, or is about to take, the files of a project that left.
+            && self.unsaved_files(cx).iter().any(|file| !self.editor_away(&file.view))
     }
 
     /// The server has no tab left for this window, whose editors hold unsaved files: the tab last shown stays in view

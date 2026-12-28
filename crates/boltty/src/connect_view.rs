@@ -231,7 +231,7 @@ impl ConnectView {
         let runtime = std::env::var_os("XDG_RUNTIME_DIR")
             .filter(|dir| !dir.is_empty())
             .map(PathBuf::from);
-        let program = std::env::current_exe();
+        let program = boltty_client::programs::window();
         let server = runtime.zip(program.ok()).and_then(|(runtime, program)| {
             askpass::Server::start(&runtime, self.ssh_pid.clone(), move |prompt| {
                 let (reply, answer) = mpsc::channel();
@@ -826,7 +826,7 @@ impl Render for ConnectView {
             let layer = frame.map(|frame| {
                 let this = cx.entity();
                 let close = move |_: &mut Window, cx: &mut gpui::App| this.update(cx, |this, cx| this.leave(cx));
-                frame.over(&self.kit, DIALOG_SCREEN, &self.colors, close, window, cx)
+                frame.over(&self.kit, DIALOG_SCREEN, &self.colors, false, close, window, cx)
             });
             view.relative()
                 .bg(paint(t::frame(&self.colors), 1.0))

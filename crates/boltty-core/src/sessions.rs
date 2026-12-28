@@ -225,7 +225,7 @@ impl Clients {
     }
 
     /// The index of the group `client` has as its current tab.
-    fn active(&self, workspace: &Workspace, client: &str) -> usize {
+    pub(super) fn active(&self, workspace: &Workspace, client: &str) -> usize {
         if client == LEGACY || faults::shared_view() {
             return workspace.active;
         }
@@ -234,6 +234,14 @@ impl Clients {
             .and_then(|view| view.active.as_ref())
             .and_then(|pane| workspace.groups.iter().position(|g| g.layout.contains(pane)))
             .unwrap_or(workspace.active)
+    }
+
+    /// Makes the tab holding `pane` the current one of `client`, a client with a view of its own; a tab detached from
+    /// it stays detached.
+    pub(super) fn show(&mut self, client: &str, pane: String) {
+        if let Some(view) = self.views.get_mut(client) {
+            view.active = Some(pane);
+        }
     }
 
     /// Whether group `index` is detached from `client`.

@@ -785,6 +785,9 @@ class Suite:
         self.results: dict[str, str] = {}
         self.failed_ids: list[str] = []
         self.skipped_ids: list[str] = []
+        # True: a fault run says whether exactly the checks named for the fault failed, and fails as a good run would,
+        # which is what gate-final.sh asks of a planted fault. Otherwise it passes when all of the named ones failed.
+        self.exact_faults = False
         self.app, self.server, self.cli = resolve_programs(args, self.work / "bin")
         self.old_server = Path(args.old_server).resolve() if args.old_server else None
         self.old_window = Path(args.old_window).resolve() if args.old_window else None
@@ -831,6 +834,11 @@ class Suite:
             print(f"fault run: failed checks {self.failed_ids}", flush=True)
             expected = self.faults.get(self.args.fault, ())
             ok = bool(expected) and all(cid in self.failed_ids for cid in expected if cid in self.selected)
+            if self.exact_faults:
+                others = [cid for cid in self.failed_ids if cid not in expected]
+                says = "caught by exactly its checks" if ok and not others else f"NOT caught exactly, also failed: {others}"
+                print(f"{self.gate_name}: FAIL, fault {self.args.fault} {says}", flush=True)
+                return 1
             print(f"{self.gate_name}: {'PASS' if ok else 'FAIL'}", flush=True)
             return 0 if ok else 1
         passed = not self.failed_ids and (not self.skipped_ids or self.args.manual_ok)

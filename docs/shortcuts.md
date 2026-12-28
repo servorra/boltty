@@ -424,6 +424,8 @@ Commands, in list order. A key in the last column is the same command's shortcut
 | Stop server on HOST… | none. Remote windows only; also in the app menu. Asks first, then stops the session server on HOST and ends its shells |
 | Move tab to new window | none. Moves the shown tab into a window of its own. Left out, as the rows for windows below are, while each window shows every tab or the server is an older one |
 | Move tab to window: TITLE | none. One row for each other open window, the most recently used first |
+| Move project to new window | none. Moves the shown tab's project, with all its tabs and open files, into a window of its own. Listed while tabs are grouped by project and the shown tab is in one |
+| Move project to window: TITLE | none. The same into another open window, one row for each |
 | Merge all windows into this one | none. Also in the app menu, as Merge all windows. Moves the tabs of every other open window here |
 | Reopen closed window… | none. Also in the app menu. Lists the closed windows, to reopen one or end its shells |
 | Go to a tab | none. One row for each tab except the one you are on |

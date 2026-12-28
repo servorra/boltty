@@ -200,6 +200,8 @@ pub(super) struct Start<'a> {
     pub config: Option<&'a Path>,
     /// The window group it takes (`--window`); None for a new one.
     pub window: Option<&'a str>,
+    /// What lets the new window take the focus from this one, where the desktop wants that.
+    pub activation: Option<&'a str>,
     /// The group is a closed window coming back (`--reopened`): the new window says so in its banner.
     pub reopened: bool,
 }
@@ -208,7 +210,7 @@ pub(super) struct Start<'a> {
 /// process group and gets no signal meant for it. Each window started writes its control record next to this
 /// window's, numbered.
 pub(super) fn start(start: &Start<'_>) -> Result<(), String> {
-    let program = std::env::current_exe().map_err(|e| format!("finding Boltty's own program: {e}"))?;
+    let program = boltty_client::programs::window().map_err(|e| format!("finding Boltty's own program: {e}"))?;
     let mut command = Process::new(program);
     if let Some(host) = start.host {
         command.arg("--connect").arg(host);
@@ -228,6 +230,9 @@ pub(super) fn start(start: &Start<'_>) -> Result<(), String> {
         if start.reopened {
             command.arg("--reopened");
         }
+    }
+    if let Some(token) = start.activation {
+        command.env("XDG_ACTIVATION_TOKEN", token);
     }
     // A frame trace is one window's own new file: a window started from here keeps none.
     command.env_remove("BOLTTY_FRAME_TRACE");
@@ -350,8 +355,14 @@ impl MainWindow {
             instance: if self.remote.is_some() { remote_instance } else { None },
             config: self.config_file.as_deref(),
             window,
+            activation: None,
             reopened: false,
         }
+    }
+
+    /// Starts a window for group `id`, which waits for one, and lets it take the focus with `activation`.
+    pub(super) fn start_window_for(&self, id: &str, activation: Option<&str>) -> Result<(), String> {
+        start(&Start { activation, ..self.start_of(Some(id)) })
     }
 
     /// The window closes (after its draft question): its group becomes a closed window now, its shells running on,
@@ -439,11 +450,24 @@ impl MainWindow {
         let Some(pane) = self.workspace.groups.get(tab).map(|group| group.focus.clone()) else {
             return;
         };
+        // Before the tab leaves: a window that cannot be started takes nothing.
+        if to.is_none()
+            && let Err(why) = boltty_client::programs::window()
+        {
+            self.notice = Some(format!("starting a new window: {why}"));
+            cx.notify();
+            return;
+        }
+        let before = self.tab_after(std::slice::from_ref(&pane));
         let target = to.map_or(Target::New, Target::Window);
         match move_tab(&self.client, &pane, target) {
             Ok(id) if to.is_none() => {
                 if let Err(why) = start(&self.start_of(Some(&id))) {
                     self.notice = Some(why);
+                    // No window came for the tab: it goes back to its place.
+                    if let Err(error) = self.return_tabs(std::slice::from_ref(&pane), before.as_ref()) {
+                        eprintln!("boltty: bringing the tab back: {}", error.message);
+                    }
                 }
             }
             Ok(_) => {}
@@ -556,16 +580,26 @@ pub(super) const MOVE_SCREEN: &str = "move-to-window";
 const MOVE_ROWS: Group = Group::vertical("move-to-window");
 const MOVE_FIRST_ID: u32 = 1;
 
-/// Move tab to window's open list: the tab, and the windows it offers (id, title, tab count words).
+/// What the list of open windows moves.
+pub(super) enum What {
+    Tab(usize),
+    /// A project, by its top folder.
+    Project(std::path::PathBuf),
+}
+
+/// The open list of Move tab (or project) to window: what moves, and the windows it offers (id, title, tab count
+/// words).
 pub(super) struct MoveMenu {
-    tab: usize,
+    what: What,
     rows: Vec<(String, String, String)>,
 }
 
 impl MainWindow {
-    /// Opens the list of the other open windows, most recently used first, at `at`, for tab `tab`.
+    /// Opens the list of the other open windows, most recently used first, at `at`, for moving `what`; Escape gives the
+    /// keyboard back to tab `tab`.
     pub(super) fn open_move_to_window(
         &mut self,
+        what: What,
         tab: usize,
         at: Point<Pixels>,
         window: &mut Window,
@@ -591,7 +625,7 @@ impl MainWindow {
         let focus = self.focus_menu_pane(tab, &focus, window, cx);
         self.popover.open(MOVE_SCREEN, Opener::point(at, focus), Placement::Beside, window, cx);
         self.popover.restart_list(rows.len());
-        self.windows.move_menu = Some(MoveMenu { tab, rows });
+        self.windows.move_menu = Some(MoveMenu { what, rows });
         cx.notify();
     }
 
@@ -681,7 +715,10 @@ impl MainWindow {
             self.close_popover(window, cx);
         }
         if let Some((id, _, _)) = menu.rows.get(index) {
-            self.move_tab_to_window(menu.tab, Some(id), window, cx);
+            match menu.what {
+                What::Tab(tab) => self.move_tab_to_window(tab, Some(id), window, cx),
+                What::Project(key) => self.move_project_to_window(&key, Some(id), window, cx),
+            }
         }
     }
 }

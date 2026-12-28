@@ -34,6 +34,8 @@ pub use status::set_request_connection;
 mod window_changes;
 #[path = "window_groups.rs"]
 pub(crate) mod window_groups;
+#[path = "parcels.rs"]
+pub(crate) mod parcels;
 #[path = "readiness.rs"]
 mod readiness;
 #[path = "question.rs"]

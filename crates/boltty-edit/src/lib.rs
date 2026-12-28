@@ -432,6 +432,12 @@ impl Document {
         Ok(true)
     }
 
+    /// Treats the file on disk as changed by someone else until it is read again: for unsaved text that began from other
+    /// contents than the disk holds now.
+    pub fn latch_conflict(&mut self) {
+        self.mark_conflict();
+    }
+
     fn mark_conflict(&mut self) {
         self.conflict = true;
         for hunk in &mut self.hunks {

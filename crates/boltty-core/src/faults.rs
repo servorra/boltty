@@ -176,7 +176,7 @@ pub(crate) fn pidns_unseen_peer_trusted() -> bool {
 }
 
 /// A connection that is not the owner may call the window operations (`windows_list`, `window_close`, `tab_move`,
-/// `windows_merge`, `window_reopen`, `window_end`).
+/// `tabs_move`, `windows_merge`, `window_reopen`, `window_end`).
 pub fn non_owner_window_op() -> bool {
     planted("non-owner-window-op")
 }
@@ -185,6 +185,26 @@ pub fn non_owner_window_op() -> bool {
 /// (a pane's program), as no move should.
 pub fn drag_token_grants_pane() -> bool {
     planted("drag-token-grants-pane")
+}
+
+/// A connection that is not the owner (a pane's program) may read the text one window hands another (`parcel_get`).
+pub fn parcel_from_pane() -> bool {
+    planted("parcel-from-pane")
+}
+
+/// The planted `parcel-in-log`: the text of a parcel is written, as it comes in, to the server's standard error and to
+/// `parcel.log` beside its socket (a server that a window started has no standard error).
+pub(crate) fn parcel_in_log(text: &str) {
+    if !planted("parcel-in-log") {
+        return;
+    }
+    eprintln!("boltty: parcel {text}");
+    if let Some(socket) = std::env::var_os("BOLTTY_SOCKET")
+        && let path = std::path::Path::new(&socket).with_file_name("parcel.log")
+        && let Ok(mut log) = std::fs::OpenOptions::new().create(true).append(true).open(path)
+    {
+        let _ = std::io::Write::write_all(&mut log, text.as_bytes());
+    }
 }
 
 /// The owner walk does not look for other Boltty session servers above the peer, as before instances: a program in

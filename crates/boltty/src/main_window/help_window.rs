@@ -190,7 +190,7 @@ impl Render for HelpWindow {
                 let _ = main.update(cx, |main, cx| main.help_window_closed(cx));
                 window.remove_window();
             };
-            frame.over(&self.kit, HELP_SCREEN, &colors, close, window, cx)
+            frame.over(&self.kit, HELP_SCREEN, &colors, false, close, window, cx)
         });
         div()
             .size_full()

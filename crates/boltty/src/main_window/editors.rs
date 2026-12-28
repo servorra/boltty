@@ -20,7 +20,7 @@ use gpui::{
 use super::{MainWindow, SCREEN};
 use crate::{
     controls::{Control, Kind},
-    editor_pane::{EditorEvent, EditorSetup, EditorView, SharedLsp},
+    editor_pane::{EditorEvent, EditorSetup, EditorView, SharedLsp, carry::Carried},
     grid_element::colour,
     icons::Icon,
     palette::Palette,
@@ -298,11 +298,30 @@ impl MainWindow {
             cx.notify();
             return;
         }
+        let view = self.attach_editor(beside, Path::new(path).to_path_buf(), editor, opening.preview, window, cx);
+        view.update(cx, |view, cx| opening.apply(view, cx));
+        let focus = view.read(cx).focus_handle().clone();
+        window.focus(&focus, cx);
+        self.notice = None;
+        self.editors.refused = None;
+        cx.notify();
+    }
+
+    /// A new editor pane beside terminal pane `beside` with one file open in it.
+    fn attach_editor(
+        &mut self,
+        beside: String,
+        path: PathBuf,
+        editor: Editor,
+        preview: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<EditorView> {
         let palette = self.editor_palette();
         let setup = EditorSetup {
-            path: Path::new(path).to_path_buf(),
+            path,
             editor,
-            preview: opening.preview,
+            preview,
             lsp: Rc::clone(&self.editors.lsp),
             palette,
             text: self.text.clone(),
@@ -315,7 +334,6 @@ impl MainWindow {
         let slot = self.editors.next_slot;
         self.editors.next_slot += 1;
         let view = cx.new(|cx| EditorView::new(setup, cx));
-        view.update(cx, |view, cx| opening.apply(view, cx));
         let closed = cx.subscribe_in(&view, window, |this, view, event, window, cx| match event {
             EditorEvent::Closed => this.drop_editor(view, window, cx),
             EditorEvent::Hide => this.hide_editor(view, window, cx),
@@ -329,18 +347,58 @@ impl MainWindow {
             EditorEvent::CloseAnswered(answer) => this.close_answered(*answer, window, cx),
             EditorEvent::Menu(at) => this.open_editor_menu(view, *at, window, cx),
         });
-        let focus = view.read(cx).focus_handle().clone();
-        window.focus(&focus, cx);
         self.editors.attached.push(Attached {
             beside,
             slot,
-            view,
+            view: view.clone(),
             hidden: false,
             _closed: closed,
         });
-        self.notice = None;
-        self.editors.refused = None;
+        view
+    }
+
+    /// What a file that is not UTF-8 opens as (`editor_non_utf8`).
+    pub(super) fn editors_non_utf8(&self) -> boltty_edit::NonUtf8 {
+        self.editors.lsp.borrow().non_utf8()
+    }
+
+    /// The editor pane beside terminal pane `pane`, as another window takes it over (project_move.rs); None without one.
+    pub(super) fn carry_editor(&self, pane: &str, cx: &mut Context<Self>) -> Option<serde_json::Value> {
+        let attached = self.editors.attached.iter().find(|attached| attached.beside == pane)?;
+        let hidden = attached.hidden;
+        Some(attached.view.update(cx, |view, _| view.carry(hidden)))
+    }
+
+    /// Puts an editor pane from another window beside terminal pane `pane`, as it was there. It takes no keyboard.
+    pub(super) fn attach_carried(&mut self, pane: String, carried: Carried, window: &mut Window, cx: &mut Context<Self>) {
+        let Carried { mut tabs, active, hidden } = carried;
+        if tabs.is_empty() {
+            return;
+        }
+        // The pane is made with the first file and then takes all of them, each with what it had.
+        let first = tabs.remove(0);
+        let (path, preview) = (first.path.clone(), first.preview);
+        let (editor, rest) = first.split();
+        let view = self.attach_editor(pane, path, editor, preview, window, cx);
+        view.update(cx, |view, cx| view.resume(rest, tabs, active, cx));
+        if let Some(attached) = self.editors.attached.iter_mut().find(|attached| attached.view == view) {
+            attached.hidden = hidden;
+        }
+    }
+
+    /// Lets go of the editor panes beside `panes`: another window has them.
+    pub(super) fn forget_editors(&mut self, panes: &[String], cx: &mut Context<Self>) {
+        let gone = |attached: &Attached| panes.contains(&attached.beside);
+        for attached in self.editors.attached.iter().filter(|attached| gone(attached)) {
+            self.editors.closed.borrow_mut().push(attached.view.read(cx).slot_and_tabs());
+        }
+        self.editors.attached.retain(|attached| !gone(attached));
         cx.notify();
+    }
+
+    /// Whether editor pane `view` belongs to a project on its way to another window.
+    pub(super) fn editor_away(&self, view: &Entity<EditorView>) -> bool {
+        self.editors.attached.iter().any(|attached| &attached.view == view && self.pane_away(&attached.beside))
     }
 
     /// Takes a closed editor pane out and gives the keyboard to the terminal pane it sat beside.
@@ -707,8 +765,10 @@ impl MainWindow {
         else {
             return;
         };
-        for attached in &mut self.editors.attached {
-            if !leaves.contains(&attached.beside) {
+        let away: Vec<bool> = self.editors.attached.iter().map(|attached| self.pane_away(&attached.beside)).collect();
+        for (attached, away) in self.editors.attached.iter_mut().zip(away) {
+            // A project on its way to another window keeps its editors as they are until that window has them.
+            if !away && !leaves.contains(&attached.beside) {
                 attached.beside.clone_from(&home);
             }
         }

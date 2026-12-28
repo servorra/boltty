@@ -16,7 +16,7 @@
 //! The order is the session server's tab order (the workspace's groups), one order every window and agent sees: a
 //! move rewrites it with a workspace_set, projects in the order of their first tab and each project's tabs together.
 
-use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc, time::Duration};
+use std::{cell::RefCell, collections::HashMap, path::{Path, PathBuf}, rc::Rc, time::Duration};
 
 use gpui::{
     AnyElement, Bounds, Context, CursorStyle, IntoElement, ParentElement, Pixels, Point, Styled,
@@ -539,6 +539,44 @@ impl MainWindow {
                 )
             }
         }
+    }
+
+    /// Where project `key` of another window would land with the pointer at `pointer` over the side list: the drop line,
+    /// and the pane before whose tab it goes (None after every project). None outside the list.
+    pub(super) fn arriving_project_at(
+        &self,
+        key: &Path,
+        pointer: Point<Pixels>,
+    ) -> Option<(Bounds<Pixels>, Option<String>)> {
+        if !self.side.scroll.bounds().contains(&pointer) {
+            return None;
+        }
+        let projects: Vec<&Laid> = self.side.laid.iter().filter(|laid| laid.key.is_some() && laid.head).collect();
+        if let (Some(slot), _) = self.side_aim(&Moving::Project(Some(key.to_path_buf())), pointer) {
+            let before = projects.get(slot.place).and_then(|laid| {
+                (0..self.workspace.groups.len()).find(|&tab| self.tab_project(tab) == laid.key).and_then(|tab| self.tab_key(tab))
+            });
+            return Some((slot.line, before));
+        }
+        // Over Other, or in a list without a project: after the last project, which is above Other.
+        let last = projects.iter().rev().find_map(|laid| self.laid_box(laid));
+        let line = match last {
+            Some(span) => edge_line(span, true, false),
+            None => edge_line(self.side_places.head_box(&None)?, false, false),
+        };
+        Some((line, None))
+    }
+
+    /// The box of a project's header and the rows drawn under it.
+    fn laid_box(&self, laid: &Laid) -> Option<Bounds<Pixels>> {
+        let rows = laid.tabs.iter().filter_map(|&tab| self.side_places.tab_box(tab));
+        self.side_places.head_box(&laid.key).into_iter().chain(rows).reduce(union)
+    }
+
+    /// The box of project `key` in the side list, when it is drawn there.
+    pub(super) fn project_box(&self, key: &Path) -> Option<Bounds<Pixels>> {
+        let laid = self.side.laid.iter().find(|laid| laid.head && laid.key.as_deref() == Some(key))?;
+        self.laid_box(laid)
     }
 
     /// Scrolls the list while the pointer is held within [`EDGE`] of its top or bottom edge.

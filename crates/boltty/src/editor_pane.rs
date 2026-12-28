@@ -130,6 +130,7 @@ pub enum CloseAnswer {
     Failed,
 }
 
+pub mod carry;
 #[path = "editor_git.rs"]
 mod git;
 mod lsp;

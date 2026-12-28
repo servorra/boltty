@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.9.0 - 2026-12-28
+
+### Added
+
+- Moving a whole project to another window: drag its header from the side tabs onto that window, or "Move project to new
+  window" and "Move project to window" in the header's menu, the palette and, with tabs on top, a tab's menu. All its tabs
+  move in one step with their splits and running programs, and with the files open beside them, unsaved edits included, and
+  text typed but not sent. Tabs of the same project in the other window are joined. If a file cannot be opened or the other
+  window does not take the project, everything stays where it was. It needs the 2.9.0 session server.
+- API: `tabs_move` moves several tabs to a window in one step, `tabs_drag_token` and `parcel_put`, `parcel_get`,
+  `parcel_state` and `parcel_done` hand a window's own state to another one through the server's memory.
+
+### Fixed
+
+- A window that stays open while Boltty is upgraded can still open new windows: "New window", "Move tab to new window"
+  and connecting to a host failed in it, since its own program had been replaced. (A 2.8.1 window open during the
+  upgrade to 2.9.0 still has that fault: close it and open it again.)
+- Where Boltty draws the window's frame (GNOME), the title bar moves the window while a dialog such as Settings is open.
+
 ## 2.8.1 - 2026-12-28
 
 ### Fixed
