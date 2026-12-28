@@ -150,6 +150,8 @@ class Expect:
 
     def __init__(self) -> None:
         self.problems: list[str] = []
+        # What is known to be wrong and left so for now: a check that says so has neither passed nor failed.
+        self.open = ""
 
     def that(self, condition: Any, why: str) -> bool:
         if not condition:

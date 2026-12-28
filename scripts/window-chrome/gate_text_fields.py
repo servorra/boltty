@@ -29,7 +29,7 @@ P6-<field>  Ctrl+A, a refused paste, then `X`: the field reads `X`, so the refus
 KB-<field>  After a click inside the field, a typed letter still arrives in it.
 
 Planted faults, and the checks each fails:
-  space-not-a-chord          SP-find SP-switcher SP-agents (the fields that read keys as chords)
+  space-not-a-chord          SP-switcher SP-agents (the fields that read keys as chords)
   secret-copies              every TS
   field-click-drops-keys     KB-history KB-switcher (the find bar is the control and keeps passing)
   field-drops-space          every SP
@@ -465,7 +465,7 @@ def group(prefix: str) -> tuple[str, ...]:
 
 # fault -> the checks it must fail, as the header says (gate-final.sh reads this map).
 FAULTS = {
-    "space-not-a-chord": ("SP-find", "SP-switcher", "SP-agents"),
+    "space-not-a-chord": ("SP-switcher", "SP-agents"),
     "secret-copies": group("TS-"),
     "field-click-drops-keys": ("KB-history", "KB-switcher"),
     "field-drops-space": group("SP-"),

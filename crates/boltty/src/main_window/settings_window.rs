@@ -596,6 +596,7 @@ impl MainWindow {
             self.kit.set_motion(after.animations);
         }
         crate::smooth_scroll::configure(after.smooth_scrolling, after.animations);
+        crate::window_frame::configure(after.window_buttons);
         // The planted fault `corner-not-live` keeps the corners the window started with.
         if !faults.is("corner-not-live") {
             self.apply_corners(after);

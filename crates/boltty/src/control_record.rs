@@ -716,6 +716,12 @@ pub enum Faults {
     HelpwinOwnTheme,
     HelpwinSquareCorners,
     HelpwinSizeForgotten,
+    /// `window_buttons` "desktop" shows all three buttons.
+    FrameIgnoresDesktop,
+    /// The window draws its own frame on a desktop that frames it.
+    FrameOverFramed,
+    /// A dialog over the window covers its buttons.
+    FrameUnderDialogs,
     HelpwinRedraws,
     HelpwinRedrawsWithMain,
     /// The side shell behind a coding agent (scripts/side-shell), each named in its own check there.
@@ -1861,6 +1867,9 @@ impl Faults {
             "helpwin-own-theme" => Self::HelpwinOwnTheme,
             "helpwin-square-corners" => Self::HelpwinSquareCorners,
             "helpwin-size-forgotten" => Self::HelpwinSizeForgotten,
+            "frame-ignores-desktop" => Self::FrameIgnoresDesktop,
+            "frame-over-framed" => Self::FrameOverFramed,
+            "frame-under-dialogs" => Self::FrameUnderDialogs,
             "helpwin-redraws" => Self::HelpwinRedraws,
             "helpwin-redraws-with-main" => Self::HelpwinRedrawsWithMain,
             "side-shell-missing" => Self::SideShellMissing,

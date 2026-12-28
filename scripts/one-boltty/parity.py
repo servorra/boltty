@@ -191,6 +191,8 @@ ADDED_DEFAULTS = (
     # Kept output (2.8, Settings > Sessions): of the shell, and of a pane's finished commands.
     "shell_output_mib",
     "finished_output_mib",
+    # The window's own buttons where the desktop draws no frame (2.8.1, Settings > General).
+    "window_buttons",
 )
 # 2.0 settings retired since, by name: P1 checks they are gone from `--print-defaults` and does not compare their 2.0
 # values. The conversation keeps every turn since 2.3 (compaction instead of a turn and size limit), so the two limits on

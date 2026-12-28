@@ -71,6 +71,7 @@ mod omarchy_follow;
 mod tokens;
 mod tree_lines;
 mod whole_text;
+mod window_frame;
 mod window_theme;
 
 use std::{
@@ -863,6 +864,7 @@ pub(crate) fn finish(
     let gnome_blink = boltty_state::platform::gnome_cursor_blink();
     let live = LiveSettings::from_config(&config);
     smooth_scroll::configure(config.smooth_scrolling, config.animations);
+    window_frame::configure(config.window_buttons);
     Ok(WindowSetup {
         reopened,
         client,

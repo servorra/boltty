@@ -42,6 +42,20 @@ Newest first, each once, an agent's runs not counted:
                       shows no grey text, and Up leaves it
   SR15 control        a saved command with control characters: Up gives it without them, and nothing runs
   SR16 nothing-runs   after SR1's walk the pane has run no command
+  SR17 full-pane      scrollback_lines 200: after seq 600 has filled the pane, echo rc-full runs there. The file has it,
+                      not marked as holding a secret; in a new window on the same server "echo rc-f" shows "ull" grey
+
+  SR18 prompt-secret  as SR17, with a token in the prompt: echo rc-prompt is not marked, and a new window shows "rompt" grey
+                      after "echo rc-p"
+  SR19 key-lines      a made-up private key entered line by line (BEGIN, 64 letters, a short last line, END), then
+                      echo rc-after, once in a new pane and once in a full one (SR17). The file has the four lines as
+                      stars of their length, marked, and echo rc-after unmarked; list_blocks and the Ctrl+R panel of a
+                      new window show no line of the key as a command; there Up gives echo rc-after and never a star
+                      line (the full pane's seq 600 next, then echo rc-new)
+  SR20 key-answers    after SR19's lines in a new pane, what the shell answered ("...: command not found") holds no line of
+                      the key either, in list_blocks and in the file's output
+  SR21 old-marks      a saved command marked as holding a secret that has no star in it (echo rc-mid): still marked once
+                      this build has opened the file, "echo rc-m" shows no grey text, and Up leaves it out
 
 Planted faults (BOLTTY_CONTROL_FAULT), and the checks each must fail:
   recall-saved-ignored      nothing saved is offered                      SR1 SR2 SR3 SR6 SR7 SR9 SR13 SR15
@@ -62,6 +76,7 @@ Prints "PASS SRn name" or "FAIL SRn name: why" per check, then "gate-saved-recal
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import sqlite3
 import statistics
@@ -374,6 +389,120 @@ def sr16(suite: Suite, expect: Expect) -> None:
         expect.equal("commands run", hp.blocks(win), [])
 
 
+def last_saved(win: PaneWindow, count: int, last: str) -> list[tuple[str, int, str]]:
+    """The file's newest `count` rows as (command, masked, output), oldest first, once `last` is the newest."""
+
+    def newest() -> list[tuple[str, int, str]]:
+        file = f"file:{hp.database(win.work)}?mode=ro"
+        with contextlib.closing(sqlite3.connect(file, uri=True, timeout=5)) as saved:
+            asked = "SELECT command, masked, coalesce(output, '') FROM commands ORDER BY started_at DESC, id DESC LIMIT ?"
+            return saved.execute(asked, (count,)).fetchall()[::-1]
+
+    need(wait(lambda: newest()[-1:] and newest()[-1][0] == last, 8), f"{last!r} is not the file's newest: {newest()}")
+    return newest()
+
+
+def new_window(win: PaneWindow) -> None:
+    win.restart_window()
+    need(wait(win.at_prompt, 20), "the new window's input takes the keys")
+    knows_saved(win)
+
+
+FULL = {"scrollback_lines": 200}
+FILLS = "seq 600"
+
+
+def sr17(suite: Suite, expect: Expect) -> None:
+    with hp.history_window(suite, rows=ROWS, config=FULL) as win:
+        hp.run_input(win, FILLS)
+        hp.run_input(win, "echo rc-full")
+        expect.equal("marked", [row[1] for row in last_saved(win, 1, "echo rc-full")], [0])
+        new_window(win)
+        grey(win, expect, "echo rc-f", "ull")
+
+
+def sr18(suite: Suite, expect: Expect) -> None:
+    with hp.history_window(suite, rows=ROWS, config=FULL) as win:
+        hp.run_input(win, FILLS)
+        hp.run_input(win, f"PS1='{hp.TOKEN} $ '")
+        hp.run_input(win, "echo rc-prompt")
+        expect.equal("marked", [row[1] for row in last_saved(win, 1, "echo rc-prompt")], [0])
+        new_window(win)
+        grey(win, expect, "echo rc-p", "rompt")
+
+
+KEY_LINES = [
+    "-----BEGIN OPENSSH PRIVATE KEY-----",
+    ("GATEKEYBODY" + "Ab3" * 20)[:64],
+    # The plus keeps bash from taking the line for an assignment, which it would not answer.
+    "GATEKEYLAST+123456789abc==",
+    "-----END OPENSSH PRIVATE KEY-----",
+]
+
+
+def enter(win: PaneWindow, line: str) -> None:
+    """Types `line`, which may begin with dashes, into the input and runs it."""
+    need(wait(win.at_prompt, 10), "the command input takes the keys")
+    count = len(hp.blocks(win))
+    win.x("type", "--delay", "25", "--", line)
+    need(wait(lambda: win.input_text() == line, 5), f"the input holds {win.input_text()!r}")
+    win.key("Return")
+    need(wait(lambda: len(hp.blocks(win)) > count, 10), f"{line[:20]!r} did not run")
+
+
+def raw_lines(texts: list[str]) -> list[str]:
+    """The lines of the key that `texts` hold; the first letters of the two in the middle are enough."""
+    return [line for line in ("GATEKEYBODY", "GATEKEYLAST") if any(line in text for text in texts)]
+
+
+def sr19(suite: Suite, expect: Expect) -> None:
+    for label, config in (("a new pane", {}), ("a full pane", FULL)):
+        with hp.history_window(suite, rows=ROWS, config=config) as win:
+            if config:
+                hp.run_input(win, FILLS)
+            for line in [*KEY_LINES, "echo rc-after"]:
+                enter(win, line)
+            want = [("*" * len(line), 1) for line in KEY_LINES] + [("echo rc-after", 0)]
+            expect.equal(f"{label}: saved", [row[:2] for row in last_saved(win, 5, "echo rc-after")], want)
+            expect.equal(f"{label}: list_blocks' commands", raw_lines(hp.blocks(win)), [])
+            new_window(win)
+            older = [FILLS, "echo rc-new"] if config else ["echo rc-new"]
+            expect.equal(f"{label}: Up", walk(win, "Up", 1 + len(older)), ["echo rc-after", *older])
+            win.key("ctrl+u")
+            hp.open_panel(win)
+            time.sleep(1)
+            need("echo rc-after" in hp.commands(win), f"{label}: the panel lists {hp.commands(win)[:6]}")
+            expect.equal(f"{label}: the panel", raw_lines(hp.commands(win)), [])
+
+
+def sr20(suite: Suite, expect: Expect) -> None:
+    with hp.history_window(suite, rows=ROWS) as win:
+        for line in [*KEY_LINES, "echo rc-after"]:
+            enter(win, line)
+        blocks = hp.pane_api.blocks(win, win.pane_of(0))[-5:-1]
+        answers = [str(block.get("output")) for block in blocks]
+        # 127 and some output: the shell found no such command and said so, whatever can be read of it.
+        need([block.get("exit_code") for block in blocks] == [127] * 4 and all(answers), f"no answers: {blocks}")
+        expect.equal("list_blocks' output", raw_lines(answers), [])
+        expect.equal("the file's output", raw_lines([row[2] for row in last_saved(win, 5, "echo rc-after")]), [])
+
+
+def sr21(suite: Suite, expect: Expect) -> None:
+    def mark(path: Path) -> None:
+        with contextlib.closing(sqlite3.connect(path)) as saved, saved:
+            saved.execute("UPDATE commands SET masked = 1 WHERE command = 'echo rc-mid'")
+
+    with hp.history_window(suite, rows=ROWS, prepare=mark) as win:
+        knows_saved(win)
+        with contextlib.closing(sqlite3.connect(f"file:{hp.database(win.work)}?mode=ro", uri=True)) as saved:
+            marks = saved.execute("SELECT masked FROM commands WHERE command = 'echo rc-mid'").fetchall()
+        expect.equal("marked", marks, [(1,)])
+        not_offered(win, expect, "echo rc-m")
+        clear(win)
+        left = [command for command in WALK if command != "echo rc-mid"]
+        expect.equal("Up", walk(win, "Up", len(left)), left)
+
+
 CHECKS: dict[str, tuple[str, Callable[[Suite, Expect], None]]] = {
     "SR1": ("walk", sr1),
     "SR2": ("typed-filter", sr2),
@@ -391,6 +520,11 @@ CHECKS: dict[str, tuple[str, Callable[[Suite, Expect], None]]] = {
     "SR14": ("typed-secret", sr14),
     "SR15": ("control", sr15),
     "SR16": ("nothing-runs", sr16),
+    "SR17": ("full-pane", sr17),
+    "SR18": ("prompt-secret", sr18),
+    "SR19": ("key-lines", sr19),
+    "SR20": ("key-answers", sr20),
+    "SR21": ("old-marks", sr21),
 }
 FAULTS = {
     "recall-saved-ignored": ("SR1", "SR2", "SR3", "SR6", "SR7", "SR9", "SR13", "SR15"),

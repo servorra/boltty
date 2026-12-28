@@ -90,8 +90,10 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(REPO / "scripts/window-chrome"))
+sys.path.insert(0, str(REPO / "scripts/ai-help"))
 import itertools
 
+import gate_ai_settings as settings_page
 import tree_lines
 from chrome_harness import Fail, RealWindow, until
 from side_window import SideWindow
@@ -640,9 +642,8 @@ def f7(win):
             wrong.append(f"row:{key} description {description(key)!r}, want {text!r}")
 
     def click(key, label):
-        control = next((c for c in group(key) if c.get("label") == label), None)
-        if control is None:
-            raise Fail(f"no {label!r} in row:{key}")
+        # The page is longer than the panel: the row is scrolled into view first.
+        control = settings_page.scroll_to(win, lambda: settings_page.find(win, f"row:{key}", label))
         win.click_box(control["box"])
         time.sleep(0.5)
 

@@ -130,8 +130,9 @@ RETIRED_FILES = (
 # change_counts (the per-tab change counts row, after Group by project) came with the pane's changes, after this gate
 # was written; it has nothing to do with the greeting, so it is listed as the window has it.
 GENERAL_KEYS = [
-    "tab_style", "side_tabs_side", "tools_panel_side", "side_panel_order", "tab_groups", "change_counts", "post_ai",
-    "restore_layout", "new_window_panes", "animations", "notify_after_seconds", "columns", "rows",
+    "tab_style", "side_tabs_side", "tools_panel_side", "side_panel_order", "tab_groups", "change_counts", "window_buttons",
+    "post_ai", "new_window_panes", "animations", "smooth_scrolling", "first_start_logo", "notify_after_seconds", "columns",
+    "rows",
 ]
 ANIMATIONS_TEXT = "Motion in the window."
 COLOR_TOKENS = {

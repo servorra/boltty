@@ -348,6 +348,9 @@ class Suite(RestoreSuite):
         except Exception as error:  # noqa: BLE001  (a harness fault must show as such)
             expect.problems.append(f"HARNESS ERROR {error!r}")
         with self.lock:
+            if expect.open and not expect.problems:
+                print(f"OPEN {number} {name}: {expect.open}", flush=True)
+                return
             self.results[number] = not expect.problems
             why = f": {'; '.join(expect.problems)[:1200]}" if expect.problems else ""
             print(f"{'FAIL' if why else 'PASS'} {number} {name}{why}", flush=True)

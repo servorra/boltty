@@ -116,6 +116,7 @@ Ctrl and + or - change the font size for that window (Settings > Appearance, Fon
 | `side_panel_order` | string | `tabs-outside` | On the same side | `tabs-outside` (Tabs at the edge) or `tools-outside` (Tools at the edge), when the side tabs and the tools panel share a side. The row is disabled while they sit on different sides |
 | `tab_groups` | string | `project` | Group by project | `project` or `none`. `project` groups tabs by the git work tree of the focused pane's folder. Which project headers are open is kept in `side-folds.json` in the state folder. Another value is reported (`tab_groups must be "project" or "none"`) and falls back on its own |
 | `change_counts` | boolean | `true` | Change counts | Lines added and removed in a folder's git work tree, on the side tabs and in the command input |
+| `window_buttons` | string | `all` | Window buttons | `all` (minimize, maximize and close, at the right of the title bar) or `desktop` (the buttons the desktop is set to show, on the sides it is set to). Used only where the desktop draws no window frame, as GNOME on Wayland |
 
 ## Appearance
 

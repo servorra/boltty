@@ -983,17 +983,11 @@ impl MainWindow {
         let weak = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
             weak.update(cx, |this, cx| {
-                let close = this.window_close_requested(window, cx);
-                // The help panel's own window goes with the main window, and the window's tabs stay in the server as
-                // a closed window.
-                if close {
-                    this.close_help_window(cx);
-                    this.close_window_group();
-                }
-                close
+                this.window_closes(window, cx)
             })
             .unwrap_or(true)
         });
+        crate::window_frame::watch(window);
         // A Light server cannot have AI features on, so its window never asks about them (the planted fault
         // `light-shows-ai-card` asks anyway).
         if setup.ask_ai && (!this.instance.light || this.kit.record().faults().is("light-shows-ai-card")) {
@@ -1992,6 +1986,42 @@ impl MainWindow {
         self.save()
     }
 
+    /// The window is asked to close: whether it does. The help panel's own window goes with it, and its tabs stay in
+    /// the server as a closed window.
+    fn window_closes(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let close = self.window_close_requested(window, cx);
+        if close {
+            self.close_help_window(cx);
+            self.close_window_group();
+        }
+        close
+    }
+
+    /// The title bar's empty middle, which moves the window where the desktop draws no frame.
+    fn bare_bar(&self, window: &Window) -> gpui::Div {
+        let bare = div().flex_1();
+        match window.window_decorations() {
+            gpui::Decorations::Client { .. } => crate::window_frame::grab(bare.h_full()),
+            gpui::Decorations::Server => bare,
+        }
+    }
+
+    /// The window's own buttons, edges and hairline, over everything it draws; None where the desktop frames it.
+    fn frame_layer(
+        &self,
+        frame: Option<&crate::window_frame::Frame>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let this = cx.entity();
+        let close = move |window: &mut Window, cx: &mut App| {
+            if this.update(cx, |this, cx| this.window_closes(window, cx)) {
+                window.remove_window();
+            }
+        };
+        Some(frame?.over(&self.kit, SCREEN, &self.colors, close, window, cx))
+    }
+
     fn title_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let mut bar = div()
             .relative()
@@ -2027,7 +2057,7 @@ impl MainWindow {
                 }
             }
             return bar
-                .child(div().flex_1())
+                .child(self.bare_bar(window))
                 .child(self.search_box(window, cx))
                 .children(self.show_editor_button(window, cx))
                 .children(self.help_button(window, cx))
@@ -2045,7 +2075,7 @@ impl MainWindow {
             });
         bar.child(self.kit.build(SCREEN, new_tab, window, cx))
             .child(self.plus_arrow(worktree_tabs::ARROW_ID, window, cx))
-            .child(div().flex_1())
+            .child(self.bare_bar(window))
             .child(self.search_box(window, cx))
             .children(self.show_editor_button(window, cx))
             .children(self.help_button(window, cx))
@@ -2475,6 +2505,18 @@ impl Render for MainWindow {
         self.update_give_way(f32::from(window.viewport_size().width), scale, cx);
         self.side_tabs_frame(cx);
         let title_bar = self.title_bar(window, cx);
+        let frame = crate::window_frame::Frame::of(window, cx);
+        let title_bar = match &frame {
+            Some(frame) => frame.around(title_bar),
+            None => title_bar,
+        };
+        let layer = self.frame_layer(frame.as_ref(), window, cx);
+        // The planted fault `frame-under-dialogs` lays the window's buttons below its dialogs.
+        let (under, layer) = if self.kit.record().faults().is("frame-under-dialogs") {
+            (layer, None)
+        } else {
+            (None, layer)
+        };
         // The side tabs and the tools panel on their sides around the panes and the help column (side_panels.rs).
         let body = self.side_panels_body(scale, window, cx);
         self.side_shell_frame_end();
@@ -2512,6 +2554,7 @@ impl Render for MainWindow {
             .children(self.status_line(scale, window))
             .children(self.agent_cards_layer(window, cx))
             .children(self.open_file_layer(window, cx))
+            .children(under)
             .children(self.settings_layer(window, cx))
             .children(self.server_dialog_layer(window, cx))
             .children(self.close_question_over_window(window, cx))
@@ -2523,6 +2566,7 @@ impl Render for MainWindow {
             .child(crate::popover::shadow_warmup())
             .children(self.side_drag_layer())
             .children(self.window_drop_layer())
+            .children(layer)
             .child(Self::drag_listener(cx))
             .child(Self::window_drag_listener(cx))
             .child(self.frame_end())

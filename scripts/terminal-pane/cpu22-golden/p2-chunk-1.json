@@ -2,6 +2,7 @@
  "block_anchors": {
   "blocks": [
    {
+    "actor": "you",
     "block_id": "b10",
     "command": "ls --color",
     "command_line": 10030,
@@ -9,9 +10,11 @@
     "cwd": "/home/gate/src",
     "end_line": 10034,
     "exit_code": 2,
+    "masked": false,
     "prompt_line": 10030
    },
    {
+    "actor": "you",
     "block_id": "b11",
     "command": "ls -la",
     "command_line": 10034,
@@ -19,9 +22,11 @@
     "cwd": "/home/gate/fish",
     "end_line": 10037,
     "exit_code": 0,
+    "masked": false,
     "prompt_line": 10034
    },
    {
+    "actor": "you",
     "block_id": "b12",
     "command": "false",
     "command_line": 10037,
@@ -29,6 +34,7 @@
     "cwd": "/home/gate/fish",
     "end_line": 10038,
     "exit_code": 1,
+    "masked": false,
     "prompt_line": 10037
    }
   ],

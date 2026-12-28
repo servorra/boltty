@@ -85,6 +85,8 @@ pub struct Config {
     pub tools_panel_side: ToolsSide,
     /// Which panel sits at the window's edge when both share a side.
     pub side_panel_order: PanelOrder,
+    /// Which buttons the window draws where the desktop draws no window frame.
+    pub window_buttons: WindowButtons,
     /// The tools the panel offers, in Boltty's order.
     pub tools: Vec<Tool>,
     /// An editor at the bottom of each pane, or the shell's own prompt.
@@ -318,6 +320,10 @@ pub enum ToolsSide { #[default] Auto, Left, Right }
 /// Which panel sits at the window's edge when the side tabs and the tools panel share a side.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PanelOrder { #[default] TabsOutside, ToolsOutside }
+/// The window buttons Boltty draws on a desktop that draws no window frame (`window_buttons`): minimize, maximize and
+/// close, or the ones the desktop is set to show, on the sides it is set to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WindowButtons { #[default] All, Desktop }
 /// How an agent event is told: a card in the window, a desktop notification, both, or neither.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum NotifyWay { #[default] CardAndDesktop, Card, Desktop, Nothing }
@@ -650,6 +656,7 @@ impl Default for Config {
             side_tabs_side: PanelSide::Left,
             tools_panel_side: ToolsSide::Auto,
             side_panel_order: PanelOrder::TabsOutside,
+            window_buttons: WindowButtons::All,
             tools: TOOLS.iter().map(|t| t.0).collect(),
             command_input: CommandInput::Editor,
             history_ctrl_r: HistoryCtrlR::PanelUnlessBound,
@@ -1172,6 +1179,13 @@ impl Config {
                         _ => return Err("side_panel_order must be \"tabs-outside\" or \"tools-outside\"".into()),
                     };
                 }
+                "window_buttons" => {
+                    config.window_buttons = match value.as_str() {
+                        Some("all") => WindowButtons::All,
+                        Some("desktop") => WindowButtons::Desktop,
+                        _ => return Err("window_buttons must be \"all\" or \"desktop\"".into()),
+                    };
+                }
                 "corner_roundness" => {
                     match value.as_str().and_then(Roundness::named) {
                         Some(step) => {
@@ -1671,6 +1685,7 @@ pub const DEFAULTS: &[SettingDefault] = {
         setting("side_panel_order", Text("tabs-outside"), Choices(&["tabs-outside", "tools-outside"])),
         setting("tab_groups", Text("project"), Choices(&["project", "none"])),
         setting("change_counts", Bool(true), Free),
+        setting("window_buttons", Text("all"), Choices(&["all", "desktop"])),
         // Appearance
         setting("tools_panel", Text("on"), ON_OFF),
         setting("command_input", Text("editor"), Choices(&["editor", "classic"])),

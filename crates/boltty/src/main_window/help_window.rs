@@ -83,6 +83,7 @@ impl HelpWindow {
             let _ = closing.update(cx, |main, cx| main.help_window_closed(cx));
             true
         });
+        crate::window_frame::watch(window);
         let follow = main
             .upgrade()
             .map(|entity| cx.observe(&entity, |this, main, cx| this.follow(&main, cx)));
@@ -181,6 +182,16 @@ impl Render for HelpWindow {
         let mut fields = serde_json::Map::new();
         fields.insert("frames".into(), json!(self.frames));
         let record = self.kit.record().clone();
+        let frame = crate::window_frame::Frame::of(window, cx);
+        let bar = frame.as_ref().map(|frame| frame.title_bar(crate::TITLE));
+        let layer = frame.map(|frame| {
+            let main = self.main.clone();
+            let close = move |window: &mut Window, cx: &mut gpui::App| {
+                let _ = main.update(cx, |main, cx| main.help_window_closed(cx));
+                window.remove_window();
+            };
+            frame.over(&self.kit, HELP_SCREEN, &colors, close, window, cx)
+        });
         div()
             .size_full()
             .relative()
@@ -191,7 +202,17 @@ impl Render for HelpWindow {
             .text_color(paint(colors.foreground, 1.0))
             .on_key_down(|event, _, _| crate::whole_text::key_untaken(event))
             .child(crate::whole_text::handler())
-            .children(panel)
+            .children(bar)
+            .child(
+                // Under the window's own bar the panel takes what is left of the height.
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .children(panel),
+            )
+            .children(layer)
             .child(record.landmark_with_fields("help-window", 0, fields))
             .child(record.flush())
             .into_any_element()

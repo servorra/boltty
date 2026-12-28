@@ -163,6 +163,7 @@ impl ConnectView {
             let _ = weak.update(cx, |this, cx| this.leave(cx));
             true
         });
+        crate::window_frame::watch(window);
         Self::with(
             host,
             Then::NewWindow {
@@ -812,7 +813,25 @@ impl Render for ConnectView {
                 .bg(paint(self.colors.background, 0.5))
                 .into_any_element()
         } else {
-            view.bg(paint(t::frame(&self.colors), 1.0))
+            let frame = crate::window_frame::Frame::of(window, cx);
+            let bar = frame.as_ref().map(|frame| {
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .text_color(paint(self.colors.foreground, 1.0))
+                    .child(frame.title_bar(self.host.clone()))
+            });
+            let layer = frame.map(|frame| {
+                let this = cx.entity();
+                let close = move |_: &mut Window, cx: &mut gpui::App| this.update(cx, |this, cx| this.leave(cx));
+                frame.over(&self.kit, DIALOG_SCREEN, &self.colors, close, window, cx)
+            });
+            view.relative()
+                .bg(paint(t::frame(&self.colors), 1.0))
+                .children(bar)
+                .children(layer)
                 .child(self.kit.record().flush())
                 .into_any_element()
         }

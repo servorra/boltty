@@ -971,9 +971,8 @@ def measured_settings(win, step, wrong):
     time.sleep(0.8)
     image = win.shot("settings")
     judge(wrong, step, "the tray", measure_tray(image, tray, right), 8, tray)
-    x, y, w, _ = on
-    got = measure_filled(image, on, 6, fill_at=(x + w // 2, y + 2), ground_at=(x + w // 2, y - 1))
-    judge(wrong, step, "the checked segment", got, 6, on)
+    # In a light theme the chosen segment has an edge in the border's colour, black here.
+    judge(wrong, step, "the checked segment", measure_outline(image, on, 6), 6, on)
 
 
 # A theme card (settings-theme-cards.html), logical px: the card, its miniature, and the room round the miniature,
@@ -1074,6 +1073,9 @@ def close_buttons(win):
 
 
 def measured_close(win, step, wrong, seen):
+    # Closing the app menu gave the keyboard back to its button; a click gives it to the pane.
+    win.click_box(win.landmark_box("command-input"))
+    time.sleep(0.3)
     if not ask_to_close(win, seen):
         wrong.append(f"{step}: no close question")
         return
@@ -1107,7 +1109,7 @@ def measured_menu(win, step, wrong, seen):
     if row is None:
         wrong.append(f"{step}: no highlighted row in the app menu")
     else:
-        judge(wrong, step, "the highlighted menu row", measure_filled(image, row, 8), 8, row)
+        judge(wrong, step, "the highlighted menu row", measure_filled(image, row, 6), 6, row)  # rulebook:77, as in K2
     escape(win)
 
 
@@ -1363,13 +1365,17 @@ def tree_line_boxes(win):
     nodes = tree_lines.nodes_from(win.landmark_lines("side-tree-node"))
     guides, legs = tree_lines.model(nodes, "graph", 1)
     boxes = {}
+    surfaces = {(line.get("name"), line.get("index", 0)): line.get("box") or [0, 0, 0, 0]
+                for line in win.records() if line.get("record") == "surface"}
     for number, guide in enumerate(guides):
         top = math.floor(guide.y0)
         # The line's solid column only: its soft edges blend with the row fill behind, whose corners do scale.
         boxes[f"guide {number}"] = [math.floor(guide.x), top, 1, math.ceil(guide.y1) - top]
     for number, leg in enumerate(legs):
         left, mid = math.floor(leg.x) - 1, math.floor(leg.mid)
-        boxes[f"turn {number}"] = [left, mid - 9, 11, 11]
+        # Up to the icon or card the line leads to: that has corners, which do scale.
+        beside = [x for x, y, w, h in surfaces.values() if w and leg.x < x < left + 11 and y < mid + 2 and y + h > mid - 9]
+        boxes[f"turn {number}"] = [left, mid - 9, math.floor(min(beside, default=left + 11)) - left, 11]
         boxes[f"leg {number}"] = [left, mid - 2, math.ceil(leg.end) - left, 4]
     return boxes
 

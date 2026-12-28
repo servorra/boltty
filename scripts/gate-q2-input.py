@@ -117,8 +117,8 @@ Expected results, fixed before the work:
   R3 no OSC 133: a pane whose shell is ~/bin/minish (a small Python shell that prints "minish$ " and never sends
      OSC 133): the input is dimmed or not drawn, and "echo shok" Enter reaches minish as the line "echo shok\\n"
      and prints shok.
-  M1 command_input "classic": the screen shows "USERPS1>", no input hairline is drawn, the pane has 2..4 more rows
-     than the editor window (63..73 px / 25 px rows, A2), and readline gets the keys: "echo clok" Enter, Up, Enter
+  M1 command_input "classic": the screen shows "USERPS1>", no editing line is drawn, the pane has the rows more than the
+     editor window that the editing line and the room round it take (CLASSIC_ROWS, from the heights), and readline gets the keys: "echo clok" Enter, Up, Enter
      prints clok twice [B].
   M2 Settings > Appearance > Classic in the editor window: config.xml command_input "classic" within 3 s, the pane
      gains 2..4 rows within 3 s (same window process), and after "echo backclassic" Enter the last screen row with
@@ -137,8 +137,8 @@ rulebook:87), the text line of the cell height 18 (JetBrains Mono 11 pt x 1.25, 
 padding 12 (rulebook:103; today's 10). A2: the hairline at 859 - 75 = 784 (+-3). K1: chips are outlined, no fill, a
 border in the input role, white at 13 % over the background (51,51,51) +-6 (rulebook:47, 232); 28 px tall (+-2), top 9
 px below the hairline, left edge at 236 + 8 + 1 + 12 = 257 (side column, pane margin, edge, pane padding). K3 splits
-through the palette (Ctrl+Shift+P, "Split right") in both windows. M1: the input gives back 63..75 px (its 75 less the
-pane's bottom padding of 12 it replaces) of 18 px rows, so classic has 3..5 more rows. K4 reads the window's control
+through the palette (Ctrl+Shift+P, "Split right") in both windows. M1: a Classic pane keeps the slim row with its chips, so it
+gives back the input's height less that row's. K4 reads the window's control
 record (scripts/window-chrome/RECORD.md) instead of the screen, as Marc's Y42 B decided it: the main window's segment
 "Agent" is clicked at its box's centre and within 3 s the command-input landmark's "mode" is "agent" (the input is the
 agent's prompt box); N1 runs then. A click on "Shell" gives "shell" again within 2 s. The picker keeps its key:
@@ -196,7 +196,10 @@ if GPUI:
     _hair = _inside_bottom - round(_input)
     HAIR_RANGE = (_hair - 3, _hair + 3)
     CHIP_LEFT = _tokens['pane']['side_column_width']['px'] + _px('pane', 'margin') + 1 + _px('pane', 'padding')
-    _back = (_input - _px('pane', 'padding'), _input)
+    # A Classic pane keeps a slim row under it, the chips with 4 px above and below and its hairline; only the editing
+    # line and the room round it go (scripts/classic-pane/gate_classic_pane.py has the row's own checks).
+    _slim = 1 + 4 + CHIP_H + 4
+    _back = (_input - _slim, _input - _slim)
     CLASSIC_ROWS = tuple(range(int(_back[0] // _cell_h), int(-(-_back[1] // _cell_h)) + 1))
 
 
@@ -833,10 +836,11 @@ def panes_step(win):
     until(lambda: len(win.terminals()) == 2, 'K3 "Split right" adds a pane')
     time.sleep(3)
     other = next(t for t in win.terminals() if t != win.tab)
-    words = band_words(win, None, 'two-panes')
-    acc = sorted((w for w in words if w[0] == 'access'), key=lambda w: w[1])
-    require(len(acc) >= 2 and acc[0][1] < 820 < acc[-1][1], f'K3 each pane has its own access chip ({[w[1] for w in acc]})')
-    win.click(acc[-1][3] + 15, centre(acc[-1])[1])
+    # From the control record: the words of two half-wide rows are too small to be read reliably from the picture.
+    boxes = sorted(c['box'] for c in recorded_controls(win) if c['kind'] == 'switch' and c['label'] == 'Agent access')
+    require(len(boxes) == 2 and boxes[0][0] < 820 < boxes[1][0], f'K3 each pane has its own access switch ({boxes})')
+    x, y, w, h = boxes[1]
+    win.click(x + w // 2, y + h // 2)
     until(lambda: win.o.call(3, 'permission_get', tab_id=other)['allow_agent'] is True,
           'K3 the right pane\'s switch allows the agent in that pane', 2)
     require(win.o.call(3, 'permission_get', tab_id=win.tab)['allow_agent'] is False, 'K3 the left pane stays off')
@@ -893,6 +897,17 @@ def record_screen(win, name):
             value = json.loads(line)
             if value.get('record') == 'screen' and value.get('screen') == name:
                 found = value
+    return found
+
+
+def recorded_controls(win):
+    """The main window's controls as its control record has them now; a line still being written is skipped."""
+    found = []
+    for line in win.record.read_text().rpartition('\n')[0].splitlines():
+        if '"main-window"' in line:
+            value = json.loads(line)
+            if value.get('record') == 'screen' and value.get('screen') == 'main-window':
+                found = value['controls']
     return found
 
 
@@ -1018,7 +1033,8 @@ def classic_story():
     try:
         time.sleep(1)
         require(any('USERPS1>' in r for r in screen_rows(win)), f'M1 classic shows the shell\'s PS1 ({last_rows(win)})')
-        require(hairline(win.shot('classic')) is None, 'M1 classic draws no command input')
+        line = record_landmark(win, 'pane-editing-line') or {}
+        require(not any(line.get('box') or [0]), f'M1 classic draws no editing line ({line.get("box")})')
         rows = win.info()['rows']
         if EDITOR_ROWS_SEEN:
             e = EDITOR_ROWS_SEEN[0]

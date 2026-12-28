@@ -59,12 +59,14 @@ def record_centre(path,pick,label):
     def find():
         hits=[c for c in record_controls(path) if pick(c)]
         return min(hits,key=lambda c:c['box'][0]) if hits else None
-    c=until(find,label,5);x,y,w,h=c['box'];return x+w//2,y+h//2
+    try:c=until(find,label,5)
+    except RuntimeError:raise RuntimeError(f"{label}; the record has {[(c['kind'],c['label']) for c in record_controls(path)]}")
+    x,y,w,h=c['box'];return x+w//2,y+h//2
 
 
 def main_gpui(gpui):
     """The window chrome's clicks on the window `gpui` (see the module docstring)."""
-    from boltty_gate_app import server_binary
+    from boltty_gate_app import server_binary,start_xvfb
     target=Path(os.environ['CARGO_TARGET_DIR'])
     helper=next((d/'boltty-agent-gate' for d in (target/'release',target/'debug') if (d/'boltty-agent-gate').exists()),None)
     require(helper,f'the owner helper boltty-agent-gate is built in {target}/release or debug')
@@ -76,7 +78,7 @@ def main_gpui(gpui):
         rec=work/'record.jsonl'
         mark_logo_shown(str(work/'state'))
         env.update(HOME=str(work/'home'),XDG_CONFIG_HOME=str(work/'config'),XDG_STATE_HOME=str(work/'state'),
-                   XDG_RUNTIME_DIR=str(work/'runtime'),SHELL='/bin/sh',BOLTTY_CONTROL_RECORD=str(rec))
+                   XDG_RUNTIME_DIR=str(work/'runtime'),SHELL='/bin/sh',BOLTTY_CONTROL_RECORD=str(rec),GPUI_X11_SCALE_FACTOR='1')
         config=work/'config.xml';config_xml.write(config,{'animations':False,'restore_layout':False,'osc52_read':False,'osc52_write':False,'font_size':14.67,'theme':'dark'})
         sock=work/'server.sock'; children=[]; owner=None
         def launch(args,pipe=False):
@@ -91,6 +93,8 @@ def main_gpui(gpui):
             p=subprocess.run(['xdotool',*map(str,args)],env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10)
             require(p.returncode==0,f'xdotool {args[0]} exit {p.returncode}: {p.stderr.decode(errors="replace").strip()}');return p.stdout.decode().strip()
         try:
+            # A display of its own, whatever the caller has: these are real clicks.
+            display,env['DISPLAY']=start_xvfb('1400x900x24');children.append(display)
             server=launch([server_binary(gpui),'--server','--socket',sock]);until(lambda:sock.exists() or (server.poll() is not None and require(False,'server startup')),'server startup')
             owner=launch([helper,'owner',sock],True)
             tab=call('open_tab',{'rows':24,'cols':80,'allow_agent':False})['tab_id']

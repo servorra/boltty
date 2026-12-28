@@ -206,6 +206,11 @@ STEPS=(
     "kept-output|prove|scripts/sessions/gate_kept_output.py --server $SERVER --old-server $OLD_267/boltty-server|~20"
     "finished-output|prove|scripts/sessions/gate_finished_output.py --server $SERVER --old-server $OLD_267/boltty-server|~40"
     "kept-settings|prove|scripts/settings/gate_kept_settings.py --app $BOLTTY_BIN|~10"
+    "saved-recall|prove|scripts/history-panel/gate_saved_recall.py --app $BOLTTY_BIN|~20"
+    "top-tabs|prove|scripts/side-tabs/gate_top_tabs.py --app $BOLTTY_BIN|~15"
+    "window-frame|suite|scripts/window-chrome/gate_window_frame.py --app $BOLTTY_BIN|~1"
+    # No planted faults: builds up to 2.7.2 fail KL2 and KL4.
+    "key-lines|suite|scripts/sessions/gate_key_lines.py --server $SERVER|~1"
     "restart-menu|prove|scripts/terminal-pane/gate_restart_menu.py --app $BOLTTY_BIN|~10"
     "card-mouse|prove|scripts/window-chrome/gate_card_mouse.py --app $BOLTTY_BIN|~10"
     "text-fields|prove|scripts/window-chrome/gate_text_fields.py --app $BOLTTY_BIN|~10"

@@ -35,6 +35,10 @@ Three kinds of value in the golden files were set by hand, because dev.4 got the
   - P3: the key block's output and Copy star each character of the key's text (459 stars). dev.4 starred the raw
     bytes, the key's carriage returns too (466).
 
+Two fields were added by hand to the three blocks of P2's block anchors when anchors got them (2.8, docs/agent-api.md):
+`actor` "you", since the owner ran the program and no agent typed, and `masked` false, since "ls --color", "ls -la" and
+"false" hold no secret.
+
 Expected results, fixed before the build:
 
   P1 one-parse       headless server with BOLTTY_PARSE_COUNT. One tab prints 1,048,576 bytes (16,384 lines of 63
@@ -60,7 +64,7 @@ Expected results, fixed before the build:
                      private key, cut 28 letters into its first body line: list_blocks' 256 KiB are the filler's
                      start, truncated true, and the Copy of the last 64 KiB starts with filler and holds no
                      GATEKEYBODY (the body's marker).
-  P5 handover        state version 4 (C1 made it 3, C2 4). a) The new build's `--check-state` on dev.4's sample
+  P5 handover        state version 10 (C1 made it 3, C2 4, 2.7.0 10). a) The new build's `--check-state` on dev.4's sample
                      crates/boltty-core/tests/handover/v2.state: "ok 2", exit 0. b) A new-build server holding the P2
                      corpus's tab updates to the same build: the P2 reads afterwards equal those before. c) It is then
                      asked to update to dev.4 (--dev4) and to 2.1.0 (--release21): refused, update_refused, "The new
@@ -121,6 +125,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -570,7 +575,8 @@ def p3_masked_blocks(record: bool) -> None:
     check("P3", not seen and not difference, why)
 
 
-STATE_VERSION = 4  # the state format of the build under test: version 3 came with C1, 4 with C2
+# The state format of the build under test: version 3 came with C1, 4 with C2, 10 is 2.7.0's and later.
+STATE_VERSION = 10
 
 
 def check_state(program: Path, state: Path) -> tuple[int, str]:
@@ -583,7 +589,8 @@ def check_state(program: Path, state: Path) -> tuple[int, str]:
             capture_output=True,
             text=True,
             close_fds=False,
-            preexec_fn=lambda: os.dup2(fd, 3),  # the child gets the state on fd 3
+            # The child gets the state on fd 3; when it is 3 already, dup2 would leave it to be closed.
+            preexec_fn=lambda: os.dup2(fd, 3) if fd != 3 else os.set_inheritable(3, True),
             timeout=30,
             check=False,
         )
@@ -601,8 +608,9 @@ def p5_handover() -> None:
         wrong.append(f"no sample state {sample.relative_to(REPO)}")
     else:
         got = check_state(new, sample)
-        if got != (0, "ok 2"):
-            wrong.append(f"the new build on dev.4's v2 sample: {got}, want (0, 'ok 2')")
+        # The second line names the build that read it.
+        if got[0] != 0 or not re.fullmatch(r"ok 2\nbuild \S+", got[1]):
+            wrong.append(f"the new build on dev.4's v2 sample: {got}, want (0, 'ok 2' and its build)")
     data = corpus.states()
 
     def same_build(server: Server) -> None:
@@ -635,6 +643,10 @@ def p5_handover() -> None:
             wrong.append(f"an update from dev.4 to the new build: {reply.get('error')}")
             return
         after = states_read(server, tab)
+        # Fields that anchors got later (2.8): dev.4 has none to compare with.
+        for block in after["block_anchors"]["blocks"]:
+            for field in ("actor", "masked"):
+                block.pop(field, None)
         if after != before:
             wrong.append(f"after the update from dev.4: {first_difference(before, after)}")
 
@@ -1291,7 +1303,8 @@ class Proxy:
         os.chmod(path, 0o600)
         self.listener.listen(64)
         self.threading = threading
-        threading.Thread(target=self._accept, daemon=True).start()
+        self.accepting = threading.Thread(target=self._accept, daemon=True)
+        self.accepting.start()
 
     def _accept(self) -> None:
         import socket
@@ -1338,6 +1351,12 @@ class Proxy:
         client.close()
 
     def close(self) -> None:
+        """Ends the accept before the socket: closed under it, its thread would go on with the number the next proxy's
+        socket gets and take that one's first connection."""
+        import socket
+
+        self.listener.shutdown(socket.SHUT_RDWR)
+        self.accepting.join(5)
         self.listener.close()
 
 

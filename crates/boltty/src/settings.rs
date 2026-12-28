@@ -88,9 +88,10 @@ struct PanelPlace {
 }
 
 /// The panel's place in a window `width` x `height`: its own size where the window has room, else as large as
-/// keeps the margin on every side (the section list keeps its width), centred on whole device pixels. The planted
+/// keeps the margin on every side (the section list keeps its width), centred on whole device pixels. Where that would
+/// reach into the top `bar` pixels, which hold the window's own buttons, it starts below them instead. The planted
 /// `settings-fixed-size` fault keeps its own size whatever the window.
-fn panel_place(width: f32, height: f32, scale: f32, fixed: bool) -> PanelPlace {
+fn panel_place(width: f32, height: f32, bar: f32, scale: f32, fixed: bool) -> PanelPlace {
     let room = |side: f32| side - 2.0 * t::SETTINGS_PANEL_MARGIN;
     let (panel_width, panel_height) = if fixed {
         (t::SETTINGS_PANEL_WIDTH, t::SETTINGS_PANEL_MAX_HEIGHT)
@@ -105,9 +106,16 @@ fn panel_place(width: f32, height: f32, scale: f32, fixed: bool) -> PanelPlace {
         )
     };
     let whole = |value: f32| (value * scale).round() / scale;
+    let centred = whole((height - panel_height) / 2.0);
+    let (top, panel_height) = if centred < bar && !fixed {
+        let below = height - bar - t::SETTINGS_PANEL_MARGIN;
+        (bar, panel_height.min(below).max(t::SETTINGS_HEADER_HEIGHT))
+    } else {
+        (centred, panel_height)
+    };
     PanelPlace {
         left: whole((width - panel_width) / 2.0),
-        top: whole((height - panel_height) / 2.0),
+        top,
         width: panel_width,
         height: panel_height,
     }
@@ -1902,6 +1910,7 @@ impl SettingsWindow {
         let panel = panel_place(
             f32::from(viewport.width),
             f32::from(viewport.height),
+            crate::window_frame::bar_height(window),
             scale,
             self.faults.settings_fixed_size(),
         );
@@ -2944,6 +2953,7 @@ impl SettingsWindow {
         let place = panel_place(
             f32::from(viewport.width),
             f32::from(viewport.height),
+            crate::window_frame::bar_height(window),
             scale,
             self.faults.settings_fixed_size(),
         );

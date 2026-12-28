@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.8.1 - 2026-12-28
+
+### Fixed
+
+- On GNOME (Wayland) the window had no frame: no way to minimize, maximize, move or resize it with the mouse. GNOME draws
+  none for programs that expect one, so Boltty now draws its own there, for its Help and Connect windows too: the three
+  buttons at the right of the title bar, moving by the bar, a double click to maximize, the desktop's window menu on a
+  right click, and resizing by the edges and corners. Desktops that frame windows look as before.
+
+### Added
+
+- Settings > General > Window buttons (`window_buttons`): all three (`all`, the default), or the buttons the desktop is
+  set to show, on the sides it is set to (`desktop`).
+
 ## 2.8.0 - 2026-12-27
 
 ### Security
@@ -7,8 +21,8 @@
 - A private key pasted at a prompt that runs it line by line: Ctrl+R, the saved history and `commands.log` show stars for its
   lines and for the shell's answers, which repeat them. Since 2.2.0 they were saved as typed. Lines saved before stay in the
   files: delete them in Ctrl+R and in the log folder, and replace the key.
-  Not covered yet: the raw output of a pane whose shell colours what you type (fish, for one), which a program allowed to
-  read the pane gets, and which `log` set to `commands_and_output` keeps.
+  Not covered yet: the raw output of a pane whose shell colours what you type and does not put the command in the window
+  title (fish does put it there). A program allowed to read the pane gets it, and `log` set to `commands_and_output` keeps it.
 
 ### Added
 

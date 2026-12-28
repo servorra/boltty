@@ -158,7 +158,8 @@ class Suite(agents.Suite):
         if not self.keep:
             shutil.rmtree(self.work, ignore_errors=True)
         failed = sorted(number for number, passed in self.results.items() if not passed)
-        print(f"{gate}: " + (f"FAIL {' '.join(failed)}" if failed else "PASS"))
+        passed = "PASS" if self.results else "nothing decided"
+        print(f"{gate}: " + (f"FAIL {' '.join(failed)}" if failed else passed))
         return 1 if failed else 0
 
 

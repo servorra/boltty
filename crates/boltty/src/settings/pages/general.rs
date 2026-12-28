@@ -1,7 +1,7 @@
 //! General: how Boltty starts, what a new window holds, and the window's layout: top or side tabs, the edge each side
 //! panel sits on, which one is at the edge when they share a side, and grouping per project.
 
-use boltty_state::config::{PanelOrder, PanelSide, TabGroups, TabStyle, ToolsSide};
+use boltty_state::config::{PanelOrder, PanelSide, TabGroups, TabStyle, ToolsSide, WindowButtons};
 use serde_json::json;
 
 use crate::settings::{PageContext, Row, whole_number};
@@ -99,6 +99,16 @@ fn layout_rows(context: &PageContext<'_>) -> Vec<Row> {
             "Change counts",
             "How many lines a folder's git work tree has changed, on the side tabs and in the input.",
             config.change_counts,
+        ),
+        Row::segments(
+            "window_buttons",
+            "Window buttons",
+            "Where the desktop draws no window frame, as in GNOME: all three, or the ones it is set to show.",
+            &[("All three", json!("all")), ("As the desktop", json!("desktop"))],
+            &json!(match config.window_buttons {
+                WindowButtons::All => "all",
+                WindowButtons::Desktop => "desktop",
+            }),
         ),
     ]
 }

@@ -55,6 +55,7 @@ Layout, then Startup.
 | On the same side | `side_panel_order` | Tabs at the edge (`tabs-outside`) or Tools at the edge (`tools-outside`). Disabled, and the description says so, while the panels sit on different sides |
 | Group by project | `tab_groups` | On (`project`) or Off (`none`) |
 | Change counts | `change_counts` | Switch. "How many lines a folder's git work tree has changed, on the side tabs and in the input." |
+| Window buttons | `window_buttons` | All three (`all`) or As the desktop (`desktop`). "Where the desktop draws no window frame, as in GNOME: all three, or the ones it is set to show." |
 
 **Startup**
 
