@@ -83,6 +83,8 @@ fn save_result(w: &mut Writer, state: &ResultState) {
         code,
         signal,
         failure,
+        // Not carried: the program that runs in the pane says it, also for a state of a build without it (`restore_tab`).
+        shell: _,
     } = state;
     let (front, back) = safe.as_slices();
     w.usize(safe.len());
@@ -152,6 +154,7 @@ fn restore_result(r: &mut Reader<'_>, tab: &Tab) -> Result<ResultState> {
         code: r.option(Reader::i32)?,
         signal: r.option(Reader::i32)?,
         failure: restore_string_opt(r)?,
+        shell: false,
     })
 }
 
@@ -397,6 +400,12 @@ fn restore_engine(r: &mut Reader<'_>, mut fds: Option<&mut Vec<RawFd>>) -> Resul
         if tabs.len() > MAX_TABS {
             return Err(crate::handover::error("too many panes"));
         }
+        // Before any limit for finished commands is known, so no run is cut by it. The planted fault
+        // `runs-forgotten-on-update` leaves the runs' panes unmarked until they are adopted.
+        for (id, tab) in &tabs {
+            let runs = runners.panes().contains(id) && !crate::faults::planted("runs-forgotten-on-update");
+            tab.runs.store(runs, Ordering::Release);
+        }
         // Read before a check stops here, so the bytes after it are the update's trailer.
         let pane_door = super::sessions_pane::PaneDoor::restore_carried(r, version)?;
         // From version 7 on, the window groups; an older state's panes are loose until a window takes them.
@@ -473,6 +482,8 @@ fn save_tab(w: &mut Writer, tab: &Tab, carried: Option<(&Arc<Command>, &Released
         masked_line: _,
         reader_cache: _,
         side: _,
+        // Not carried: the runner sessions' panes are named with their runs.
+        runs: _,
         reports,
         // Masked anew by the next build.
         shown_commands: _,
@@ -561,6 +572,7 @@ fn restore_tab(
         reader_cache: Mutex::new(None),
         shown_commands: Mutex::default(),
         side: AtomicBool::new(false),
+        runs: AtomicBool::new(false),
         reports: Mutex::default(),
     };
     let current = restore_string_opt(r)?;
@@ -577,7 +589,16 @@ fn restore_tab(
             let command_id = r.string()?;
             let command =
                 all.get(&command_id).cloned().ok_or_else(|| crate::handover::error("a terminal's command is not saved"))?;
-            Ok(restore_released(r, fds)?.map(|released| (command, released)))
+            let released = restore_released(r, fds)?;
+            // An older build kept 8 MiB of its shells' output: what is too much goes once the settings are read.
+            if let Some(released) = &released
+                && command.owner
+                && let Some(argv) = i32::try_from(released.pid).ok().and_then(platform::process_arguments)
+                && crate::shell::starts_shell(&argv, &crate::shell::users_shell())
+            {
+                command.carried_shell();
+            }
+            Ok(released.map(|released| (command, released)))
         })?
         .flatten();
     tab.commands = Mutex::new(Commands { driver: None, current, all });

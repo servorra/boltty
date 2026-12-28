@@ -229,3 +229,20 @@ fn a_nested_shell_keeps_the_command_that_started_it_open() {
     plain.feed_masked("shell", run.as_bytes(), &mask);
     assert_eq!(summary(&plain), owned(&[("echo one", true, Some(0), "one")]));
 }
+
+/// With the history full its oldest logical line may have lost its start. Only a command that lies in that line counts as
+/// masked for it: the four rows here are all that is kept, and the second command has a line of its own.
+#[test]
+fn only_a_command_in_the_cut_line_is_starred() {
+    let mask = |_: &mut [String], _: &[bool], _| true;
+    let last = |terminal: &Terminal| {
+        let block = terminal.blocks().0.last().unwrap().clone();
+        (block.command.unwrap(), block.command_masked)
+    };
+    let mut terminal = Terminal::with_history(2, 10, 2);
+    let long = format!("echo {}", "a".repeat(30));
+    terminal.feed_masked("shell", format!("\x1b]133;A\x07$ \x1b]133;B\x07{long}\x1b]133;C\x07").as_bytes(), &mask);
+    assert_eq!(last(&terminal), ("*".repeat(35), true));
+    terminal.feed_masked("shell", b"\r\n\x1b]133;D;0\x07\x1b]133;A\x07$ \x1b]133;B\x07make\x1b]133;C\x07", &mask);
+    assert_eq!(last(&terminal), ("make".to_owned(), false));
+}

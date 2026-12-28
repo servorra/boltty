@@ -93,6 +93,11 @@ impl HandedRunners {
         Self { panes: serde_json::from_str(json).unwrap_or_default(), ..Self::default() }
     }
 
+    /// The runner sessions' panes.
+    pub(crate) fn panes(&self) -> &[String] {
+        &self.panes
+    }
+
     /// Reads the runs, the queues and the keys.
     pub(crate) fn restore_runs(&mut self, r: &mut Reader<'_>) -> Result<()> {
         let sessions = r.seq(3, |r| {

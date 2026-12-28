@@ -737,7 +737,7 @@ dependencies = [
 
 [[package]]
 name = "boltty"
-version = "2.7.2"
+version = "2.8.0"
 dependencies = [
  "async-channel",
  "boltty-api",
@@ -764,7 +764,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-acp"
-version = "2.7.2"
+version = "2.8.0"
 dependencies = [
  "agent-client-protocol",
  "boltty-transcript",
@@ -775,7 +775,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-api"
-version = "2.7.2"
+version = "2.8.0"
 dependencies = [
  "base64 0.23.1",
  "boltty-core",
@@ -786,7 +786,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-cli"
-version = "2.7.2"
+version = "2.8.0"
 dependencies = [
  "base64 0.23.1",
  "boltty-api",
@@ -803,7 +803,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-client"
-version = "2.7.2"
+version = "2.8.0"
 dependencies = [
  "boltty-api",
  "boltty-core",
@@ -814,7 +814,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-core"
-version = "2.7.2"
+version = "2.8.0"
 dependencies = [
  "base64 0.23.1",
  "boltty-acp",
@@ -834,7 +834,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-edit"
-version = "2.7.2"
+version = "2.8.0"
 dependencies = [
  "libc",
  "ropey",
@@ -842,7 +842,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-editor"
-version = "2.7.2"
+version = "2.8.0"
 dependencies = [
  "boltty-edit",
  "boltty-syntax",
@@ -851,7 +851,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-git"
-version = "2.7.2"
+version = "2.8.0"
 dependencies = [
  "gix",
  "libc",
@@ -859,7 +859,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-lsp"
-version = "2.7.2"
+version = "2.8.0"
 dependencies = [
  "libc",
  "lsp-types",
@@ -869,11 +869,11 @@ dependencies = [
 
 [[package]]
 name = "boltty-mask"
-version = "2.7.2"
+version = "2.8.0"
 
 [[package]]
 name = "boltty-model"
-version = "2.7.2"
+version = "2.8.0"
 dependencies = [
  "httparse",
  "ring",
@@ -884,7 +884,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-server"
-version = "2.7.2"
+version = "2.8.0"
 dependencies = [
  "boltty-api",
  "boltty-client",
@@ -895,7 +895,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-state"
-version = "2.7.2"
+version = "2.8.0"
 dependencies = [
  "base64 0.23.1",
  "boltty-api",
@@ -912,7 +912,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-syntax"
-version = "2.7.2"
+version = "2.8.0"
 dependencies = [
  "boltty-edit",
  "tree-sitter",
@@ -945,7 +945,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-transcript"
-version = "2.7.2"
+version = "2.8.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3316,7 +3316,7 @@ dependencies = [
 [[package]]
 name = "gpui-ce"
 version = "0.4.0"
-source = "git+https://git.servorra.com/servorra/gpui-ce?rev=1499e74d77f16aaeff3f5da231543e65436459d1#1499e74d77f16aaeff3f5da231543e65436459d1"
+source = "git+https://git.servorra.com/servorra/gpui-ce?rev=d407a5487c1a3e7dad535a89d819b603c4a1c8db#d407a5487c1a3e7dad535a89d819b603c4a1c8db"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -3391,7 +3391,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_apple"
 version = "0.4.0"
-source = "git+https://git.servorra.com/servorra/gpui-ce?rev=1499e74d77f16aaeff3f5da231543e65436459d1#1499e74d77f16aaeff3f5da231543e65436459d1"
+source = "git+https://git.servorra.com/servorra/gpui-ce?rev=d407a5487c1a3e7dad535a89d819b603c4a1c8db#d407a5487c1a3e7dad535a89d819b603c4a1c8db"
 dependencies = [
  "anyhow",
  "block",
@@ -3417,7 +3417,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_collections"
 version = "0.4.0"
-source = "git+https://git.servorra.com/servorra/gpui-ce?rev=1499e74d77f16aaeff3f5da231543e65436459d1#1499e74d77f16aaeff3f5da231543e65436459d1"
+source = "git+https://git.servorra.com/servorra/gpui-ce?rev=d407a5487c1a3e7dad535a89d819b603c4a1c8db#d407a5487c1a3e7dad535a89d819b603c4a1c8db"
 dependencies = [
  "gpui_ce_util",
  "indexmap 2.14.2",
@@ -3427,7 +3427,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_derive_refineable"
 version = "0.4.0"
-source = "git+https://git.servorra.com/servorra/gpui-ce?rev=1499e74d77f16aaeff3f5da231543e65436459d1#1499e74d77f16aaeff3f5da231543e65436459d1"
+source = "git+https://git.servorra.com/servorra/gpui-ce?rev=d407a5487c1a3e7dad535a89d819b603c4a1c8db#d407a5487c1a3e7dad535a89d819b603c4a1c8db"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3437,7 +3437,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_linux"
 version = "0.4.0"
-source = "git+https://git.servorra.com/servorra/gpui-ce?rev=1499e74d77f16aaeff3f5da231543e65436459d1#1499e74d77f16aaeff3f5da231543e65436459d1"
+source = "git+https://git.servorra.com/servorra/gpui-ce?rev=d407a5487c1a3e7dad535a89d819b603c4a1c8db#d407a5487c1a3e7dad535a89d819b603c4a1c8db"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -3486,7 +3486,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_macos"
 version = "0.4.0"
-source = "git+https://git.servorra.com/servorra/gpui-ce?rev=1499e74d77f16aaeff3f5da231543e65436459d1#1499e74d77f16aaeff3f5da231543e65436459d1"
+source = "git+https://git.servorra.com/servorra/gpui-ce?rev=d407a5487c1a3e7dad535a89d819b603c4a1c8db#d407a5487c1a3e7dad535a89d819b603c4a1c8db"
 dependencies = [
  "accesskit",
  "accesskit_macos",
@@ -3538,7 +3538,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_macros"
 version = "0.4.0"
-source = "git+https://git.servorra.com/servorra/gpui-ce?rev=1499e74d77f16aaeff3f5da231543e65436459d1#1499e74d77f16aaeff3f5da231543e65436459d1"
+source = "git+https://git.servorra.com/servorra/gpui-ce?rev=d407a5487c1a3e7dad535a89d819b603c4a1c8db#d407a5487c1a3e7dad535a89d819b603c4a1c8db"
 dependencies = [
  "heck",
  "proc-macro2",
@@ -3549,7 +3549,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_media"
 version = "0.4.0"
-source = "git+https://git.servorra.com/servorra/gpui-ce?rev=1499e74d77f16aaeff3f5da231543e65436459d1#1499e74d77f16aaeff3f5da231543e65436459d1"
+source = "git+https://git.servorra.com/servorra/gpui-ce?rev=d407a5487c1a3e7dad535a89d819b603c4a1c8db#d407a5487c1a3e7dad535a89d819b603c4a1c8db"
 dependencies = [
  "anyhow",
  "bindgen",
@@ -3563,7 +3563,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_parley"
 version = "0.4.0"
-source = "git+https://git.servorra.com/servorra/gpui-ce?rev=1499e74d77f16aaeff3f5da231543e65436459d1#1499e74d77f16aaeff3f5da231543e65436459d1"
+source = "git+https://git.servorra.com/servorra/gpui-ce?rev=d407a5487c1a3e7dad535a89d819b603c4a1c8db#d407a5487c1a3e7dad535a89d819b603c4a1c8db"
 dependencies = [
  "anyhow",
  "fontique",
@@ -3577,7 +3577,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_platform"
 version = "0.4.0"
-source = "git+https://git.servorra.com/servorra/gpui-ce?rev=1499e74d77f16aaeff3f5da231543e65436459d1#1499e74d77f16aaeff3f5da231543e65436459d1"
+source = "git+https://git.servorra.com/servorra/gpui-ce?rev=d407a5487c1a3e7dad535a89d819b603c4a1c8db#d407a5487c1a3e7dad535a89d819b603c4a1c8db"
 dependencies = [
  "console_error_panic_hook",
  "gpui-ce",
@@ -3591,7 +3591,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_refineable"
 version = "0.4.0"
-source = "git+https://git.servorra.com/servorra/gpui-ce?rev=1499e74d77f16aaeff3f5da231543e65436459d1#1499e74d77f16aaeff3f5da231543e65436459d1"
+source = "git+https://git.servorra.com/servorra/gpui-ce?rev=d407a5487c1a3e7dad535a89d819b603c4a1c8db#d407a5487c1a3e7dad535a89d819b603c4a1c8db"
 dependencies = [
  "gpui_ce_derive_refineable",
 ]
@@ -3599,7 +3599,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_render"
 version = "0.4.0"
-source = "git+https://git.servorra.com/servorra/gpui-ce?rev=1499e74d77f16aaeff3f5da231543e65436459d1#1499e74d77f16aaeff3f5da231543e65436459d1"
+source = "git+https://git.servorra.com/servorra/gpui-ce?rev=d407a5487c1a3e7dad535a89d819b603c4a1c8db#d407a5487c1a3e7dad535a89d819b603c4a1c8db"
 dependencies = [
  "anyhow",
  "gpui-ce",
@@ -3616,7 +3616,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_scheduler"
 version = "0.4.0"
-source = "git+https://git.servorra.com/servorra/gpui-ce?rev=1499e74d77f16aaeff3f5da231543e65436459d1#1499e74d77f16aaeff3f5da231543e65436459d1"
+source = "git+https://git.servorra.com/servorra/gpui-ce?rev=d407a5487c1a3e7dad535a89d819b603c4a1c8db#d407a5487c1a3e7dad535a89d819b603c4a1c8db"
 dependencies = [
  "async-task",
  "backtrace",
@@ -3631,7 +3631,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_shared_string"
 version = "0.4.0"
-source = "git+https://git.servorra.com/servorra/gpui-ce?rev=1499e74d77f16aaeff3f5da231543e65436459d1#1499e74d77f16aaeff3f5da231543e65436459d1"
+source = "git+https://git.servorra.com/servorra/gpui-ce?rev=d407a5487c1a3e7dad535a89d819b603c4a1c8db#d407a5487c1a3e7dad535a89d819b603c4a1c8db"
 dependencies = [
  "schemars 1.2.3",
  "serde",
@@ -3641,7 +3641,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_sum_tree"
 version = "0.4.0"
-source = "git+https://git.servorra.com/servorra/gpui-ce?rev=1499e74d77f16aaeff3f5da231543e65436459d1#1499e74d77f16aaeff3f5da231543e65436459d1"
+source = "git+https://git.servorra.com/servorra/gpui-ce?rev=d407a5487c1a3e7dad535a89d819b603c4a1c8db#d407a5487c1a3e7dad535a89d819b603c4a1c8db"
 dependencies = [
  "heapless",
  "log",
@@ -3652,7 +3652,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_util"
 version = "0.4.0"
-source = "git+https://git.servorra.com/servorra/gpui-ce?rev=1499e74d77f16aaeff3f5da231543e65436459d1#1499e74d77f16aaeff3f5da231543e65436459d1"
+source = "git+https://git.servorra.com/servorra/gpui-ce?rev=d407a5487c1a3e7dad535a89d819b603c4a1c8db#d407a5487c1a3e7dad535a89d819b603c4a1c8db"
 dependencies = [
  "anyhow",
  "log",
@@ -3662,7 +3662,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_web"
 version = "0.4.0"
-source = "git+https://git.servorra.com/servorra/gpui-ce?rev=1499e74d77f16aaeff3f5da231543e65436459d1#1499e74d77f16aaeff3f5da231543e65436459d1"
+source = "git+https://git.servorra.com/servorra/gpui-ce?rev=d407a5487c1a3e7dad535a89d819b603c4a1c8db#d407a5487c1a3e7dad535a89d819b603c4a1c8db"
 dependencies = [
  "anyhow",
  "console_error_panic_hook",
@@ -3687,7 +3687,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_wgpu"
 version = "0.4.0"
-source = "git+https://git.servorra.com/servorra/gpui-ce?rev=1499e74d77f16aaeff3f5da231543e65436459d1#1499e74d77f16aaeff3f5da231543e65436459d1"
+source = "git+https://git.servorra.com/servorra/gpui-ce?rev=d407a5487c1a3e7dad535a89d819b603c4a1c8db#d407a5487c1a3e7dad535a89d819b603c4a1c8db"
 dependencies = [
  "anyhow",
  "core-foundation 0.10.0",
@@ -3719,7 +3719,7 @@ dependencies = [
 [[package]]
 name = "gpui_ce_windows"
 version = "0.4.0"
-source = "git+https://git.servorra.com/servorra/gpui-ce?rev=1499e74d77f16aaeff3f5da231543e65436459d1#1499e74d77f16aaeff3f5da231543e65436459d1"
+source = "git+https://git.servorra.com/servorra/gpui-ce?rev=d407a5487c1a3e7dad535a89d819b603c4a1c8db#d407a5487c1a3e7dad535a89d819b603c4a1c8db"
 dependencies = [
  "accesskit",
  "accesskit_windows",

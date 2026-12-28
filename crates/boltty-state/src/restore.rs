@@ -273,6 +273,8 @@ struct Pane {
     known_run: bool,
     /// The command was no agent's, but it had started one.
     agent_inside: bool,
+    /// The agent it had started, when the line was more than one program's own.
+    agent_behind: Option<String>,
     /// Its start still waited: kept only under the planted `started-twice`.
     waiting: bool,
     /// The pane's place among the agents' panes by when it was last used, the last one highest.
@@ -628,6 +630,7 @@ fn parse_state(bytes: &[u8]) -> Result<Saved, String> {
             agent: AgentRun::read(pane),
             known_run: pane["agent_run"].is_object(),
             agent_inside: pane["agent_inside"] == true,
+            agent_behind: saved_text(&pane["agent_behind"], 256),
             waiting: pane["waiting"] == true,
             used: pane["used"].as_u64().unwrap_or(0),
             process: Running::read(&pane["process"]),
@@ -668,6 +671,9 @@ struct Ran {
     agent: Option<AgentRun>,
     /// The command is no agent's, but it started one.
     agent_inside: bool,
+    /// The agent it started, when the line is more than one program's own: a compound line, or one that only runs
+    /// what follows its first word.
+    agent_behind: Option<String>,
 }
 
 /// What a restored pane starts, and what it says when it starts nothing although something ran there.
@@ -801,12 +807,14 @@ fn refused(line: &str, masked: &str) -> Option<&'static str> {
 }
 
 /// Whether the line `command` is a program's own, so that an agent's entry could name it: not a compound line, and not a
-/// word that only runs what follows it.
+/// word that only runs what follows it, as a shell runs a script.
 fn names_a_program(command: &str) -> bool {
-    const RUNS_ANOTHER: [&str; 12] =
-        ["cd", "command", "doas", "env", "exec", "nice", "nohup", "setsid", "stdbuf", "sudo", "time", "timeout"];
+    const RUNS_ANOTHER: [&str; 18] = [
+        "bash", "cd", "command", "dash", "doas", "env", "exec", "fish", "ksh", "nice", "nohup", "setsid", "sh", "stdbuf",
+        "sudo", "time", "timeout", "zsh",
+    ];
     program(command).is_some_and(|word| !word.contains('=') && !RUNS_ANOTHER.contains(&word))
-        && !command.contains([';', '|', '&', '(', '{', '<', '>'])
+        && !command.trim().contains([';', '|', '&', '(', '{', '<', '>', '\n'])
 }
 
 /// What the pane was running, by name and without arguments: its agent, else its program.
@@ -831,7 +839,8 @@ struct Inside {
     /// When that process was first looked into, and last.
     first: Instant,
     last: Instant,
-    found: bool,
+    /// That agent's name in the settings.
+    found: Option<String>,
 }
 
 /// How long after a look the next one is due, for a program first seen at `first`.
@@ -1374,6 +1383,7 @@ impl Restore {
                 process: pane.process.clone(),
                 agent: pane.agent.clone(),
                 agent_inside: pane.agent_inside,
+                agent_behind: pane.agent_behind.clone(),
             };
             kept.used.insert(id.clone(), pane.used);
             // The line Boltty typed for a conversation, and that conversation, go on being the pane's.
@@ -1544,7 +1554,7 @@ impl Restore {
                             command: pane.command.clone(),
                             process: pane.process.clone(),
                             agent: pane.agent.clone(),
-                            agent_inside: false,
+                            ..Ran::default()
                         };
                         self.kept.lock().unwrap().used.insert(id.clone(), pane.used);
                         starts.push(Start { tab: id.clone(), text: start, ran, waited: pane.waiting });
@@ -1699,11 +1709,15 @@ impl Restore {
             agent: self.agent_now(id, &facts, kept),
             process: process.filter(|_| facts.line.is_some()),
             command: facts.command.clone(),
-            agent_inside: false,
+            ..Ran::default()
         };
         // Once noted, a stopped agent's own command is not looked into.
-        if now.agent.is_none() && facts.line.is_some() && facts.programs.is_empty() {
-            now.agent_inside = self.agent_inside(id, &now.process, kept);
+        if now.agent.is_none()
+            && let Some(line) = facts.line.as_ref().filter(|_| facts.programs.is_empty())
+        {
+            let inside = self.agent_inside(id, &now.process, kept);
+            now.agent_inside = inside.is_some();
+            now.agent_behind = inside.filter(|_| !names_a_program(line));
         }
         // An agent is the pane's until its process has ended, also while it is stopped behind the shell's prompt.
         if now.agent.is_some() && now.process.is_some() {
@@ -1718,7 +1732,7 @@ impl Restore {
             let (seen, line) = (seen.clone(), kept.ran.get(id).and_then(|seen| seen.line.clone()));
             let seen = self.with_conversation(id, seen, line.as_ref(), kept, save);
             kept.agents.insert(id.to_owned(), seen.clone());
-            now = if facts.line.is_none() { seen } else { Ran { agent: seen.agent, agent_inside: false, ..now } };
+            now = if facts.line.is_none() { seen } else { Ran { agent: seen.agent, agent_inside: false, agent_behind: None, ..now } };
         }
         if facts.line.is_some() {
             kept.ran.insert(id.to_owned(), Seen { at: Instant::now(), ran: now.clone(), line: facts.line, programs: facts.programs });
@@ -1868,18 +1882,19 @@ impl Restore {
         found.map(|name| AgentRun::new(name, true))
     }
 
-    /// Whether the program that runs in pane `id`, itself no agent, started one: looked at anew for a new process and
-    /// every few seconds, since it may start it later. Once found it stays so for that process.
-    fn agent_inside(&self, id: &str, process: &Option<Running>, kept: &mut Kept) -> bool {
+    /// The agent that the program that runs in pane `id`, itself no agent, started: looked for anew for a new process
+    /// and every few seconds, since it may start it later. Once found it stays so for that process.
+    fn agent_inside(&self, id: &str, process: &Option<Running>, kept: &mut Kept) -> Option<String> {
         let before = kept.inside.get(id).filter(|inside| inside.process == *process);
         if let Some(inside) = before
-            && (inside.found || inside.last.elapsed() < look_again(inside.first, INSIDE_LOOK))
+            && (inside.found.is_some() || inside.last.elapsed() < look_again(inside.first, INSIDE_LOOK))
         {
-            return inside.found;
+            return inside.found.clone();
         }
         let first = before.map_or_else(Instant::now, |inside| inside.first);
-        let found = named_agent(&self.engine.foreground_names(id), &kept.settings.agents).is_some();
-        kept.inside.insert(id.to_owned(), Inside { process: process.clone(), first, last: Instant::now(), found });
+        let found = named_agent(&self.engine.foreground_names(id), &kept.settings.agents).map(|agent| agent.name.clone());
+        let inside = Inside { process: process.clone(), first, last: Instant::now(), found: found.clone() };
+        kept.inside.insert(id.to_owned(), inside);
         found
     }
 
@@ -2015,8 +2030,7 @@ impl Restore {
                 )),
             };
         }
-        let Some(command) = &pane.command else { return nothing };
-        if let Some(entry) = settings.programs.iter().find(|entry| *entry == command) {
+        if let Some(entry) = settings.programs.iter().find(|entry| Some(*entry) == pane.command.as_ref()) {
             // The planted `entry-respaced` squeezes the entry's blanks.
             return starts(if fault("entry-respaced") {
                 entry.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -2024,6 +2038,18 @@ impl Restore {
                 entry.clone()
             });
         }
+        // Nothing says which part of a longer line to type again, so it says why the agent is not there. The planted
+        // `longer-command-unsaid` says nothing, and `longer-command-started` types the agent's Resume command.
+        if let Some(name) = pane.agent_behind.as_ref().filter(|_| allowed(true) && !fault("longer-command-unsaid")) {
+            let agent = settings.agents.iter().find(|agent| agent.name == *name);
+            if let Some(resume) = agent.and_then(|agent| agent.resume_command.as_ref())
+                && fault("longer-command-started")
+            {
+                return starts(resume.clone());
+            }
+            return says(format!("Not started here: {name} was started as part of a longer command."));
+        }
+        let Some(command) = &pane.command else { return nothing };
         // The program alone, never its arguments: they may hold a task or a secret.
         match program(command) {
             Some(name) if pane.agent_inside && allowed(true) && names_a_program(command) => {
@@ -2063,6 +2089,9 @@ impl Restore {
                 }
                 if ran.agent_inside {
                     pane["agent_inside"] = json!(true);
+                }
+                if let Some(name) = ran.agent_behind {
+                    pane["agent_behind"] = json!(name);
                 }
                 if fault("token-saved") {
                     pane["token"] = json!(engine.planted_token(&id));
@@ -2544,9 +2573,50 @@ mod tests {
     #[test]
     fn only_a_line_that_is_one_program_is_named() {
         assert!(names_a_program("wrap --private x"));
-        for line in ["cd x && tool", "env A=1 tool", "A=1 tool", "sudo tool", "(tool)", "a | tool", ""] {
+        assert!(names_a_program(" ./run.sh x\n"));
+        let longer = [
+            "cd x && tool", "env A=1 tool", "A=1 tool", "sudo tool", "(tool)", "a | tool", "", "a\ntool", "sh run.sh",
+            "/bin/bash -c tool", "for i in 1 2; do tool; done", "while true; do tool; done",
+        ];
+        for line in longer {
             assert!(!names_a_program(line), "{line}");
         }
+    }
+
+    #[test]
+    fn an_agent_behind_a_longer_command_is_named_and_not_started() {
+        let restore = in_folder("behind");
+        let read = |pane: Value| {
+            let mut pane = pane;
+            pane["cwd"] = json!("/");
+            pane["rows"] = json!(24);
+            pane["cols"] = json!(80);
+            let state = json!({"version": 2, "saved_at": 1, "active": 0,
+                "groups": [{"layout": {"Leaf": "t1"}, "focus": "t1", "name": null}], "terminals": {"t1": pane}});
+            parse_state(&serde_json::to_vec(&state).unwrap()).unwrap().panes["t1"].clone()
+        };
+        let mut settings = Settings::of(&Config::default());
+        settings.which_agents = RestoreAgents::Typed;
+        settings.agents = vec![AgentTool { name: "Tool One".into(), resume_command: Some("tool -c".into()), ..tool("tool") }];
+        settings.programs = vec!["cd y && tool".into()];
+        let line = "Not started here: Tool One was started as part of a longer command.";
+        let behind = |command: &str| {
+            read(json!({"command": command, "agent_inside": true, "agent_behind": "Tool One"}))
+        };
+        assert_eq!(restore.start_for(&behind("cd x && tool"), &settings, "bash"), Again::says(line.into()));
+        // The state file has no command that holds several lines, or one seen before the stored secrets were known.
+        let held = read(json!({"agent_inside": true, "agent_behind": "Tool One"}));
+        assert_eq!(restore.start_for(&held, &settings, "bash"), Again::says(line.into()));
+        // A line on the list is typed again whole.
+        assert_eq!(restore.start_for(&behind("cd y && tool"), &settings, "bash"), Again::starts("cd y && tool".into()));
+        // A state file of 2.7 does not name the agent.
+        let older = read(json!({"command": "cd x && tool", "agent_inside": true}));
+        assert_eq!(restore.start_for(&older, &settings, "bash"), Again::default());
+        for which in [RestoreAgents::Off, RestoreAgents::Boltty] {
+            settings.which_agents = which;
+            assert_eq!(restore.start_for(&behind("cd x && tool"), &settings, "bash"), Again::default());
+        }
+        fs::remove_dir_all(restore.socket.parent().unwrap()).unwrap();
     }
 
     #[test]

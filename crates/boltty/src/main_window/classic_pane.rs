@@ -191,5 +191,8 @@ impl MainWindow {
                 pane.configure(&text, blink, input.as_ref(), cx)
             });
         }
+        if !on {
+            self.read_saved_recall(super::saved_recall::Why::Focus, cx);
+        }
     }
 }

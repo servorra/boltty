@@ -119,6 +119,12 @@ pub struct SessionSettings {
     pub max_terminals: usize,
     /// History lines a new terminal keeps, up to [`SCROLLBACK_CAP`].
     pub scrollback_lines: usize,
+    /// How much of the user's own shell's output a pane keeps, raw and masked each, in MiB, within
+    /// [`SHELL_OUTPUT_MIB`](super::kept_output::SHELL_OUTPUT_MIB).
+    pub shell_output_mib: usize,
+    /// How much output a pane keeps of its finished commands, raw and masked together, in MiB: 0 for no limit, or
+    /// within [`FINISHED_OUTPUT_MIB`](super::kept_output::FINISHED_OUTPUT_MIB).
+    pub finished_output_mib: usize,
     /// Whether "Detach other clients" may detach anyone (`detached_window = "cover"`); false for `"never"`.
     pub detach_others: bool,
     /// What a command typed in a pane may do, as the file says; the server applies a loosening only with the
@@ -140,6 +146,8 @@ impl Default for SessionSettings {
             shared_pane_size: SharedPaneSize::default(),
             max_terminals: 128,
             scrollback_lines: 10_000,
+            shell_output_mib: 1,
+            finished_output_mib: 64,
             detach_others: true,
             pane_commands: PaneCommands::default(),
             forward_clipboard: false,
@@ -345,7 +353,7 @@ const TAKEN: &str = "Another session has that name";
 impl Engine {
     /// Takes the sessions' settings from the config file (at start and after each change of the file).
     pub fn configure_sessions(&self, settings: SessionSettings) {
-        let changed = {
+        let (changed, in_force) = {
             let mut s = self.0.0.lock().unwrap();
             let changed = s.settings != settings;
             // The planted `extended-keys-live`: a change reaches the open terminals, which must keep theirs.
@@ -357,8 +365,9 @@ impl Engine {
             s.settings = settings;
             Self::pane_commands_from_file(&mut s, settings.pane_commands);
             Self::forward_clipboard_from_file(&mut s, settings.forward_clipboard);
-            changed
+            (changed, Self::sessions_settings(&s))
         };
+        self.configure_kept(&in_force);
         if changed {
             self.apply_sizes();
             self.0.1.workspace_signal.notify();

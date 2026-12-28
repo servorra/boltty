@@ -195,6 +195,12 @@ CHECKS = {
     "TR5": "forged-prompt",
 }
 
+# fault -> the checks it must fail, as the header says (gate-final.sh reads this map).
+FAULTS = {
+    "tab-uses-reported-folder": ("TR1", "TR2", "TR4", "TR5"),
+    "tab-uses-titled-shell": ("TR3", "TR4", "TR5"),
+}
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="The real shell gate.")
@@ -203,6 +209,8 @@ def main() -> int:
     parser.add_argument("--only", default="")
     parser.add_argument("--show", action="store_true", help="print every call that names the planted folder")
     args = parser.parse_args()
+    if unknown := {name.strip() for name in args.only.split(",") if name.strip()} - set(CHECKS):
+        parser.error(f"unknown checks: {', '.join(sorted(unknown))}")
     if not shutil.which("strace"):
         print(f"{GATE}: FAIL strace is not installed", flush=True)
         return 1

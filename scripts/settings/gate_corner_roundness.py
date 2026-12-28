@@ -78,6 +78,12 @@ Checks (each prints "PASS Kn name" or "FAIL Kn name: why"):
                    at Square (pixels of the ring's outer corner).
   K11 switches     at each step the switch and the slider record half their height, and the switch's track measures
                    as a pill.
+  K12 side-live    side tabs in two tabs, one of them with two panes, first with the tree's lines, then as cards: the
+                   file is edited to square, round and default while nothing else happens (no key, click, pointer move,
+                   focus change or output). Each time, within 2 s and still 1.5 s later, the tab rows, side-tree-head,
+                   session-icon, pane-icon and side-card have the step's radius, and the side tabs' picture has changed
+                   and is, pixel for pixel, the one they show after the window has lost the focus and got it back, which
+                   draws every row anew. The pointer stays outside the window.
 
 Planted faults (a boltty built with the control-faults feature; the run ends with "fault run: failed checks
 [...]"; the check named must be among them):
@@ -99,6 +105,7 @@ Planted faults (a boltty built with the control-faults feature; the run ends wit
   corner-logical-rounding         K9    rounded to whole logical, not device, pixels
   corner-ring-round               K10   the ring keeps its own width as radius at Square
   corner-pill-scaled              K11   switches and sliders follow the step
+  corner-step-unseen              K12   the side tabs are not told of a new step
 """
 
 import contextlib
@@ -1193,6 +1200,74 @@ def k11(run):
 # ---------------------------------------------------------------- K4: Default is what it was
 
 
+# The surfaces the side tabs must draw, by the style of their lines.
+SIDE_SURFACES = {"graph": ("side-tree-head", "session-icon", "pane-icon"), "cards": ("side-card",)}
+QUIET = 1.5
+
+
+def side_problems(win, step, names):
+    """What of the side tabs, as last written to the record, does not have the step's radius or is not drawn."""
+    latest, rows = {}, []
+    for line in win.records():
+        if line.get("record") == "surface" and line.get("name") in names:
+            latest[line["name"], line.get("index", 0)] = line
+        elif line.get("record") == "screen" and line.get("screen") == "main-window":
+            rows = [c for c in line.get("controls", []) if c.get("group") == "side-tabs" and c.get("kind") == "list-row"]
+    drawn = [line for line in latest.values() if (line.get("box") or [0, 0, 0, 0])[2] > 0]
+    missing = [name for name in names if not any(line["name"] == name for line in drawn)]
+    wrong = [f"no {name} drawn" for name in missing] + ([] if len(rows) >= 2 else [f"{len(rows)} tab rows"])
+    return wrong + radius_problems([*drawn, {"record": "screen", "controls": rows}], step)
+
+
+def side_picture(win, name):
+    box = need(landmark(win, "side-tabs-list"), "no landmark side-tabs-list")["box"]
+    return np.asarray(crop(win.shot(name), box)).copy()
+
+
+def pointer_outside(win):
+    """The pointer on the screen beside the window: entering or leaving it would draw the side tabs anew."""
+    win.x("mousemove", "--sync", str(win.pw + 50), str(win.ph + 50))
+    time.sleep(QUIET)
+
+
+def focus_again(win):
+    """The window loses the focus and gets it back: every row of the side tabs is drawn anew."""
+    win.unfocus()
+    time.sleep(0.5)
+    win.focus_window()
+    time.sleep(QUIET)
+
+
+def k12(run):
+    wrong = []
+    for style, names in SIDE_SURFACES.items():
+        config = {"tab_style": "vertical", "tab_groups": "project", "side_tab_lines": style, "change_counts": False}
+        with window(run, config) as win:
+            win.key("ctrl+shift+d")
+            need(wait(lambda: len(landmarks(win, "pane")) >= 2, 10), "no split")
+            time.sleep(1.0)
+            win.open_tab()
+            pointer_outside(win)
+            wrong += [f"{style}, at the start: {what}" for what in side_problems(win, "default", names)[:3]]
+            before = side_picture(win, "side-start")
+            for step in ("square", "round", "default"):
+                edit_config(win, lambda values, step=step: values.update({KEY: step}))
+                wait(lambda step=step, names=names: not side_problems(win, step, names), LIVE)
+                for when in ("2 s after the edit", "1.5 s later"):
+                    found = side_problems(win, step, names)
+                    wrong += [f"{style}, {step}, {when}: {what}" for what in found[:4]]
+                    time.sleep(QUIET)
+                alone = side_picture(win, f"side-{step}")
+                focus_again(win)
+                anew = side_picture(win, f"side-{step}-anew")
+                if alone.shape != anew.shape or not np.array_equal(alone, anew):
+                    wrong.append(f"{style}, {step}: the picture changes once the window has got the focus back")
+                if anew.shape == before.shape and np.array_equal(anew, before):
+                    wrong.append(f"{style}, {step}: the side tabs look as at the step before, so nothing was measured")
+                before = anew
+    return wrong
+
+
 def masked(win, image):
     image = image.copy()
     for name in ("status-line", "block-card-duration"):
@@ -1364,7 +1439,7 @@ def k5(run):
 CHECKS = {
     "K1": ("row", k1), "K2": ("table", k2), "K3": ("pixels", k3), "K4": ("default", k4), "K5": ("stays", k5),
     "K6": ("live", k6), "K7": ("reset", k7), "K8": ("unknown", k8), "K9": ("device-px", k9),
-    "K10": ("ring", k10), "K11": ("switches", k11),
+    "K10": ("ring", k10), "K11": ("switches", k11), "K12": ("side-live", k12),
 }
 
 

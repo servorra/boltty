@@ -69,14 +69,13 @@ The checks:
                 typed, Enter: the tab that held the field (by pane) is named "abcd" and no other is named. Rename
                 opened on tab 1, "ab" typed, tab 1 closed through the API: within 2 s the field is gone, "cd" typed
                 reaches no field and names no tab (no row named), and the input of the tab now active is unchanged.
-                Skipped unless named in --only: the field lives in the renaming layer, which is not on main yet.
   FK16 hidden   fields tied to tab 0's pane, one window, each opened in tab 0, A typed, then D7 (tab 1 made active),
                 B typed: tab 1's input reads B and the field is not shown while tab 1 is active; with tab 0 shown
                 again its pane text is unchanged and: the compose box's draft is A (FK6's field) or "" (FK7's); the
                 history panel and the find bar are not open; the editor's buffer is A, its find's and Go to line's
                 buffer "start", and the file on disk is still "start\n"
 
-Prints one "PASS FKn name" or "FAIL FKn name: why" line per check (a skipped one "SKIP FKn name: why"), then
+Prints one "PASS FKn name" or "FAIL FKn name: why" line per check, then
 "gate-field-keyboard: PASS" (exit 0) or FAIL (exit 1). Planted faults (BOLTTY_CONTROL_FAULT); each must fail the
 checks named and no other:
   field-keyboard-to-pane       an outside change gives the active pane the keyboard whatever holds it   FK2-FK7
@@ -125,7 +124,6 @@ SETTLE = 1.5
 AFTER = 0.8
 NOTES = "start\n"
 SETTING = "lsp_idle_stop_s"
-SKIPPED = {"FK15": "the tab rename field is in the renaming layer, not on main yet"}
 
 
 # ---------------------------------------------------------------- the window
@@ -993,9 +991,6 @@ def main() -> int:
     suite = Suite(app, arguments.fault, arguments.keep, "fk")
     for number in wanted:
         name, check = CHECKS[number]
-        if number in SKIPPED and not arguments.only:
-            print(f"SKIP {number} {name}: {SKIPPED[number]}", flush=True)
-            continue
         suite.run(number, name, check)
     return suite.finish(GATE)
 

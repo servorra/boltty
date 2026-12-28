@@ -71,6 +71,10 @@ impl Safety {
     /// switch; an event of a tab that is gone gets one that is off, as a closed tab's events are to agents.
     pub(crate) fn restore(r: &mut Reader<'_>, allowed: &dyn Fn(&str) -> Option<Arc<AtomicBool>>) -> Result<Safety> {
         let mut safety = Safety::new();
+        // The planted fault `kept-limits-default-on-update` limits the output before the settings are read.
+        if !crate::faults::planted("kept-limits-default-on-update") {
+            safety.kept = super::kept_output::Limits::before_settings();
+        }
         safety.restore_into(r, allowed)?;
         Ok(safety)
     }

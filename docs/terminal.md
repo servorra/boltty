@@ -242,10 +242,17 @@ With AI features off there is no switch, no Agent mode, no Ask and no help panel
   Ctrl+Shift+Z to undo and redo, Shift+Enter for another line (up to 8 show; more scroll).
 - bash colours come from tree-sitter-bash's own highlight query, in the theme's terminal colours:
   commands blue, strings green, variables cyan, flags violet, comments in the muted colour.
-- Grey ghost text offers the newest command from history that starts with what you wrote; Right or
-  End at the end of the line takes it, Enter never does. History here is this window's commands and the
-  commands its panes ran, not the saved [history](history.md), which Ctrl+R searches.
-- Up recalls older commands that start with what you wrote before the first Up; Down goes back.
+- Up recalls older commands that start with what you wrote before the first Up; Down goes back. This pane's own
+  commands come first, then those of the window's other panes and the saved [history](history.md) together, newest
+  first, each command once.
+- Grey ghost text offers the first of these that starts with what you wrote; Right or End at the end of the line
+  takes it, Enter never does.
+- From the saved history come the newest 5,000 different commands you ran, in any folder and on any of this machine's
+  session servers. Commands that held a secret and commands agents ran are left out, as in the history panel. A
+  line with a secret that you typed in this window comes back as you typed it while the window is open; it is never saved
+  that way. A command deleted in the panel is no longer offered. With `"history": false` only this window's commands
+  are. In a window for another machine the saved commands are that machine's, never this computer's; when they cannot be
+  had, only the window's own are offered.
 - Tab completes the word at the caret. After the command word it asks the pane's own shell, as its
   prompt would: fish's `complete` rules, or bash's programmable completion (bash-completion, when the
   system's bashrc or your ~/.bashrc loads it), in a separate shell started for the question, so the
@@ -776,8 +783,9 @@ What comes back, with **Restore layout** on (Settings > Sessions, group **After 
   agent shown in Blocks comes back as a shell showing the conversation's text; start it again yourself.
   - The line you typed says which agent it was: its first word is the first word of the agent's command. A script or
     alias that starts an agent is a program of its own, and the pane says `Not started here: NAME is not in Settings >
-    Agents.` Add it there with a resume command of its own. An agent started behind `cd x &&`, `env` or `sudo`, over
-    ssh, or inside tmux is not found.
+    Agents.` Add it there with a resume command of its own. An agent started as part of a longer command (`cd x &&
+    claude`, a loop, `env`, `sudo`, `bash run.sh`) is not started, and the pane says `Not started here: Claude Code was
+    started as part of a longer command.` One that runs over ssh or inside tmux is not found, and the pane says nothing.
   - **Bring back coding agents** in Settings > Sessions (`restore_agents`) narrows this: Only those started from Boltty,
     or Off. With AI features off none comes back.
   - A second command, **Resume this pane's conversation** (`resume_conversation_command` in the agent's entry, for example `claude --resume

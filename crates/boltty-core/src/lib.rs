@@ -24,6 +24,7 @@ pub use engine::{CoreError, Engine, PANE_OPS, set_request_client, set_request_co
 pub use engine::handover::Handover;
 pub use engine::history_memory::HistoryMemory;
 pub use engine::restore_support::{self, PaneFacts};
+pub use engine::kept_output::{FINISHED_OUTPUT_MIB, SHELL_OUTPUT_MIB};
 pub use engine::sessions::{
     MAX_TERMINALS_CAP, MAX_TERMINALS_FLOOR, PaneCommands, SCROLLBACK_CAP, SessionList, SessionNames, SessionSettings,
     SharedPaneSize,

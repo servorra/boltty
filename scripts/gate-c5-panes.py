@@ -20,7 +20,7 @@ Interface fixed by this gate.
   Settings > General has a row labelled "New windows open with" with the segments "One pane" | "Two panes"; a click
   on one saves it at once (One pane may also remove the element, being the default). The row says that it applies
   later (its text holds "Applies" and "window" besides the label). The open window keeps its panes; the next new
-  window follows the setting. A restored session layout (restore_layout true and a saved layout.json, a fresh
+  window follows the setting. A restored session layout (restore_layout true and a saved state, a fresh
   server) wins over the setting.
 
 Pane count, two independent ways: the owner API (v3 workspace_get: the leaves of the active group's layout; v1
@@ -34,7 +34,9 @@ Marc's R1 2026-11-14: 8 px gap between panes, 14 px padding inside each pane. [S
 "config.xml line N: ...". [V] xterm: ESC[?1049h alternate screen, ESC[r;cH cursor position, ESC[48;2;r;g;bm truecolour
 background. [Y30] Marc 2026-11-25: a new window opens with one pane unless the config says two.
 
-Expected results, fixed before the work (window 1400 x 900, scale 1, default theme, terminal background PANE_BG):
+Expected results, fixed before the work (window 1400 x 900, scale 1, theme dark: the divider's colour tells two flush
+panes apart, and what a desktop without a preference means is scripts/settings/gate_system_theme.py's; terminal
+background PANE_BG):
   P1 <new_window_panes>2</new_window_panes> [M]: 2 panes by the owner API (2 leaves, 2 terminals) and 2 pane
      regions in the pixels, one above the other (the same x range +-1); between them a gap of 8 rows [R1] (+-1).
      Their union (the top pane's top to the bottom pane's bottom) is the pane area AREA.
@@ -55,8 +57,8 @@ Expected results, fixed before the work (window 1400 x 900, scale 1, default the
      default, 1 pane (API and pixels); Settings shows "line 3" [S] and the word "panes" (the key's name); 3 s later the file is byte for byte
      the same.
   R1 restore [M]: a window with <new_window_panes>2</new_window_panes> and restore_layout true opens 2 panes; Ctrl+Shift+D (split right)
-     makes 3; once its layout.json lists 3 terminals the window and its server are closed. A new window with
-     <new_window_panes>1</new_window_panes>, restore_layout true and that layout.json in its config folder opens
+     makes 3; once its server's saved state lists 3 terminals the window and its server are closed. A new window with
+     <new_window_panes>1</new_window_panes>, restore_layout true and that saved state opens
      the saved 3 panes (API and pixels), not 1.
 
 On boltty (BOLTTY_BIN, G2): P1, I1, P2, I2, E1's pane count and R1 run; S1, I3, S2 and E1's Settings text
@@ -68,7 +70,7 @@ the sum the Q2 gate checks), then 0 .. one cell left over. A pane region here in
 (rulebook border_width 1), so every distance from it is one more.
 Planted faults (the check that must catch each): twokey (P2: the window's config holds new_window_panes 2), noclick
 (S1: the "One" segment is not clicked), badvalue (E1: line 3 holds the valid value 2, so 2 panes open), norestore (R1:
-the layout.json is not copied, so the window opens 1 pane), idle (I1: a shell loop prints a line every 0.4 s).
+the saved state is not copied, so the window opens 1 pane), idle (I1: a shell loop prints a line every 0.4 s).
 """
 import importlib.util, json, os, re, shutil, subprocess, sys, tempfile, time
 import xml.etree.ElementTree as ET
@@ -98,7 +100,7 @@ PANE_BG = '#1b2a3a'
 TERM = {'background': PANE_BG, 'foreground': '#d9c8a9', 'cursor': '#f2a541',
         'ansi': ['#2e1f4d', '#c23b3b', '#3bb273', '#d9a21b', '#3b6fd9', '#b03bd9', '#2bb3b3', '#c8b88a',
                  '#5a4a7a', '#ff6b6b', '#6bff9e', '#ffd76b', '#6b9eff', '#e06bff', '#6bfff0', '#fff3c4']}
-BASE = dict(animations=False, cursor_blink='off', terminal_colors=TERM)
+BASE = dict(theme='dark', animations=False, cursor_blink='off', terminal_colors=TERM)
 GAP, PAD = 8, 14
 INPUT_H = 1 + 8 + 32 + 7 + 10  # command input without its text line (command_bar.rs height)
 EDGE = 0  # today's pane region has no edge of its own
@@ -111,7 +113,7 @@ if GPUI:
     INPUT_H = 1 + 8 + _tokens['heights']['h_chip']['px'] + 8 + PAD
     EDGE = 0
     # The divider between flush panes: the theme's border over the window's frame (the card moved toward the
-    # foreground), the default Graphite dark theme's values from the token table.
+    # foreground), Graphite dark's values from the token table.
     _dark = _tokens['themes']['graphite-dark']
     _hex = lambda h: tuple(int(h[i:i + 2], 16) for i in (1, 3, 5))
     _mix = lambda a, b, t: tuple(x + (y - x) * t for x, y in zip(a, b))
@@ -160,7 +162,7 @@ def _start(self, cfg, extra_env):
     env.update(HOME=str(self.home), XDG_CONFIG_HOME=str(self.w / 'config'), XDG_DATA_HOME=str(self.w / 'data'),
                XDG_STATE_HOME=str(self.w / 'state'), XDG_RUNTIME_DIR=str(self.w / 'runtime'), SHELL='/bin/sh',
                PATH=f'{b}:{os.environ.get("PATH", "/usr/bin:/bin")}', ENV='',
-               TZ='UTC', GSETTINGS_BACKEND='memory', WINIT_UNIX_BACKEND='x11', WINIT_X11_SCALE_FACTOR='1',
+               TZ='UTC', GSETTINGS_BACKEND='memory', WINIT_UNIX_BACKEND='x11', WINIT_X11_SCALE_FACTOR='1', GPUI_X11_SCALE_FACTOR='1',
                LP_NUM_THREADS=os.environ.get('LP_NUM_THREADS', '8'), BOLTTY_FRAME_TRACE=str(self.w / 'frames.csv'))
     render_env(env)
     self.config = self.w / 'config.xml'
@@ -430,30 +432,35 @@ def bad_story():
         win.close()
 
 
+def restore_folder(work):
+    """Where the session server of the window in `work` keeps what a restart brings back: under the state folder, in a
+    folder named by the FNV-1a 64 of its socket's path (docs/config.md)."""
+    value = 0xCBF29CE484222325
+    for byte in str(work / 'window.sock').encode():
+        value = ((value ^ byte) * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
+    return work / 'state/boltty/restore' / f'{value:016x}'
+
+
 def restore_story():
-    win = start('r1', dict(BASE, new_window_panes=2), 'R1 a window that saves its layout')
-    saved = win.w / 'config/boltty/layout.json'
+    win = start('r1', dict(BASE, new_window_panes=2, restore_layout=True), 'R1 a window that saves its layout')
+    saved = restore_folder(win.w)
 
     def three():
         try:
-            return len(json.loads(saved.read_text())['terminals']) == 3
+            return len(json.loads((saved / 'state.json').read_text())['terminals']) == 3
         except (OSError, ValueError, KeyError):
             return False
     try:
         panes_are(win, 2, 'R1 first window', 'r1a')
         win.key('ctrl+shift+d')
         panes_are(win, 3, 'R1 Ctrl+Shift+D splits to 3 panes', 'r1b')
-        until(three, 'R1 layout.json lists 3 terminals', 6)
+        until(three, 'R1 the saved state lists 3 terminals', 20)
     finally:
         win.close()
 
     def prepare(w):
         if FAULT != 'norestore':
-            d = w / 'config/boltty'
-            d.mkdir(parents=True, exist_ok=True)
-            d.chmod(0o700)
-            shutil.copyfile(saved, d / 'layout.json')
-            (d / 'layout.json').chmod(0o600)
+            shutil.copytree(saved, restore_folder(w))
     win = start('r2', dict(BASE, new_window_panes=1, restore_layout=True), 'R1 a window restoring that layout',
                 prepare)
     try:

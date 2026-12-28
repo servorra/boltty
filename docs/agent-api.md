@@ -105,7 +105,16 @@ run takes explicit nonempty argv and an existing absolute cwd, without implicit
 shell interpolation, and optional `logo_first` (boolean, draw Boltty's logo before the shell) and `appearance`
 (`"dark"` or `"light"`, sets `BOLTTY_APPEARANCE`). wait allows 0–30,000 ms and reports drained completion.
 get_output uses raw byte offset, limit 1–65,536 and utf8/base64 encoding; retained
-output is bounded to 8 MiB per command, with output_evicted on stale offsets.
+output is bounded to the newest 8 MiB per command, or `shell_output_mib` (1 MiB by default, 1,048,576 bytes) for the
+user's own shell in a pane, with output_evicted on stale offsets: its message names the earliest available one, and every
+reply has it as `retained_start`. While the system keyring has not answered yet a shell keeps 8 MiB too.
+A pane keeps `finished_output_mib` (64 MiB by default, 0 for no limit) of the output of its finished commands, the output
+as printed and its masked copy counted together. When a command ends, the oldest finished ones let go of their output
+until the rest fits; the running one does not count. `wait`, `get_exit_code` and `total_bytes` answer for them as before,
+and get_output says output_evicted: `the output of command c12 is no longer kept: a pane keeps 64 MiB of its finished
+commands`. Attaching such a command to a question or a prompt gives the same error. Output that still waits for the system
+keyring stays until it is masked. A change of either setting reaches the open panes at once. A pane takes 1,024 commands;
+the next `run` is `resource_limit`. Runs of `boltty-cli run` have neither limit: each of a session's last 16 keeps 8 MiB.
 list_blocks accepts optional command_id/after and up to 64 OSC 133 blocks.
 Block `command` is captured between OSC 133 B and C from the same masked logical
 screen context as the screen API, including wrapped rows. It is null when capture
@@ -122,7 +131,8 @@ new A/B markers establish new ones. Terminals without OSC 133 have no cards.
 Owner v3 changed `snapshot` replies include `block_anchors: {viewport_line, blocks}`:
 up to 64 visible-command-row block summaries, without output, captured atomically
 with the grid. Summaries carry block_id, command, the three anchors, complete,
-exit_code and duration_ms. Unchanged replies reuse that generation's metadata.
+exit_code, duration_ms, started_unix_ms, cwd, `masked` (the command held a secret and shows stars) and `actor` (`you`,
+an agent's name, or null while the server does not know yet). Unchanged replies reuse that generation's metadata.
 Cards subtract viewport_line from command_line/end_line; they never match text.
 Owner v3 `workspace_get` groups carry `name`: the name the user gave the window tab, or null while the tab goes by
 its automatic title (its pane's OSC 0/2 title, else its folder's name). Owner v3 `tab_rename` `{tab_id, name}` names the
@@ -181,7 +191,7 @@ window that held it, until it claims another group, gets an empty view from `wor
 and its `workspace_set` is refused with the same `not_found`. Its connections stay open. The window groups'
 operations are below.
 
-Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner","handover"],"state_format":10,"image":"1234:1","build":{"version":"2.7.2","executable":"64768:1234567"},"row_delta":true,"rows_formats":["runs"],"pane_changes":true,"pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true,"logo_first":true,"server_stop":true,"client_view":true,"oldest_window":"2.1.0","instance":"main","profile":"full","post_ai":false,"window_groups":true}}`
+Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner","handover"],"state_format":10,"image":"1234:1","build":{"version":"2.8.0","executable":"64768:1234567"},"row_delta":true,"rows_formats":["runs"],"pane_changes":true,"pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true,"logo_first":true,"server_stop":true,"client_view":true,"oldest_window":"2.1.0","instance":"main","profile":"full","post_ai":false,"window_groups":true}}`
 Request: `{"v":3,"id":"1","op":"auth","token":"invalid"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication denied"}}`
 Request: `{"v":3,"id":"1","op":"look_state"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 

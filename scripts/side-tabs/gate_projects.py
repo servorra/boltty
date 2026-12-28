@@ -271,14 +271,26 @@ def window(groups, step):
             shutil.rmtree(work, ignore_errors=True)
 
 
+def back_at_prompt(win, pane, command):
+    """Whether `command` has ended in `pane`, the active tab's, and the window shows its prompt again."""
+    blocks = win.owner.call(1, "list_blocks", tab_id=pane, after=None, limit=64).get("blocks", [])
+    ended = any((b.get("command") or "").strip() == command and b.get("exit_code") == 0 for b in blocks)
+    line = win.landmark_lines("command-input").get(0) or {}
+    return ended and line.get("takes_keys") is True and line.get("aside") is None
+
+
 def open_tabs(win, folders):
-    """Opens one tab per folder (relative to ~/HIH) after tab 0, each cd'd there; returns their indexes."""
+    """Opens one tab per folder (relative to ~/HIH) after tab 0, each cd'd there; returns their indexes. Each tab's
+    prompt is back before the next tab opens: a command that ends in a tab out of sight makes that tab need you."""
     indexes = []
     for folder in folders:
         index = win.new_tab()
         win.send(index, f"cd ~/HIH/{folder}\n")
         pane = win.pane_of(index)
         until(lambda p=pane, f=folder: win.cwd(p).endswith("/HIH/" + f), f"tab {index} in {folder}", 10)
+        until(lambda p=pane, f=folder: back_at_prompt(win, p, f"cd ~/HIH/{f}"), f"tab {index}'s prompt after cd", 10)
+        # Long enough for the window to have told the server that it showed the prompt.
+        time.sleep(0.4)
         indexes.append(index)
     return indexes
 

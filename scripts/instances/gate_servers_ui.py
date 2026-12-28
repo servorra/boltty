@@ -419,7 +419,12 @@ def check_sv4(suite: InstanceSuite, expect: Expect) -> None:
         expect.equal("saved profile", saved.get("profile"), "full")
 
         # Out-of-range Terminals at most: 7 and 257 show inline error and leave config.xml at 96.
+        # The page has scrolled since the field was found, so it is looked up again before each click.
         for bad_num in ("7", "257"):
+            max_field = need(
+                win.scroll_settings_to_control("Terminals at most", group="instance:agents:max_terminals", kind="field"),
+                "Terminals at most field missing after the page scrolled",
+            )
             win.click_control(max_field)
             _select_all_and_type(win, bad_num)
             win.key("Return")

@@ -69,7 +69,29 @@ for _part in ("agent-view", "sessions"):
 import field_kit as kit  # it puts the other sibling gates' folders on the path
 from pane_gate_kit import Expect, PaneWindow, Program, Suite, need, take_lock, wait
 
-FAULTS = ("card-lets-mouse-through",)
+# fault -> the checks it must fail, as the header says (gate-final.sh reads this map).
+FAULTS = {
+    "card-lets-mouse-through": (
+        "CM-open-file",
+        "CM-palette",
+        "CM-find",
+        "CM-switcher",
+        "CM-hover",
+        "CM-completion",
+        "CM-history",
+        "CM-worktree",
+        "CM-agent-picker",
+        "CM-host-picker",
+        "CM-app-menu",
+        "CM-context-menu",
+        "CM-tab-menu",
+        "CM-grant-chip",
+        "CM-remote-dialog",
+        "CM-goto",
+        "CM-outline",
+        "CM-editor-find",
+    ),
+}
 
 MOUSE_PROGRAM = """#!/usr/bin/python3
 import os, sys, termios, tty

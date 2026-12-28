@@ -1568,6 +1568,9 @@ def load_runs(app: Path) -> None:
 
 
 def main() -> int:
+    if unknown := [number for number in (arg("--only") or "").split(",") if number and number not in NAMES]:
+        print(f"no such check: {', '.join(unknown)}; the checks are {', '.join(NAMES)}", file=sys.stderr)
+        return 2
     if FAULT and FAULT not in FAULTS:
         print(f"unknown fault {FAULT!r}; known: {', '.join(FAULTS)}", file=sys.stderr)
         return 2

@@ -255,7 +255,7 @@ def standards():
             "clippy",
             "-q",
             "-j",
-            "8",
+            "4",
             "-p",
             "boltty",
             "--all-targets",

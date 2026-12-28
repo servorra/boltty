@@ -237,6 +237,13 @@ def check_t3(work: Path, bins: Bins, ns: argparse.Namespace) -> None:
 
 CHECKS = [("T1", "send", check_t1), ("T2", "attached", check_t2), ("T3", "window", check_t3)]
 
+# fault -> the checks it must fail, as the header says (gate-final.sh reads this map).
+FAULTS = {
+    "input-refused-in-update": ("T1", "T2", "T3"),
+    "input-answer-cut": ("T1", "T2", "T3"),
+    "input-door-stays-shut": ("T1", "T2", "T3"),
+}
+
 
 def main() -> int:
     ns = kit.make_arg_parser("Gate for keys typed while the session server is replaced").parse_args()

@@ -254,7 +254,7 @@ class Win(q1.Win):
         mark_logo_shown(str(self.w / 'state'))
         env.update(HOME=str(self.home), XDG_CONFIG_HOME=str(self.w / 'config'), XDG_DATA_HOME=str(self.w / 'data'),
                    XDG_STATE_HOME=str(self.w / 'state'), XDG_RUNTIME_DIR=str(self.w / 'runtime'), SHELL=shell,
-                   TZ='UTC', GSETTINGS_BACKEND='memory', WINIT_UNIX_BACKEND='x11', WINIT_X11_SCALE_FACTOR='1',
+                   TZ='UTC', GSETTINGS_BACKEND='memory', WINIT_UNIX_BACKEND='x11', WINIT_X11_SCALE_FACTOR='1', GPUI_X11_SCALE_FACTOR='1',
                    LP_NUM_THREADS=os.environ.get('LP_NUM_THREADS', '8'), BOLTTY_FRAME_TRACE=str(self.w / 'frames.csv'), VTE_VERSION='8400',
                    PATH=str(self.home / 'bin') + ':' + os.environ.get('PATH', '/usr/bin:/bin'))
         render_env(env)
@@ -623,6 +623,8 @@ def chips_step(win):
           f'K1 in ~/bravo the input reads "bravo" and no branch (read {band_text(win)!r})', 3)
     expect(win, 'cd ~/alpha', 'cd ~/alpha', 'K1 cd ~/alpha')
     expect(win, 'git switch papaya', 'git switch papaya', 'K1 git switch papaya')
+    # The chips after the branch move with its name, so the switch is looked for once the name is there.
+    until(lambda: 'papaya' in band_text(win), 'K1 the branch chip reads "papaya" within 3 s', 3)
     words = band_words(win)
     acc = find_word(words, lambda t: t == 'access')
     require(acc, 'K2 the agent access chip')

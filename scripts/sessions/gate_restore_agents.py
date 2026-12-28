@@ -14,6 +14,9 @@ Checks (expected values fixed before the build). "Agent" is gate-agent, resumed 
        each resumed once, in its own folder
   R2   not an agent: its name as an argument, in a shell script or after `cd . &&`; a program whose name only starts
        with it: nothing starts
+  R2b  an agent started by a longer command (after `cd . &&`, in a loop, by `sh -c`, env or a script): the pane says
+       once that it was, by the agent's name, without the command's words, and starts nothing. Nothing is said without an
+       agent, with restore_agents or AI features off, or on a state file of 2.7, which does not hold the name
   R3   a wrapper that runs the agent: without an entry of its own nothing starts and the pane names the wrapper, never
        its arguments; with an entry, that entry's resume_command, once
   R4   restore_agents off: neither agent starts; boltty: only the one started from Boltty; typed: both
@@ -137,6 +140,7 @@ ANOTHER = "Not resumed: another pane here takes this folder's latest conversatio
 SAME = "Not resumed: this conversation came back in another pane."
 NO_COMMAND = f"{AGENT} was running here. It has no Resume command, so it was not started (Settings > Agents)."
 OTHER_SHELL = f"Not started here: {AGENT}'s conversation can be resumed only in bash, zsh or fish."
+COMPOSED = f"Not started here: {AGENT} was started as part of a longer command."
 WRAPPER = "Not started here: gate-wrap is not in Settings > Agents."
 # How long before a restart an agent was quit, for the checks that expect it to stay quit.
 QUIT_FOR = 9
@@ -376,6 +380,52 @@ def r2(suite: Suite, expect: Expect) -> None:
         h.pane("p4", "cd . && gate-agent first")
         mark = h.reboot_and_wait()
         expect.equal("started", h.starts(mark), [])
+
+
+def r2b(suite: Suite, expect: Expect) -> None:
+    lines = {
+        "and": "cd . && gate-agent private-task",
+        "loop": "for word in private-task; do gate-agent $word; done",
+        "words": "sh -c 'gate-agent private-task; true'",
+        "variable": "env GATE_WORD=1 gate-agent private-task",
+        "script": "bash ~/private-task.sh",
+        "no-agent": "cd . && gate-prog private-task",
+    }
+    with suite.server() as h:
+        (h.home / "private-task.sh").write_text("gate-agent private-task\ntrue\n", encoding="utf-8")
+        h.pane("c0", CANARY)
+        for folder, line in lines.items():
+            h.pane(folder, line)
+        mark = h.reboot_and_wait()
+        expect.equal("started", h.starts(mark), [])
+        for folder, pane in zip(lines, h.panes()[1:], strict=True):
+            said = h.says(pane)
+            after = said[said.find("Restored after restart") :]
+            expect.equal(f"{folder}: times the pane says it", after.count(COMPOSED), int(folder != "no-agent"))
+            expect.that("private-task" not in after, f"{folder}: the pane's line repeats the command's words")
+            h.live(pane)
+    for label, changed in (("off", {MODE: "off"}), ("AI features off", {"post_ai": True})):
+        with suite.server(settings(**changed)) as h:
+            h.pane("c0", CANARY)
+            h.pane("p1", lines["and"])
+            h.reboot_and_wait()
+            expect.that(COMPOSED not in h.says(h.panes()[1]), f"{label}: the pane speaks of the agent")
+    with suite.server() as h:
+        h.pane("c0", CANARY)
+        h.pane("p1", lines["and"])
+        h.settle()
+        h.kill()
+        # As 2.7 leaves it: that an agent ran inside is known, its name is not.
+        file = h.restore_folder / "state.json"
+        state = json.loads(file.read_text())
+        named = [pane.pop("agent_behind", None) for pane in state["terminals"].values()]
+        expect.equal("the names saved", [name for name in named if name], [AGENT])
+        file.write_text(json.dumps(state), encoding="utf-8")
+        mark = len(h.log())
+        h.start()
+        h.back(mark)
+        expect.equal("a 2.7 state: started", h.starts(mark), [])
+        expect.that(COMPOSED not in h.says(h.panes()[1]), "a 2.7 state: the pane speaks of the agent")
 
 
 def r3(suite: Suite, expect: Expect) -> None:
@@ -1284,6 +1334,7 @@ def r21(suite: Suite, expect: Expect) -> None:
 CHECKS: dict[str, tuple[str, Callable[[Suite, Expect], None]]] = {
     "R1": ("typed-agent-back", r1),
     "R2": ("not-an-agent", r2),
+    "R2b": ("agent-in-a-longer-command", r2b),
     "R3": ("wrapper-entry", r3),
     "R4": ("three-modes", r4),
     "R4b": ("ai-features-off", r4b),
@@ -1361,6 +1412,8 @@ FAULTS: dict[str, list[str]] = {
     ],
     "agent-by-any-word": ["R2"],
     "wrapper-as-agent": ["R2", "R3"],
+    "longer-command-unsaid": ["R2b"],
+    "longer-command-started": ["R2b", "R2"],
     "agent-mode-ignored": ["R4", "R17"],
     "agent-resumed-without-ai": ["R4b"],
     "resume-guessed": ["R5"],

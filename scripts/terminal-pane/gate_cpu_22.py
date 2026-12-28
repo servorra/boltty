@@ -1548,6 +1548,8 @@ def main() -> int:
     parser.add_argument("--release21", type=Path, help="folder with a 2.1.0 boltty-server (P5)")
     parser.parse_args(namespace=ARGS)
     ARGS.only = {name for name in ARGS.only.split(",") if name}
+    if unknown := ARGS.only - {*(f"P{number}" for number in range(1, 13)), "P6h", "P9s", "P9w"}:
+        parser.error(f"unknown checks: {', '.join(sorted(unknown))}")
     record = {name for name in ARGS.record.split(",") if name}
     if ARGS.fault and ARGS.fault not in FAULTS:
         parser.error(f"unknown fault {ARGS.fault}; known: {', '.join(FAULTS)}")

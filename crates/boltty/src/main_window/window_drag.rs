@@ -325,7 +325,7 @@ impl MainWindow {
                         .top(line.origin.y)
                         .w(line.size.width)
                         .h(line.size.height)
-                        .rounded(px(1.0))
+                        .rounded(px(crate::tokens::DROP_LINE_RADIUS))
                         .bg(paint(self.tools.lines.colours.route(), 1.0))
                         .child(record.landmark_with_fields(
                             DROP_LINE,

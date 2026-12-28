@@ -376,6 +376,7 @@ Commands, in list order. A key in the last column is the same command's shortcut
 | Switch to side tabs, or Switch to top tabs | none. The label follows the layout you have. The choice is saved |
 | Settings | `Ctrl+,` |
 | Accounts & models… | none. Left out when AI features are off. Also found by searching keys, api keys, sign in, chatgpt or providers |
+| Servers… | none. Also in the app menu. Opens Settings on its Servers page |
 | Compact the conversation | none. Left out when AI features are off or in a remote window. Also found by searching compact, summarise, summarize, context window, ask or help |
 | Search history | `Ctrl+R` |
 | New worktree tab | none. Left out in a remote window |
@@ -387,6 +388,7 @@ Commands, in list order. A key in the last column is the same command's shortcut
 | Rename tab | `Ctrl+Shift+R` |
 | Move tab up | `Ctrl+Shift+Page Up` |
 | Move tab down | `Ctrl+Shift+Page Down` |
+| New window | `Ctrl+Shift+N` |
 | Switch project | `Ctrl+Alt+P` |
 | Pane to the left | `Ctrl+Alt+Left` |
 | Pane to the right | `Ctrl+Alt+Right` |
@@ -406,19 +408,24 @@ Commands, in list order. A key in the last column is the same command's shortcut
 | Start an agent | `Ctrl+Shift+G`. Left out when AI features are off; greyed in a Classic pane |
 | Ask for a command | `Ctrl+Shift+K`. Left out when AI features are off; greyed in a Classic pane or remote window |
 | Help panel | `Ctrl+Shift+H`. Left out when AI features are off; greyed in a remote window |
-| Side shell | `Ctrl+Shift+S`. Does nothing at a shell prompt |
 | Open in its own window | none. Moves the help panel into a window of its own. Left out when AI features are off; greyed in a remote window |
+| Side shell | `Ctrl+Shift+S`. Does nothing at a shell prompt |
 | Pane agent access | `Ctrl+Shift+A`. Left out when AI features are off; greyed in a Classic pane |
 | Stop agents | `Ctrl+Shift+Escape`. Left out when AI features are off |
 | Resume agents | none. Left out when AI features are off |
 | Pane Classic mode | none. Switches Classic mode for the pane that had the keyboard |
 | Move project up | none. The shown tab's project. With top tabs, with grouping off, or while the filter has text, the status line says: Projects move in the side tabs, with grouping per project on. |
 | Move project down | none. The same, one place down |
-| Restart session server | none. Local windows only; also in the app menu. While the server has panes it asks first: Restart the session server? Keep it holds the keyboard, so Enter and Escape keep. The other button is Restart server. One pane says This ends 1 shell or agent. More say This ends N shells and agents. With no server it starts one at once |
+| Restart session server | none. Local windows only; also in the app menu. Hands the shells over to the installed build, so they keep running and it asks nothing, or says why not. With no server it starts one |
+| Reset session server… | none. Local windows only; also in the app menu. Ends every shell and starts the server afresh. Asks first: Reset the session server?, with a line for each shell the server holds, those of other windows too. Keep it holds the keyboard, so Enter and Escape keep; the other button is Reset server. With no server it starts one at once |
 | Update the session server | none. Local windows only; also in the app menu. Moves the running server to the installed build and keeps its shells, or says why not. With `keep_shells_on_upgrade` off, it says how many would end and the window asks |
 | Stop session server | none. Local windows only. Asks first: Stop the session server?, with a line for each shell the server holds, those of other windows too. Keep it holds the keyboard; the other button is Stop server. Afterwards the window has no server. Editor tabs stay |
 | Disconnect from HOST | none. Remote windows only; also in the app menu. Closes the window and leaves everything on HOST running |
 | Stop server on HOST… | none. Remote windows only; also in the app menu. Asks first, then stops the session server on HOST and ends its shells |
+| Move tab to new window | none. Moves the shown tab into a window of its own. Left out, as the rows for windows below are, while each window shows every tab or the server is an older one |
+| Move tab to window: TITLE | none. One row for each other open window, the most recently used first |
+| Merge all windows into this one | none. Also in the app menu, as Merge all windows. Moves the tabs of every other open window here |
+| Reopen closed window… | none. Also in the app menu. Lists the closed windows, to reopen one or end its shells |
 | Go to a tab | none. One row for each tab except the one you are on |
 
 Picking a shortcut command presses that key, so it does what the key does in the layout you have. With side tabs, **Next session** opens the switcher, because that is what `Ctrl+Tab` does there. The palette's own key is not a row: it would only close the palette.

@@ -192,7 +192,7 @@ STEPS=(
     "attach-keys|prove|scripts/instances/gate_attach_keys.py --app $BOLTTY_BIN --bin $RUN_DIR/bin|~10"
     "attach-update|prove|scripts/instances/gate_attach_update.py --app $BOLTTY_BIN --bin $RUN_DIR/bin|~10"
     "open-windows|prove|scripts/instances/gate_open_windows.py --app $BOLTTY_BIN --bin $RUN_DIR/bin --old-bin $OLD_267|~10"
-    "release-update|prove|scripts/instances/gate_release_update.py --app $BOLTTY_BIN --bin $RUN_DIR/bin --old-bin $OLD_267|~5"
+    "release-update|prove|scripts/instances/gate_release_update.py --app $BOLTTY_BIN --bin $RUN_DIR/bin --old-bin $OLD_267 --manual-ok|~5"
     "run-results|prove|scripts/instances/gate_run_results.py --app $BOLTTY_BIN --bin $RUN_DIR/bin --old-bin $OLD_267 --manual-ok|~10"
     "runs-handover|prove|scripts/instances/gate_runs_handover.py --app $BOLTTY_BIN --bin $RUN_DIR/bin --old-bin $OLD_267 --manual-ok|~10"
     "session-facts|prove|scripts/instances/gate_session_facts.py --app $BOLTTY_BIN --bin $RUN_DIR/bin --old-bin $OLD_267 --manual-ok|~10"
@@ -203,9 +203,17 @@ STEPS=(
     "program-resume|prove|scripts/sessions/gate_program_resume.py --server $SERVER --old-server $OLD_267/boltty-server|~10"
     "restore-agents|prove|scripts/sessions/gate_restore_agents.py --server $SERVER --old-server $OLD_267/boltty-server|~10"
     "restore-settings|prove|scripts/settings/gate_restore_settings.py --app $BOLTTY_BIN|~10"
+    "kept-output|prove|scripts/sessions/gate_kept_output.py --server $SERVER --old-server $OLD_267/boltty-server|~20"
+    "finished-output|prove|scripts/sessions/gate_finished_output.py --server $SERVER --old-server $OLD_267/boltty-server|~40"
+    "kept-settings|prove|scripts/settings/gate_kept_settings.py --app $BOLTTY_BIN|~10"
     "restart-menu|prove|scripts/terminal-pane/gate_restart_menu.py --app $BOLTTY_BIN|~10"
     "card-mouse|prove|scripts/window-chrome/gate_card_mouse.py --app $BOLTTY_BIN|~10"
     "text-fields|prove|scripts/window-chrome/gate_text_fields.py --app $BOLTTY_BIN|~10"
+    # No planted faults: a window from before 2.7.2 fails its light themes.
+    "chosen-button|suite|scripts/window-chrome/gate_chosen_button.py --app $BOLTTY_BIN|~5"
+    "git-bars|prove|scripts/editor/gate_git_bars.py --app $BOLTTY_BIN|~10"
+    "one-frame|prove|scripts/terminal-pane/gate_one_frame.py --server $SERVER --old-server $OLD_267/boltty-server|~10"
+    "one-frame-window|prove|scripts/terminal-pane/gate_one_frame_window.py --app $BOLTTY_BIN --server $SERVER --old-app $OLD_267/boltty|~10"
     "whole-text|prove|scripts/windows/gate_whole_text.py --app $BOLTTY_BIN|~10"
     "change-reader|prove|scripts/side-tabs/gate_change_reader.py --app $BOLTTY_BIN|~10"
     "ssh-transport|prove|scripts/remote/gate_ssh_transport.py --server $SERVER --cli $CLI --static $RUN_DIR/static$extra_ssh_transport|~35"
@@ -218,6 +226,8 @@ STEPS=(
     "accounts-signin|prove|scripts/accounts/gate_accounts_signin.py --app $BOLTTY_BIN|~20"
     # This script's own list of steps and its dry run (prove runs, --only, the gate lock).
     "final-steps|prove|scripts/one-boltty/gate_final_steps.py|~1"
+    # Every gate that takes --only refuses a name it does not have. Starts nothing.
+    "only-names|suite|scripts/gate-only-names.py|~4"
 )
 
 # The planted faults of the "prove" gates that have no FAULTS map of their own: "gate:fault" -> the checks that must be
@@ -322,13 +332,13 @@ faults_for() {
 }
 
 # fault_arguments GATE FAULT CHECKS...: the arguments of the run that plants FAULT: --fault, and --only with the checks
-# the fault must fail when the gate takes --only.
+# the fault must fail when the gate takes --only, by an argument of its own or by the instance gates' shared parser.
 fault_arguments() {
     local gate=$1 fault=$2
     shift 2
     local only
     echo -n "--fault $fault"
-    if (($# > 0)) && grep -q -- '"--only"' "$gate"; then
+    if (($# > 0)) && grep -qE -- '"--only"|make_arg_parser\(' "$gate"; then
         only=$(IFS=,; echo "$*")
         echo -n " --only $only"
     fi
@@ -357,7 +367,7 @@ prove() {
         echo "$out" >>"$log"
         missing=""
         for check in $checks; do
-            grep -q "^FAIL $check " <<<"$out" || missing+=" $check"
+            grep -q "^FAIL ${check}[ :]" <<<"$out" || missing+=" $check"
         done
         if ((status != 0)) && [[ -z $missing ]]; then
             caught=$((caught + 1))

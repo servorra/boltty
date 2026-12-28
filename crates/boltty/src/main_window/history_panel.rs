@@ -82,11 +82,11 @@ const SHOWN_ROWS: usize = 12;
 const FEWEST_ROWS: usize = 3;
 const AROUND_ROWS: f32 = 300.0;
 /// How long a read of the history file waits for another process's lock before it gives up.
-const READ_WAIT: Duration = Duration::from_secs(2);
+pub(super) const READ_WAIT: Duration = Duration::from_secs(2);
 /// How many folders one question to a host names: at most 4,096 bytes each, they fit in one request.
 const FOLDERS_ASKED: usize = 128;
 /// How long reading a host's saved history may take; what came by then is listed.
-const HOST_TIME: Duration = Duration::from_secs(20);
+pub(super) const HOST_TIME: Duration = Duration::from_secs(20);
 /// How many characters of a command a row draws at most, and the preview under the list.
 const ROW_CHARS: usize = 1_000;
 const PREVIEW_CHARS: usize = 4_000;
@@ -138,7 +138,7 @@ pub(super) struct HistoryPanel {
 
 /// A read's stop sign: a read from a host ends at its next page once this is dropped (the panel closed or reads again,
 /// or the window went away).
-struct Reading(Arc<AtomicBool>);
+pub(super) struct Reading(pub(super) Arc<AtomicBool>);
 
 impl Drop for Reading {
     fn drop(&mut self) {
@@ -552,6 +552,7 @@ impl MainWindow {
                 let _ = request_log::exchange(&self.client, 3, "history_forget", &json!({"command": command}));
                 self.history.selected = 0;
                 self.history_read(cx);
+                self.forget_recalled(&command, cx);
             }
             Err(error) => self.history.message = Some(format!("Not deleted: {error}.")),
         }
@@ -573,6 +574,7 @@ impl MainWindow {
         let touched = self.history.touched;
         let client = self.client.clone();
         let op = if delete { "history_delete" } else { "history_count" };
+        let deleted = command.clone();
         cx.spawn(async move |this, cx| {
             let answer = cx
                 .background_executor()
@@ -587,6 +589,7 @@ impl MainWindow {
                 let open = this.popover.screen() == Some(SCREEN);
                 match answer {
                     Ok(_) if delete => {
+                        this.forget_recalled(&deleted, cx);
                         this.history.selected = 0;
                         if open {
                             this.history_read(cx);
@@ -1098,7 +1101,7 @@ fn window_runs(lane: &boltty_api::Client, tabs: &[String]) -> Result<(Vec<SavedR
 }
 
 /// The runs of a history reply, in its order.
-fn runs_in(reply: &Value) -> Vec<SavedRun> {
+pub(super) fn runs_in(reply: &Value) -> Vec<SavedRun> {
     reply["runs"]
         .as_array()
         .into_iter()

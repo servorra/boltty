@@ -276,6 +276,14 @@ CHECKS = [
 def _extra_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--old-bin", type=Path, help="R9: a folder with an earlier release's programs")
 
+# fault -> the checks it must fail, as the header says (gate-final.sh reads this map).
+FAULTS = {
+    "run-id-not-printed": ("R1", "R2", "R3", "R4", "R5", "R6", "R7", "R9"),
+    "run-result-latest": ("R2", "R3", "R4", "R5", "R6", "R7", "R9"),
+    "run-id-reused": ("R7",),
+    "run-wait-by-name": ("R4",),
+}
+
 
 def main() -> int:
     parser = kit.make_arg_parser("Gate for run ids and run --result SESSION ID", extra=_extra_args)

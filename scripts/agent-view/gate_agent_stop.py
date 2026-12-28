@@ -731,6 +731,9 @@ def first_start():
 
 
 def main():
+    if unknown := [number for number in sorted(ONLY) if number not in NAMES]:
+        print(f"no such check: {', '.join(unknown)}; the checks are {', '.join(NAMES)}", file=sys.stderr)
+        return 2
     if FAULT and FAULT not in FAULTS:
         print(f"unknown fault {FAULT!r}; known: {', '.join(sorted(FAULTS))}", file=sys.stderr)
         return 2

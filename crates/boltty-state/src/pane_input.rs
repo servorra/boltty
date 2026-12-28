@@ -3,11 +3,13 @@
 //! a [`Chord`], sends the bytes a [`Step`] names, and draws the input from [`PaneInput::view`].
 
 use std::path::Path;
+use std::sync::Arc;
 
 use serde_json::Value;
 
-use crate::command_input::{self, Candidate, Highlighter, History, LineEdit, Tok, Word};
+use crate::command_input::{self, Candidate, Highlighter, LineEdit, Tok, Word};
 use crate::keys::{Chord, Key};
+use crate::recall::{History, Recall};
 
 /// Why the input steps aside: keys go to the program, and the input says so, dimmed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,6 +60,17 @@ pub struct Popup {
     pub selected: usize,
 }
 
+/// A walk through earlier commands with Up and Down. Its commands are fixed at the first Up, so none moves, comes twice
+/// or is skipped when another pane runs something or the saved commands arrive meanwhile.
+#[derive(Clone, Debug)]
+struct Walk {
+    /// The text typed before the first Up, which every command starts with.
+    typed: String,
+    commands: Vec<Arc<str>>,
+    /// The command shown now.
+    at: usize,
+}
+
 /// One pane's input.
 #[derive(Clone, Debug, Default)]
 pub struct PaneInput {
@@ -66,8 +79,8 @@ pub struct PaneInput {
     sent_seq: u64,
     /// The prompt Ctrl+R was last handed to the shell at.
     searched_seq: Option<u64>,
-    /// History recall: the text typed before the first Up, and the entry shown.
-    recall: Option<(String, Option<usize>)>,
+    /// The walk through earlier commands, from the first Up until the text is edited.
+    recall: Option<Walk>,
     popup: Option<Popup>,
     /// Escape hid the ghost text until the next edit.
     ghost_off: bool,
@@ -194,9 +207,13 @@ pub fn keep_program_line(text: &str) -> bool {
     boltty_mask::Masker::mask_display(&env, &[], text.as_bytes()).is_ok_and(|masked| masked == text.as_bytes())
 }
 
-/// Commands the pane's finished blocks ran join the history once each (`seen` holds the block ids already taken).
-/// Masked commands (a run of stars) are left out: they would run as literal stars.
-pub fn learn(history: &mut History, seen: &mut std::collections::BTreeSet<String>, view: &Value) {
+/// The commands the pane's finished blocks ran, with when each started (Unix ms, None when the server does not say),
+/// each block once (`seen` holds the block ids already taken). Left out are commands that held a secret, which would run
+/// as stars, and the ones an agent ran. An older server says neither: a run of stars tells a masked command
+/// then, and an agent's is not told apart. A block whose `actor` is null is looked at again: the server does not know
+/// yet who ran it.
+pub fn learn(seen: &mut std::collections::BTreeSet<String>, view: &Value) -> Vec<(String, Option<i64>)> {
+    let mut commands = Vec::new();
     for block in view["blocks"]
         .as_array()
         .into_iter()
@@ -207,10 +224,16 @@ pub fn learn(history: &mut History, seen: &mut std::collections::BTreeSet<String
         else {
             continue;
         };
-        if seen.insert(id.to_owned()) && !command.contains("****") {
-            history.push(command);
+        let actor = block.get("actor");
+        if actor.is_some_and(Value::is_null) || !seen.insert(id.to_owned()) {
+            continue;
+        }
+        let masked = block["masked"].as_bool().unwrap_or_else(|| command.contains("****"));
+        if !masked && actor.is_none_or(|actor| actor == "you") {
+            commands.push((command.to_owned(), block["started_unix_ms"].as_i64()));
         }
     }
+    commands
 }
 
 /// The git branch of the repository holding `dir` (a short commit for a detached head), read from its `HEAD` file,
@@ -272,7 +295,7 @@ impl PaneInput {
     }
 
     /// A key while the input takes keys. `text` is what the key types, if anything.
-    pub fn key(&mut self, chord: Chord, text: Option<&str>, history: &History) -> Step {
+    pub fn key(&mut self, chord: Chord, text: Option<&str>, history: &Recall<'_>) -> Step {
         let (ctrl, shift, alt) = (chord.mods.ctrl, chord.mods.shift, chord.mods.alt);
         self.notice = None;
         // The completion list takes Tab, Enter, Up, Down and Escape; any other key closes it first.
@@ -404,28 +427,42 @@ impl PaneInput {
         Step::Done
     }
 
-    fn recall_step(&mut self, down: bool, shift: bool, history: &History) {
+    fn recall_step(&mut self, down: bool, shift: bool, history: &Recall<'_>) {
         if self.edit.vertical(down, shift) || shift {
             return;
         }
-        if self.recall.is_none() && down {
+        let Some(walk) = &mut self.recall else {
+            if !down {
+                let typed = self.edit.text().to_owned();
+                let commands = history.walk(&typed);
+                if let Some(newest) = commands.first() {
+                    self.edit.set(newest);
+                    self.recall = Some(Walk { typed, commands, at: 0 });
+                }
+            }
             return;
+        };
+        if history.live() {
+            walk.commands = history.walk(&walk.typed);
+            walk.at = walk.at.min(walk.commands.len().saturating_sub(1));
         }
-        let (prefix, from) = self
-            .recall
-            .clone()
-            .unwrap_or_else(|| (self.edit.text().to_owned(), None));
-        match history.step(&prefix, from, !down) {
-            Some(i) => {
-                self.edit.set(&history.entries()[i]);
-                self.recall = Some((prefix, Some(i)));
+        if !down {
+            if walk.at + 1 < walk.commands.len() {
+                walk.at += 1;
+                self.edit.set(&walk.commands[walk.at]);
             }
-            None if down => {
-                self.edit.set(&prefix);
-                self.recall = None;
-            }
-            None => {}
+        } else if walk.at > 0 {
+            walk.at -= 1;
+            self.edit.set(&walk.commands[walk.at]);
+        } else {
+            self.edit.set(&walk.typed);
+            self.recall = None;
         }
+    }
+
+    /// The commands known have lost one (it was deleted): the next Up starts over without it.
+    pub fn end_recall(&mut self) {
+        self.recall = None;
     }
 
     /// A line under the input that says why its text was not sent; the next key takes it away.
@@ -689,7 +726,7 @@ impl PaneInput {
     }
 
     /// The input as drawn. `highlighter` colours bash; without it the text is plain.
-    pub fn view(&self, history: &History, highlighter: Option<&mut Highlighter>) -> View {
+    pub fn view(&self, history: &Recall<'_>, highlighter: Option<&mut Highlighter>) -> View {
         let text = self.edit.text();
         let toks = highlighter.map_or_else(|| vec![Tok::Plain; text.len()], |h| h.tokens(text));
         let (lo, hi) = self.edit.selection();
@@ -743,7 +780,7 @@ mod tests {
     use serde_json::json;
 
     fn press(input: &mut PaneInput, mods: Mods, key: Key, history: &History) -> Step {
-        input.key(Chord::new(mods, key), None, history)
+        input.key(Chord::new(mods, key), None, &Recall::only(history))
     }
 
     fn typed(input: &mut PaneInput, text: &str, history: &History) {
@@ -751,7 +788,7 @@ mod tests {
             input.key(
                 Chord::new(Mods::NONE, Key::Char(ch)),
                 Some(&ch.to_string()),
-                history,
+                &Recall::only(history),
             );
         }
     }
@@ -815,7 +852,7 @@ mod tests {
             Some(b"\x1b[200~ls -la\x1b[201~\r".to_vec())
         );
         assert_eq!((input.is_empty(), input.sent_seq()), (true, 7));
-        assert_eq!(history.entries(), ["ls -la"]);
+        assert_eq!(history.newest().collect::<Vec<_>>(), ["ls -la"]);
         assert_eq!(input.submit(true, 8, &mut history), None);
     }
 
@@ -826,10 +863,10 @@ mod tests {
         history.push("cargo test");
         let mut input = PaneInput::default();
         typed(&mut input, "cargo b", &history);
-        assert_eq!(input.view(&history, None).ghost, "uild --release");
+        assert_eq!(input.view(&Recall::only(&history), None).ghost, "uild --release");
         press(&mut input, Mods::NONE, Key::Right, &history);
         assert_eq!(
-            input.view(&history, None).lines[0]
+            input.view(&Recall::only(&history), None).lines[0]
                 .iter()
                 .map(|c| c.0)
                 .collect::<String>(),
@@ -838,7 +875,7 @@ mod tests {
         let mut fresh = PaneInput::default();
         press(&mut fresh, Mods::NONE, Key::Up, &history);
         assert_eq!(
-            fresh.view(&history, None).lines[0]
+            fresh.view(&Recall::only(&history), None).lines[0]
                 .iter()
                 .map(|c| c.0)
                 .collect::<String>(),
@@ -877,7 +914,7 @@ mod tests {
         }
         let history = History::default();
         let text = |input: &PaneInput| {
-            input.view(&history, None).lines[0]
+            input.view(&Recall::only(&history), None).lines[0]
                 .iter()
                 .map(|c| c.0)
                 .collect::<String>()
@@ -886,7 +923,7 @@ mod tests {
         typed(&mut input, "ls scripts/gate-m", &history);
         input.complete(&root, None, None);
         let rows: Vec<String> = input
-            .view(&history, None)
+            .view(&Recall::only(&history), None)
             .popup
             .expect("two candidates open the list")
             .0
@@ -897,7 +934,7 @@ mod tests {
         assert!(!input.pick(2), "no third row");
         assert!(input.pick(1));
         assert_eq!(text(&input), "ls scripts/gate-mouse.sh ");
-        assert_eq!(input.view(&history, None).popup, None);
+        assert_eq!(input.view(&Recall::only(&history), None).popup, None);
         assert!(!input.pick(0), "the list is closed");
         let mut closing = PaneInput::default();
         typed(&mut closing, "ls scripts/gate-m", &history);
@@ -923,16 +960,56 @@ mod tests {
 
     #[test]
     fn finished_blocks_teach_the_history_once_and_never_masked_text() {
-        let mut history = History::default();
         let mut seen = std::collections::BTreeSet::new();
         let view = json!({"blocks": [
-            {"block_id": "a", "command": "make", "complete": true},
+            {"block_id": "a", "command": "make", "complete": true, "started_unix_ms": 7},
             {"block_id": "b", "command": "export TOKEN=********", "complete": true},
             {"block_id": "c", "command": "sleep 9", "complete": false}
         ]});
-        learn(&mut history, &mut seen, &view);
-        history.push("ls");
-        learn(&mut history, &mut seen, &view);
-        assert_eq!(history.entries(), ["make", "ls"]);
+        assert_eq!(learn(&mut seen, &view), [("make".to_owned(), Some(7))]);
+        assert_eq!(learn(&mut seen, &view), []);
+    }
+
+    /// A server that says who ran a block and whether its command is masked is believed over the look of the command.
+    #[test]
+    fn blocks_say_whose_command_they_ran_and_whether_it_is_masked() {
+        let mut seen = std::collections::BTreeSet::new();
+        let block = |id: &str, command: &str, actor: Value, masked: bool| {
+            json!({"block_id": id, "command": command, "complete": true, "actor": actor, "masked": masked})
+        };
+        let view = json!({"blocks": [
+            block("a", "ls ****", json!("you"), false),
+            block("b", "login ***", json!("you"), true),
+            block("c", "make", json!("Agent"), false),
+            block("d", "git log", Value::Null, false)
+        ]});
+        assert_eq!(learn(&mut seen, &view), [("ls ****".to_owned(), None)]);
+        let later = json!({"blocks": [block("d", "git log", json!("you"), false)]});
+        assert_eq!(learn(&mut seen, &later), [("git log".to_owned(), None)]);
+    }
+
+    /// Up walks the commands as they were at the first Up; Down past the newest gives the typed text back.
+    #[test]
+    fn a_walk_keeps_its_commands_until_the_text_is_edited() {
+        let mut history = History::default();
+        for (at, command) in ["git log", "make", "git diff"].into_iter().enumerate() {
+            history.push_at(command, at as i64);
+        }
+        let mut input = PaneInput::default();
+        typed(&mut input, "git", &history);
+        press(&mut input, Mods::NONE, Key::Up, &history);
+        assert_eq!(input.text(), "git diff");
+        history.push("git push");
+        press(&mut input, Mods::NONE, Key::Up, &history);
+        assert_eq!(input.text(), "git log");
+        press(&mut input, Mods::NONE, Key::Up, &history);
+        assert_eq!(input.text(), "git log");
+        press(&mut input, Mods::NONE, Key::Down, &history);
+        press(&mut input, Mods::NONE, Key::Down, &history);
+        assert_eq!(input.text(), "git");
+        press(&mut input, Mods::NONE, Key::Down, &history);
+        assert_eq!(input.text(), "git");
+        press(&mut input, Mods::NONE, Key::Up, &history);
+        assert_eq!(input.text(), "git push");
     }
 }

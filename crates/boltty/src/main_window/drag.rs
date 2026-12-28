@@ -51,7 +51,7 @@ pub(super) enum Drag {
     Side(super::side_drag::SideDrag),
 }
 
-/// Where the splits and tabs of the frame were laid out, for the drag that starts on them.
+/// Where the splits of the frame and the title bar's tabs were laid out, for the drag that starts on them.
 #[derive(Clone, Default)]
 pub(super) struct Places {
     splits: Rc<RefCell<HashMap<Vec<bool>, Bounds<Pixels>>>>,
@@ -61,7 +61,12 @@ pub(super) struct Places {
 impl Places {
     pub(super) fn clear(&self) {
         self.splits.borrow_mut().clear();
-        self.tabs.borrow_mut().clear();
+    }
+
+    /// Forgets where the tabs after the first `count` were. The others' places stay from frame to frame: a frame that
+    /// reuses the tabs (top_tabs.rs) does not measure them again.
+    pub(super) fn keep_tabs(&self, count: usize) {
+        self.tabs.borrow_mut().truncate(count);
     }
 
     /// A measuring child for the split at `path`: absolute and full size inside the split's box.

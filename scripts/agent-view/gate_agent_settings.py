@@ -568,6 +568,9 @@ CHECKS = {"E1": e1, "E2": e2, "E3": e3, "E4": e4, "E5": None, "E6": e6}
 
 
 def main():
+    if unknown := [ONLY] if ONLY and ONLY not in CHECKS else []:
+        print(f"no such check: {', '.join(unknown)}; the checks are {', '.join(CHECKS)}", file=sys.stderr)
+        return 2
     if FAULT is not None and FAULT not in FAULTS:
         print(f"FAIL: unknown fault {FAULT!r}; the faults are {', '.join(FAULTS)}")
         return 1

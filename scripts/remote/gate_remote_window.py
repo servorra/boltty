@@ -1512,6 +1512,8 @@ def main() -> int:
     parser.add_argument("--only", default="")
     parser.add_argument("--keep", action="store_true")
     args = parser.parse_args()
+    if unknown := {name.strip() for name in args.only.split(",") if name.strip()} - {number for number, *_ in [*CHECKS, *LINK]}:
+        parser.error(f"unknown checks: {', '.join(sorted(unknown))}")
     take_lock(Path(__file__).resolve(), sys.argv[1:])
     # A stopped run still ends what it started: SIGTERM becomes an ordinary exit, so the cleanup below runs.
     signal.signal(signal.SIGTERM, lambda number, frame: sys.exit(143))

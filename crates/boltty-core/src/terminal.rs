@@ -103,7 +103,8 @@ pub(crate) struct Block {
     pub block_id: String,
     pub command_id: String,
     pub command: Option<String>,
-    /// The masker changed the command as it was read off the screen: it held a secret (saved history's `masked`).
+    /// The command's own text was replaced by stars when it was read off the screen: the start of its line may have left
+    /// a full history, or it is a line of a pasted private key (saved history's `masked`).
     #[serde(skip)]
     pub command_masked: bool,
     /// Absolute retained-grid lines; null means absent, evicted or invalidated.
@@ -190,6 +191,11 @@ struct Observer {
     prompt_start: Option<u64>,
     command_start: Option<(u64, usize)>,
     command_starts: VecDeque<String>,
+    /// The last command was a line of a private key pasted at the prompt, and the key has not ended yet.
+    in_key: bool,
+    /// The running command is a line of a pasted private key: the shell's answer repeats the line, so its block keeps
+    /// stars for it.
+    hide_output: bool,
     kitty: crate::kitty::Kitty,
     /// Where the terminal stands for an image command: the screen's top line, the screen, the window's cell size.
     at: crate::kitty::At,
@@ -201,6 +207,22 @@ struct Observer {
     sealed: Vec<Block>,
 }
 impl Observer {
+    /// Whether `command` is a line of a private key pasted at a prompt, where a shell runs it line by line. A line of the
+    /// key's body looks like no secret by itself, so the lines are followed from the BEGIN line on: a line of base64 or
+    /// an old key's header goes on, the END line is the last, and any other command ends the key too.
+    fn key_line(&mut self, command: &str) -> bool {
+        let line = command.trim();
+        if line.starts_with(KEY_BEGIN) && line.contains(KEY_NAME) {
+            self.in_key = !line.contains(KEY_END);
+            return true;
+        }
+        if !self.in_key {
+            return false;
+        }
+        let base64 = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'=');
+        self.in_key = line.bytes().all(base64) || line.starts_with("Proc-Type:") || line.starts_with("DEK-Info:");
+        self.in_key || line.starts_with(KEY_END)
+    }
     fn seal(&mut self, code: Option<i32>, complete: bool) {
         let started = self.started.take();
         if let Some(mut b) = self.active.take() {
@@ -267,7 +289,7 @@ impl Observer {
         }
         if let Some(b) = &mut self.active {
             if b.output.len() + ch.len_utf8() <= 1024 * 1024 {
-                b.output.push(ch);
+                b.output.push(if self.hide_output && ch != '\n' { '*' } else { ch });
             } else {
                 b.truncated = true;
             }
@@ -378,6 +400,7 @@ impl Observer {
                     reported_cwd: self.cwd.clone(),
                     origin: None,
                 });
+                self.hide_output = false;
                 self.started = Some(Instant::now());
                 self.after_command = self.cursor.1 != 0;
             }
@@ -807,7 +830,22 @@ fn record_marker(term: &mut Term<Listener>, observer: &mut Observer, size: Size,
                     let start = usize::try_from(start.checked_sub(base)?).ok()?;
                     if start > row { return None; }
                     let (_, _, mut lines, wraps, truncated) = text_context(term, size, history_lines);
-                    let typed = lines.get(start..=row)?.to_vec();
+                    // The command's part of the lines, from the prompt's end to the cursor.
+                    let command = |lines: &[String]| {
+                        let mut command = String::new();
+                        // `i` indexes both `lines` and `wraps`, and is compared with `start` and `row`.
+                        #[allow(clippy::needless_range_loop)]
+                        for i in start..=row {
+                            let first = if i == start { column } else { 0 };
+                            let last = if i == row { byte } else { lines.get(i)?.len() };
+                            let part = lines.get(i)?.get(first..last)?;
+                            if command.len().saturating_add(part.len()) > 65536 { return None; }
+                            command.push_str(if wraps[i] { part } else { part.trim_end_matches(' ') });
+                            if i < row && !wraps[i] { command.push('\n'); }
+                        }
+                        Some(command.trim_end_matches([' ', '\n']).to_owned())
+                    };
+                    let typed = command(&lines)?;
                     // The command is kept as typed and masked whole whenever it is read, as a block's output is.
                     // Masking it here, off the screen, would mask it as unfinished text, which holds back the end of
                     // the last word in case a secret goes on past it, and so hide the command's last letter.
@@ -819,25 +857,20 @@ fn record_marker(term: &mut Term<Listener>, observer: &mut Observer, size: Size,
                         // No masking policy: no command is kept, so none can reach a reader later.
                         return None;
                     }
-                    let masked = truncated || lines.get(start..=row) != Some(&typed[..]);
                     if truncated {
                         for (i, text) in lines.iter_mut().enumerate() {
                             *text = "*".repeat(text.len());
                             if !wraps[i] { break; }
                         }
                     }
-                    let mut command = String::new();
-                    // `i` indexes both `lines` and `wraps`, and is compared with `start` and `row`.
-                    #[allow(clippy::needless_range_loop)]
-                    for i in start..=row {
-                        let first = if i == start { column } else { 0 };
-                        let last = if i == row { byte } else { lines.get(i)?.len() };
-                        let part = lines.get(i)?.get(first..last)?;
-                        if command.len().saturating_add(part.len()) > 65536 { return None; }
-                        command.push_str(if wraps[i] { part } else { part.trim_end_matches(' ') });
-                        if i < row && !wraps[i] { command.push('\n'); }
+                    let mut shown = command(&lines)?;
+                    if observer.key_line(&typed) {
+                        shown = "*".repeat(typed.len());
+                        observer.hide_output = true;
                     }
-                    Some((command.trim_end_matches([' ', '\n']).to_owned(), masked))
+                    // Only the command's own text counts: a full history or a secret in the prompt says nothing of it.
+                    let masked = shown != typed;
+                    Some((shown, masked))
                 });
                 let (command, masked) = command.map_or((None, false), |(text, masked)| (Some(text), masked));
                 if let Some(text)=command.as_ref().filter(|text|!text.trim().is_empty()) {
@@ -1301,6 +1334,7 @@ impl Terminal {
         for block in self.observer.sealed.iter_mut().chain(self.observer.active.iter_mut()) {
             if block.origin.is_none() { block.origin = Some(origin(block)); }
         }
+        self.tell_origins();
         std::mem::take(&mut self.observer.sealed)
     }
     /// While finished blocks cannot be taken: notes where each came from, as [`Terminal::take_sealed`] does, and keeps at
@@ -1309,6 +1343,7 @@ impl Terminal {
         for block in self.observer.sealed.iter_mut().chain(self.observer.active.iter_mut()) {
             if block.origin.is_none() { block.origin = Some(origin(block)); }
         }
+        self.tell_origins();
         let size = |block: &Block| block.output.len() + block.command.as_ref().map_or(0, String::len) + 256;
         let mut total: usize = self.observer.sealed.iter().map(size).sum();
         let mut drop = 0;
@@ -1318,6 +1353,16 @@ impl Terminal {
         }
         self.observer.sealed.drain(..drop);
         self.sealed_dropped += drop;
+    }
+    /// The blocks the terminal keeps learn where they came from too: one that began and ended in the same read had no
+    /// origin when it was sealed, and a screen's metadata names who ran it.
+    fn tell_origins(&mut self) {
+        for sealed in &self.observer.sealed {
+            let kept = self.observer.blocks.iter_mut().rev().find(|block| block.block_id == sealed.block_id);
+            if let Some(block) = kept.filter(|block| block.origin.is_none()) {
+                block.origin.clone_from(&sealed.origin);
+            }
+        }
     }
     /// How many blocks `keep_sealed` dropped since this was last asked.
     pub(crate) fn take_sealed_dropped(&mut self) -> usize {
@@ -1400,11 +1445,13 @@ impl Terminal {
     }
     fn card_json(b: &Block) -> serde_json::Value {
         let cwd = b.origin.as_ref().and_then(|(cwd, _)| cwd.clone()).or_else(|| b.reported_cwd.clone());
+        let actor = b.origin.as_ref().map(|(_, actor)| actor);
         serde_json::json!({
             "block_id":b.block_id,"command":b.command,"prompt_line":b.prompt_line,
             "command_line":b.command_line,"end_line":b.end_line,
             "complete":b.complete,"exit_code":b.exit_code,"duration_ms":b.duration_ms,
-            "started_unix_ms":(b.started_unix_ms > 0).then_some(b.started_unix_ms),"cwd":cwd
+            "started_unix_ms":(b.started_unix_ms > 0).then_some(b.started_unix_ms),"cwd":cwd,
+            "actor":actor,"masked":b.command_masked
         })
     }
     /// Absolute line at the top of the displayed viewport.

@@ -81,7 +81,9 @@ popover object while it is open.
   had the keyboard) has the input's box and the fields `"takes_keys"` (true while the input takes the keys),
   `"aside"` (null while it takes them, else `"running"`, `"full-screen"`, `"no-marks"`, `"secret"` or
   `"shell-search"`), `"aside_text"` (the words drawn in its place then, else null), `"text"` (the
-  input's text, lines joined with `\n`) and `"ghost"` (the grey ghost text after the caret, `""` when there is none);
+  input's text, lines joined with `\n`), `"ghost"` (the grey ghost text after the caret, `""` when there is none),
+  `"saved"` (how many commands of the saved history the inputs know) and `"saved_reads"` (how many reads of it have ended,
+  also those that failed or found nothing new);
   `scripts/repl-input/gate_repl_input.py` reads it. The input's fact chips are landmarks `input-chip`
   (index the pane's reading-order place x 4, plus 0 folder, 1 branch, 2 shell) with the fields `"kind"` (`folder`,
   `branch`, `shell`), `"text"` (the whole label) and `"shown"` (the label as drawn, with `…` where it is cut); a chip

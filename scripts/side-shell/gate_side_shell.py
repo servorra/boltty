@@ -763,7 +763,8 @@ def check_ss11(win, agent_pane: str, probe: ProbeFiles) -> tuple[bool, str]:
     if not chip:
         return False, "Sync folder chip did not appear after agent changed directory"
     run_side_cmd(win, agent_pane, "echo PWD-BEFORE:$(pwd)")
-    if not wait_for(lambda: "PWD-BEFORE:" in newest_block_text(win, agent_pane), 5):
+    # The typed line has "PWD-BEFORE:$(pwd)" in it; only the answer has a path there.
+    if not wait_for(lambda: "PWD-BEFORE:/" in newest_block_text(win, agent_pane), 5):
         return False, "pwd before sync did not finish in side shell"
     before_txt = newest_block_text(win, agent_pane)
     if f"PWD-BEFORE:{orig_cwd}" not in before_txt or f"PWD-BEFORE:{beta}" in before_txt:
@@ -775,7 +776,7 @@ def check_ss11(win, agent_pane: str, probe: ProbeFiles) -> tuple[bool, str]:
     if not wait_for(lambda: not find_control(win, group="side-shell", kind="button", label="Sync folder"), SHORT_WAIT):
         return False, "Sync folder chip did not disappear after syncing"
     run_side_cmd(win, agent_pane, "echo PWD-AFTER:$(pwd)")
-    if not wait_for(lambda: "PWD-AFTER:" in newest_block_text(win, agent_pane), 5):
+    if not wait_for(lambda: "PWD-AFTER:/" in newest_block_text(win, agent_pane), 5):
         return False, "pwd after sync did not finish in side shell"
     after_txt = newest_block_text(win, agent_pane)
     if f"PWD-AFTER:{beta}" not in after_txt:

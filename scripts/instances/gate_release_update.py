@@ -1,6 +1,12 @@
 #!/usr/bin/env python3
 """Gate for the update of a running server of an earlier release (--old-bin DIR) to this build.
 
+Usage:
+  gate_release_update.py --old-bin DIR [--runs-old-bin DIR] [--app WINDOW] [--bin DIR] [--only V1,V3]
+                         [--fault NAME] [--manual-ok] [--keep]
+
+V1 to V6 need a release before 2.7.0, whose servers do not hand over the commands started by `run` (2.6.4).
+
   V1  carried     the earlier release's server has a shell with a variable set, a runner session with two logged runs, a
                   session that shows a program, and one terminal of this build and one of that release attached to it.
                   update-server says "3 shells kept running."; the pid stays, the shell still has its variable, this
@@ -20,8 +26,14 @@
                   image stays, and both callers get their output and exit status.
   V6  other-window  the two runs are in a tab of one window, and Update the session server is picked in another, which
                   has a tab of its own: refused with the same text as in V5, the image stays.
+  V7  runs-go-over  (--runs-old-bin DIR, a release from 2.7.0 on; MANUAL without it) that release's server has the shell, the
+                  runner session with one run going, whose caller is that release's, and one waiting, whose caller is this
+                  build's, and one attached terminal of each. update-server keeps the 3 shells and the pid; both
+                  terminals stay attached and the first one's keys reach the program once; both callers still wait, then
+                  get their own output and exit status, and each run has one record.
 
-Planted fault (--fault): update-loses-old-runs fails V3, V5 and V6 (the update never looks).
+Planted faults (--fault): update-loses-old-runs fails V3, V5 and V6 (the update never looks); runs-not-followed and
+runs-queue-dropped, which gate_runs_handover.py runs, fail V7 too.
 
 Prints "PASS Vn name" or "FAIL Vn name: why", then "gate-release-update: PASS" (exit 0) or "... FAIL ..." (exit 1).
 """
@@ -44,7 +56,7 @@ import gate_runs_handover as runs_gate
 import instance_kit as kit
 from gate_sessions_p2b import Attached
 from gate_update_runs import AGENTS, same
-from instance_kit import Bins, Fail, RpcConn, Sandbox, server_pid_of, until
+from instance_kit import Bins, Fail, Manual, RpcConn, Sandbox, server_pid_of, until
 from instances_part_b_kit import InstanceWindow
 
 REFUSED = (
@@ -288,6 +300,38 @@ def check_v6(work: Path, bins: Bins, ns: argparse.Namespace) -> None:
             rig.close()
 
 
+def check_v7(work: Path, bins: Bins, ns: argparse.Namespace) -> None:
+    if ns.runs_old_bin is None:
+        raise Manual("needs --runs-old-bin DIR, the programs of a release from 2.7.0 on")
+    with Sandbox(work, bins, ns.fault, keep=ns.keep) as sb:
+        rig = Rig(sb, ns.runs_old_bin)
+        try:
+            script = rig.script("one", 3)
+            first = rig.start("run", "job", "--", "sh", "-c", script, binary=rig.old / "boltty-cli")
+            rig.going("one")
+            second = rig.start("run", "job", "--", "sh", "-c", rig.script("two", 4))
+            rig.waiting("job")
+            before = rig.hello()
+            clients = [rig.attach(sb.bins.cli), rig.attach(rig.old / "boltty-cli")]
+            runs_gate.install(rig.program, sb.bins.server)
+            rig.update(3)
+            after = rig.hello()
+            same("the server's pid", (before["server_pid"], after["server_pid"]), (rig.pid, rig.pid))
+            same("another image", before["image"] != after["image"], True)
+            for client, whose in zip(clients, ("this build's", "the earlier release's"), strict=True):
+                attach_gate.stays(client, f"{whose} terminal after the update")
+            rig.typed(clients[0], "k", b"k")
+            rig.shell_kept("after")
+            same("the callers still wait", (first.poll(), second.poll()), (None, None))
+            rig.release("one", "two")
+            rig.ended(first, "one", 3)
+            rig.ended(second, "two", 4)
+            rig.recorded("echo one-done", 3)
+            rig.recorded("echo two-done", 4)
+        finally:
+            rig.close()
+
+
 CHECKS = [
     ("V1", "carried", check_v1),
     ("V2", "not-back", check_v2),
@@ -295,12 +339,19 @@ CHECKS = [
     ("V4", "runs-dropped", check_v4),
     ("V5", "window-refuses", check_v5),
     ("V6", "other-window", check_v6),
+    ("V7", "runs-go-over", check_v7),
 ]
 
 
 def _extra_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--old-bin", type=Path, required=True, help="the earlier release's programs")
+    parser.add_argument("--runs-old-bin", type=Path, help="V7: the programs of a release from 2.7.0 on")
     parser.add_argument("--state-format", type=int, default=10, help="the state format of the build under test")
+
+# fault -> the checks it must fail, as the header says (gate-final.sh reads this map).
+FAULTS = {
+    "update-loses-old-runs": ("V3", "V5", "V6"),
+}
 
 
 def main() -> int:

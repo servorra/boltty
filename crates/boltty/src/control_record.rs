@@ -649,6 +649,10 @@ pub enum Faults {
     StatusGlobalRevision,
     SideTabsUncached,
     SideCacheKeyMissesState,
+    /// Every frame lays out every tab of the title bar, as before they were cached (top_tabs.rs).
+    TopTabsUncached,
+    /// The key of the cached title-bar tabs leaves out their titles and states.
+    TabKeyMissesState,
     ClosedWindowEndsShells,
     ServersPageMissing,
     ServersWrongCardOrder,
@@ -947,6 +951,24 @@ pub enum Faults {
     HistoryServerAlways,
     /// The delete question does not say that other servers' runs go too.
     HistoryServerDeleteSilent,
+    /// The inputs offer nothing from the saved history.
+    RecallSavedIgnored,
+    /// Up offers the other panes' and saved commands before the pane's own.
+    RecallSavedFirst,
+    /// A command in several lists comes once for each.
+    RecallRepeats,
+    /// Up offers saved commands that hold a hidden secret, as stars.
+    RecallOffersMasked,
+    /// Up offers the saved commands agents ran.
+    RecallOffersAgents,
+    /// A window on a host offers this computer's saved commands.
+    RecallRemoteLocalFile,
+    /// Each key in the input reads the history file on the drawing thread.
+    RecallReadsOnKey,
+    /// A command deleted from the history is still offered.
+    RecallKeepsDeleted,
+    /// A walk with Up and Down changes when a list arrives or a command ends elsewhere.
+    RecallLiveWalk,
     QuestionCountsWindow,
     RemoteHistoryLocalList,
     RemoteHistoryLocalDelete,
@@ -1047,6 +1069,9 @@ pub enum Faults {
     AgentRowsCapped16,
     RestoreRowNotWritten,
     RestoreLayoutInGeneral,
+    KeptRowsUngrouped,
+    KeptRowsNotWritten,
+    KeptRowsTakeAny,
     PageResetClearsAgents,
     TerminalColourNotWritten,
     ResetRemovesAllColours,
@@ -1183,6 +1208,11 @@ pub enum Faults {
     ReadsOnWorkers,
     /// The side tabs are not told when the change counts are switched on or off in an open window.
     CountsSwitchUnseen,
+    /// The side tabs are not told when the corner roundness changes in an open window.
+    CornerStepUnseen,
+    /// A side tab's close button closes the panes its tab had when the row was drawn, and a kept row is not told that its
+    /// tab was replaced by one that looks the same.
+    SideCloseRemembers,
     /// Change-count totals walk the file list on every call and drop replaced lists on the window's thread.
     TotalsEveryFrame,
     /// Keeps the default open-files soft limit instead of raising it at start.
@@ -1767,6 +1797,8 @@ impl Faults {
             "status-global-revision" => Self::StatusGlobalRevision,
             "side-tabs-uncached" => Self::SideTabsUncached,
             "side-cache-key-misses-state" => Self::SideCacheKeyMissesState,
+            "top-tabs-uncached" => Self::TopTabsUncached,
+            "tab-key-misses-state" => Self::TabKeyMissesState,
             "closed-window-ends-shells" => Self::ClosedWindowEndsShells,
             "servers-page-missing" => Self::ServersPageMissing,
             "servers-wrong-card-order" => Self::ServersWrongCardOrder,
@@ -2038,6 +2070,15 @@ impl Faults {
             "history-server-unmarked" => Self::HistoryServerUnmarked,
             "history-server-always" => Self::HistoryServerAlways,
             "history-server-delete-silent" => Self::HistoryServerDeleteSilent,
+            "recall-saved-ignored" => Self::RecallSavedIgnored,
+            "recall-saved-first" => Self::RecallSavedFirst,
+            "recall-repeats" => Self::RecallRepeats,
+            "recall-offers-masked" => Self::RecallOffersMasked,
+            "recall-offers-agents" => Self::RecallOffersAgents,
+            "recall-remote-local-file" => Self::RecallRemoteLocalFile,
+            "recall-reads-on-key" => Self::RecallReadsOnKey,
+            "recall-keeps-deleted" => Self::RecallKeepsDeleted,
+            "recall-live-walk" => Self::RecallLiveWalk,
             "question-counts-window" => Self::QuestionCountsWindow,
             "remote-history-local-list" => Self::RemoteHistoryLocalList,
             "remote-history-local-delete" => Self::RemoteHistoryLocalDelete,
@@ -2103,6 +2144,9 @@ impl Faults {
             "fill-writes-both" => Self::FillWritesBoth,
             "fill-starts-agent" => Self::FillStartsAgent,
             "restore-layout-in-general" => Self::RestoreLayoutInGeneral,
+            "kept-rows-ungrouped" => Self::KeptRowsUngrouped,
+            "kept-rows-not-written" => Self::KeptRowsNotWritten,
+            "kept-rows-take-any" => Self::KeptRowsTakeAny,
             "page-reset-clears-agents" => Self::PageResetClearsAgents,
             "terminal-colour-not-written" => Self::TerminalColourNotWritten,
             "reset-removes-all-colours" => Self::ResetRemovesAllColours,
@@ -2185,6 +2229,8 @@ impl Faults {
             "slow-tree-no-wait" => Self::SlowTreeNoWait,
             "reads-on-workers" => Self::ReadsOnWorkers,
             "counts-switch-unseen" => Self::CountsSwitchUnseen,
+            "corner-step-unseen" => Self::CornerStepUnseen,
+            "side-close-remembers" => Self::SideCloseRemembers,
             "totals-every-frame" => Self::TotalsEveryFrame,
             "open-files-default" => Self::OpenFilesDefault,
             "plates-shared" => Self::PlatesShared,

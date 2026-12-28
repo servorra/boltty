@@ -523,6 +523,9 @@ def run_window(command_input, shell, prompt, steps):
 
 
 def main():
+    if unknown := [ONLY] if ONLY and not any(number.startswith(ONLY) for number in NAMES) else []:
+        print(f"no such check: {', '.join(unknown)}; the checks are {', '.join(NAMES)}", file=sys.stderr)
+        return 2
     windows = (
         (
             "B1",

@@ -206,6 +206,11 @@ impl Default for HostBudget {
 }
 
 impl HostBudget {
+    /// The room for the commands the inputs offer, which are read without being asked for.
+    pub fn for_recall() -> Self {
+        Self { runs: 20_000, bytes: 4 * 1024 * 1024 }
+    }
+
     /// Moves runs from `from`, in its order, to `to` while there is room. False when one was left out: there was no
     /// room, or a folder or a name in it is longer than any real one.
     pub fn take(&mut self, from: Vec<SavedRun>, to: &mut Vec<SavedRun>) -> bool {

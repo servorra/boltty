@@ -1431,7 +1431,7 @@ fn run_pane(
         }
     }
     tab.eof(&command.id);
-    command.drained();
+    tab.command_drained(&command);
     // Retain Pty until its child has been reaped by next_child_event. Its Drop
     // calls Child::wait; dropping it earlier would block and discard status.
     drop(pty);
@@ -3939,6 +3939,22 @@ pub fn original_open_files() -> Option<(u64, u64)> {
             ORIGINAL_OPEN_FILES_MAX.load(Ordering::Relaxed),
         )
     })
+}
+
+/// Has a block of 1 MiB and more go back to the system the moment it is freed. glibc starts that way at 128 KiB, but each
+/// large block that is freed raises the size, up to 32 MiB: a pane's output of 8 MiB, once let go of, would then stay with
+/// the program. Called before the first thread starts. The planted fault `freed-output-kept` leaves glibc its own way.
+pub fn give_back_large_blocks() {
+    #[cfg(target_env = "gnu")]
+    if !crate::faults::planted("freed-output-kept") {
+        const LARGE: libc::c_int = 1024 * 1024;
+        // SAFETY: mallopt only sets numbers of the allocator, and no other thread runs yet.
+        unsafe {
+            libc::mallopt(libc::M_MMAP_THRESHOLD, LARGE);
+            // Setting one stops glibc from adapting both, so the end of a heap would go back at every 128 KiB freed.
+            libc::mallopt(libc::M_TRIM_THRESHOLD, 2 * LARGE);
+        }
+    }
 }
 
 /// Gives memory the program has freed back to the system. glibc keeps what lies between blocks still in use; musl (the

@@ -147,9 +147,7 @@ impl Engine {
     fn ai_tool_block(&self, tab: &Tab, number: usize) -> Result<String, String> {
         let blocks = tab.terminal.lock().unwrap().blocks().0;
         if blocks.is_empty() {
-            let mut ids: Vec<String> = tab.commands.lock().unwrap().all.keys().cloned().collect();
-            // Ids end in a number that grows: shorter ones are older.
-            ids.sort_by(|a, b| a.len().cmp(&b.len()).then_with(|| a.cmp(b)));
+            let ids: Vec<String> = tab.commands_in_order().iter().map(|command| command.id.clone()).collect();
             let count = ids.len();
             let Some(id) = count.checked_sub(number).map(|at| ids[at].clone()) else {
                 return Err(format!("error: there is no block {number}: this pane has {count}"));

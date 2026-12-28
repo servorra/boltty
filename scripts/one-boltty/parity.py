@@ -77,7 +77,7 @@ EXCEPTIONS: dict[str, tuple[str, list[str], int, str, str]] = {
         "",
         (
             r"boltty-cli server: say what to do\n"
-            r"usage: boltty-cli \[--instance NAME\] server start\|stop\|restart \[--end-shells\]\|reset\|status"
+            r"usage: boltty-cli \[--instance NAME\] server start\|stop\|restart \[--end-shells\] \[--drop-runs\]\|reset\|status"
             r" \[--socket PATH\]\n"
         ),
     ),
@@ -184,8 +184,13 @@ ADDED_DEFAULTS = (
     # Session logs (2.5, Settings > Sessions): logging, its folder, file size and how long files are kept.
     "log",
     "log_folder",
+    # main's own profile (2.5, named servers; docs/config.md).
+    "profile",
     "log_file_mib",
     "log_keep_days",
+    # Kept output (2.8, Settings > Sessions): of the shell, and of a pane's finished commands.
+    "shell_output_mib",
+    "finished_output_mib",
 )
 # 2.0 settings retired since, by name: P1 checks they are gone from `--print-defaults` and does not compare their 2.0
 # values. The conversation keeps every turn since 2.3 (compaction instead of a turn and size limit), so the two limits on

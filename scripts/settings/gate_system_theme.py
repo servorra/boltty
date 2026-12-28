@@ -6,7 +6,7 @@ org.freedesktop.appearance color-scheme): dark for 1, light for 2, and the new o
 the window runs. This is the path the window really uses (gpui-ce reads the portal); the gate puts a stand-in portal
 (fake_portal.py) on a private session bus of its own.
 
-Usage: gate_system_theme.py [--app PATH] [--only T1,T2,T3] [--fault NAME] [--keep]
+Usage: gate_system_theme.py [--app PATH] [--only T1,...,T5] [--fault NAME] [--keep]
 
 Each check: a private dbus-daemon (a config of its own: a unix socket in the work folder, no services it could
 start) and fake_portal.py on it; a window
@@ -22,10 +22,14 @@ Expected results, fixed before the run:
   T2 desktop-light   the portal says 2 (prefer light): the same, with "light".
   T3 desktop-change  the portal says 2: "light" as in T2. Then it changes to 1 (SettingChanged): within 2 s "dark".
                      Then back to 2: within 2 s "light".
+  T4 no-preference   the portal says 0 (no preference), as docs/themes.md has it: "dark" as in T1. Then it changes to 2:
+                     within 2 s "light", and back to 0: within 2 s "dark".
+  T5 no-desktop      no session bus at all: "dark" within 5 s of the window drawing, unchanged 2 s later.
 
 Prints one "PASS Tn name" or "FAIL Tn name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted fault
 (BOLTTY_CONTROL_FAULT): system-theme-always-dark, "system" shows dark whatever the desktop says (as 2.5.0); it must
-fail T2 and T3 (T1 passes, dark is what it expects).
+fail T2, T3 and T4 (T1 and T5 pass, dark is what they expect). A window from 2.6.0 to 2.7.1 takes no preference and no
+desktop for light: T4 and T5 fail there.
 """
 
 from __future__ import annotations
@@ -57,10 +61,10 @@ APP = Path(arg("--app", os.environ.get("BOLTTY_BIN", str(REPO / "target/release/
 FAULT = arg("--fault")
 ONLY = set((arg("--only", "") or "").split(",")) - {""}
 KEEP = "--keep" in ARGS
-NAMES = {"T1": "desktop-dark", "T2": "desktop-light", "T3": "desktop-change"}
-FAULTS = {"system-theme-always-dark": {"T2", "T3"}}
-DARK, LIGHT = 1, 2
-APPEARANCE = {DARK: "dark", LIGHT: "light"}
+NAMES = {"T1": "desktop-dark", "T2": "desktop-light", "T3": "desktop-change", "T4": "no-preference", "T5": "no-desktop"}
+FAULTS = {"system-theme-always-dark": {"T2", "T3", "T4"}}
+NONE, DARK, LIGHT = 0, 1, 2
+APPEARANCE = {NONE: "dark", DARK: "dark", LIGHT: "light"}
 FIRST_SECONDS, STEADY_SECONDS, CHANGE_SECONDS = 5.0, 2.0, 2.0
 results: dict[str, bool] = {}
 
@@ -203,28 +207,61 @@ def t2(win: SideWindow, desktop: Desktop) -> None:
 
 
 def t3(win: SideWindow, desktop: Desktop) -> None:
-    why = first(win, desktop, LIGHT)
+    changes("T3", win, desktop, LIGHT, (DARK, LIGHT))
+
+
+def t4(win: SideWindow, desktop: Desktop) -> None:
+    changes("T4", win, desktop, NONE, (LIGHT, NONE))
+
+
+def t5() -> None:
+    """A window with no session bus: SideWindow passes none on."""
+    work = Path(tempfile.mkdtemp(prefix="boltty-system-theme-"))
+    try:
+        win = SideWindow(work, APP, {"theme": "system", "tools_panel": "off"}, fault=FAULT, keep=KEEP)
+        try:
+            until(lambda: win.screen("main-window"), "the window draws", 20)
+            shows(win, "dark", FIRST_SECONDS)
+            time.sleep(STEADY_SECONDS)
+            check("T5", appearance(win) == "dark", f"no desktop: appearance {appearance(win)!r}, want 'dark'")
+        finally:
+            win.close()
+    except Fail as error:
+        check("T5", False, str(error))
+    finally:
+        if not KEEP:
+            shutil.rmtree(work, ignore_errors=True)
+
+
+def changes(number: str, win: SideWindow, desktop: Desktop, start: int, then: tuple[int, ...]) -> None:
+    """The appearance at `start`, then after each change of the desktop."""
+    why = first(win, desktop, start)
     if why:
-        check("T3", False, why)
+        check(number, False, why)
         return
     problems = []
-    for scheme in (DARK, LIGHT):
+    for scheme in then:
         desktop.set(scheme)
         if not shows(win, APPEARANCE[scheme], CHANGE_SECONDS):
             problems.append(f"desktop changed to {scheme}: appearance {appearance(win)!r} after "
                             f"{CHANGE_SECONDS:g} s, want {APPEARANCE[scheme]!r}")
             break
-    check("T3", not problems, "; ".join(problems))
+    check(number, not problems, "; ".join(problems))
 
 
 def main() -> int:
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
+    if unknown := [number for number in sorted(ONLY) if number not in NAMES]:
+        print(f"no such check: {', '.join(unknown)}; the checks are {', '.join(NAMES)}", file=sys.stderr)
+        return 2
     if FAULT and FAULT not in FAULTS:
         raise SystemExit(f"unknown fault {FAULT!r}; the faults are {', '.join(FAULTS)}")
-    for number, scheme, step in (("T1", DARK, t1), ("T2", LIGHT, t2), ("T3", LIGHT, t3)):
+    for number, scheme, step in (("T1", DARK, t1), ("T2", LIGHT, t2), ("T3", LIGHT, t3), ("T4", NONE, t4)):
         if ONLY and number not in ONLY:
             continue
         run(number, scheme, step)
+    if not ONLY or "T5" in ONLY:
+        t5()
     passed = all(results.values()) and bool(results)
     print("PASS" if passed else "FAIL")
     return 0 if passed else 1

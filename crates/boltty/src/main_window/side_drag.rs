@@ -1065,21 +1065,21 @@ impl MainWindow {
             .flex()
             .items_center()
             .gap(px(t::SPACE_8))
-            .px(px(10.0))
+            .px(px(t::DRAG_CARD_PADDING_X))
             .rounded(px(t::RADIUS_LARGE))
             .bg(paint(colors.card, 1.0))
             .border_1()
             .border_color(paint(colors.border, 1.0))
             .shadow_lg()
             .font_family(interface_font())
-            .text_size(px(12.0))
+            .text_size(px(t::DRAG_CARD_TEXT))
             .text_color(paint(colors.foreground, 1.0))
             .whitespace_nowrap()
             .child(
                 svg()
                     .flex_none()
                     .data(icon.svg())
-                    .size(px(13.0))
+                    .size(px(t::DRAG_CARD_ICON_SIZE))
                     .text_color(paint(colors.muted_foreground, 1.0)),
             )
             .child(
@@ -1109,7 +1109,7 @@ impl MainWindow {
             card = card.child(
                 div()
                     .flex_none()
-                    .text_size(px(10.5))
+                    .text_size(px(t::DRAG_CARD_DETAIL_TEXT))
                     .text_color(paint(colors.muted_foreground, 1.0))
                     .child(drag.detail.clone()),
             );
@@ -1126,7 +1126,7 @@ impl MainWindow {
                         .top(line.origin.y)
                         .w(line.size.width)
                         .h(line.size.height)
-                        .rounded(px(1.0))
+                        .rounded(px(t::DROP_LINE_RADIUS))
                         .bg(paint(self.tools.lines.colours.route(), 1.0))
                         .child(
                             record.landmark_with_fields(

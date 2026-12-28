@@ -783,7 +783,7 @@ impl Engine {
 
     /// An attached block's masked command, exit and output (its last `count` lines), with the command as sent and
     /// how many secrets were hidden. `id` is a block of the pane's shell (its block_id) or a command the API ran.
-    fn ai_block(&self, tab: &Tab, id: &str, count: usize) -> Result<(String, Option<String>, usize), CoreError> {
+    pub(super) fn ai_block(&self, tab: &Tab, id: &str, count: usize) -> Result<(String, Option<String>, usize), CoreError> {
         let unmasked = crate::faults::planted("ai-block-unmasked");
         let last = |text: &str| {
             let lines: Vec<&str> = text.lines().collect();
@@ -803,11 +803,18 @@ impl Engine {
         }
         let command = tab.command(id)?;
         let state = if unmasked { command.state.lock().unwrap() } else { command.masked()? };
-        let text = |bytes: &std::collections::VecDeque<u8>| {
-            String::from_utf8_lossy(&bytes.iter().copied().collect::<Vec<u8>>()).into_owned()
+        command.still_kept(&state)?;
+        // Both copies from the same byte on. Once the beginning is gone that byte may be inside a line or an escape
+        // sequence, so the text starts with the next line.
+        let start = state.total - state.output.len() as u64;
+        let text = |bytes: &std::collections::VecDeque<u8>, total: u64| {
+            let before = start.saturating_sub(total - bytes.len() as u64) as usize;
+            let bytes: Vec<u8> = bytes.iter().skip(before).copied().collect();
+            let line = bytes.iter().position(|byte| *byte == b'\n').filter(|_| start > 0).map_or(0, |at| at + 1);
+            String::from_utf8_lossy(&bytes[line..]).into_owned()
         };
-        let raw = plain_text(&text(&state.output));
-        let shown = if unmasked { raw.clone() } else { plain_text(&text(&state.safe)) };
+        let raw = plain_text(&text(&state.output, state.total));
+        let shown = if unmasked { raw.clone() } else { plain_text(&text(&state.safe, state.safe_total)) };
         drop(state);
         let (raw, shown) = (last(&raw), last(&shown));
         let text = format!("Output of command {id}:\n{shown}");

@@ -370,6 +370,19 @@ pub const TAB_NUMBER_TEXT: f32 = 10.5;
 /// each (.line-row height 28).
 pub const SIDE_CARD_HEIGHT: f32 = 56.0;
 pub const SIDE_LINE_ROW_HEIGHT: f32 = 28.0;
+/// The card at the pointer while a tab or project is dragged in the side tabs: its padding across, its icon, its name's
+/// text, and the smaller text of the detail after the name.
+pub const DRAG_CARD_PADDING_X: f32 = 10.0;
+pub const DRAG_CARD_ICON_SIZE: f32 = 13.0;
+pub const DRAG_CARD_TEXT: f32 = TEXT_UI;
+pub const DRAG_CARD_DETAIL_TEXT: f32 = TEXT_DESCRIPTION;
+/// The rounded ends of the line that shows where a dragged tab or project lands, from this window or another.
+pub const DROP_LINE_RADIUS: f32 = 1.0;
+/// The widest the side shell's folder is drawn before its input line; a longer one is cut.
+pub const SIDE_SHELL_FOLDER_MAX_WIDTH: f32 = 220.0;
+/// Copy mode's tag in the pane's top right corner: its padding above and below its text, and its corner.
+pub const COPY_TAG_PADDING_Y: f32 = SPACE_2;
+pub const COPY_TAG_RADIUS: f32 = 5.0;
 /// Inside each pane, around the terminal grid.
 pub const PANE_PADDING: f32 = SPACE_12;
 /// The agent strip over a pane that runs an agent tool (agent-view mockup: "Strip 40 high").
@@ -476,6 +489,8 @@ pub const SETTINGS_CONTROL_GAP: f32 = SPACE_24;
 pub const SETTINGS_CHANGED_DOT: f32 = 6.0;
 /// The AI help model editor's fields, wider than a Settings field so an endpoint fits (mockups/ai-help.html: 280).
 pub const AI_MODEL_FIELD_WIDTH: f32 = 280.0;
+/// The card over Settings > AI help that shows a whole system prompt, level by level.
+pub const PROMPT_PREVIEW_WIDTH: f32 = 560.0;
 /// The least width of the field of a command that names a pane's conversation, beside its button: its example fits.
 pub const SETTINGS_CONVERSATION_WIDTH: f32 = 240.0;
 /// A card of rows in Settings (an agent tool's): the line with its name, the column of its fields' labels, and the least
@@ -697,6 +712,8 @@ pub const FIND_BAR_INSET: f32 = SPACE_8;
 pub const FIND_BAR_GAP: f32 = SPACE_4;
 /// A field's caret: one device pixel wide, as tall as `text_ui` with a pixel of room above and below.
 pub const CARET_HEIGHT: f32 = TEXT_UI + SPACE_2;
+/// The line under text an input method is still composing in a one-line field.
+pub const COMPOSED_UNDERLINE_WIDTH: f32 = 1.0;
 
 // The compose box (compose_box.rs).
 /// Its head, spelling bar and foot: padding at the left, and at the right before their icon buttons.

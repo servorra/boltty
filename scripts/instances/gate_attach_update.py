@@ -332,6 +332,13 @@ CHECKS = [
     ("A7", "shells-ended", check_a7),
 ]
 
+# fault -> the checks it must fail, as the header says (gate-final.sh reads this map).
+FAULTS = {
+    "attach-no-retry": ("A1", "A2", "A3", "A6"),
+    "attach-retry-keys-twice": ("A2",),
+    "attach-retry-any-server": ("A5", "A7"),
+}
+
 
 def main() -> int:
     parser = kit.make_arg_parser("Gate for attached terminals while the session server is replaced")

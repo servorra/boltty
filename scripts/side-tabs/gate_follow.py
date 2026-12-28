@@ -380,6 +380,9 @@ def check_c(work):
 
 
 def main():
+    if unknown := [number for number in sorted(ONLY) if number not in NAMES]:
+        print(f"no such check: {', '.join(unknown)}; the checks are {', '.join(NAMES)}", file=sys.stderr)
+        return 2
     work = Path(tempfile.mkdtemp(prefix="boltty-follow-"))
     runs = {"A": check_a, "A2": check_a2, "B": check_b, "B2": check_b2, "C": check_c}
     wanted = [n for n in ("A", "A2", "B", "B2", "C") if n in ONLY]

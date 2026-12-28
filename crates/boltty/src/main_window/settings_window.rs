@@ -566,6 +566,9 @@ impl MainWindow {
             self.agent_programs = after.agents.clone();
             self.settings_rev = self.settings_rev.wrapping_add(1);
         }
+        if after.history != before.history {
+            self.saved_history_switched(after.history, cx);
+        }
         self.close_quiet.clone_from(&after.close_without_asking);
         self.apply_text(after, cx);
         if after.tab_style != self.tab_style {
@@ -596,6 +599,13 @@ impl MainWindow {
         // The planted fault `corner-not-live` keeps the corners the window started with.
         if !faults.is("corner-not-live") {
             self.apply_corners(after);
+            // The side tabs are kept between frames and drawn with the corners: a new step redraws them (the planted
+            // `corner-step-unseen` does not tell them).
+            if after.corner_roundness != before.corner_roundness
+                && !faults.is("corner-step-unseen")
+            {
+                self.colors_rev = self.colors_rev.wrapping_add(1);
+            }
         }
         // The colours: a theme chosen, a colour token changed, a terminal colour scheme chosen. The planted faults
         // leave the window's colours as they were for a theme choice or a scheme.

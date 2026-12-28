@@ -466,6 +466,9 @@ def s3(win, hih):
 
 def main():
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
+    if unknown := [number for number in sorted(ONLY) if number not in NAMES]:
+        print(f"no such check: {', '.join(unknown)}; the checks are {', '.join(NAMES)}", file=sys.stderr)
+        return 2
     if FAULT and FAULT not in FAULTS:
         raise SystemExit(f"unknown fault {FAULT!r}; the faults are {', '.join(FAULTS)}")
     for number, step in (("S1", s1), ("S2", s2), ("S3", s3)):

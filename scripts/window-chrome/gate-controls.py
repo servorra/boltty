@@ -549,9 +549,9 @@ FLOATING_SCREENS = {
         harmless="New tab",
         adjacent=False,  # a modal list centred at the top: no opener beside it
         filter="ranked",  # best matches first (boltty_state::command_palette)
-        # What the filter check types. "se" matches at every rank (Settings starts with it, a word of Next session
-        # does, Close pane and Reset zoom hold it) and few enough commands that the run row after them is on screen.
-        query="se",
+        # What the filter check types. "co" matches at every rank (Copy starts with it, a word of Window controls
+        # does, Accounts & models holds it) and few enough commands that the run row after them is on screen.
+        query="co",
         run_row=True,  # and last, the offer to run the typed text in the pane
         idle=True,
     ),

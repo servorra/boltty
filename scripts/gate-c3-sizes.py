@@ -178,6 +178,8 @@ FAULT_CHECK = {'upscale': 'X1', 'line': 'L1', 'idle': 'I1', 'font': 'C1', 'noscr
                'scale': 'D1'}
 FAULT_SCALES = {'upscale': (1, 2), 'line': (1, 2), 'idle': (1,), 'font': (1,), 'noscroll': (1,), 'nohover': (1,),
                 'scale': (2,)}
+if ONLY and ONLY - {*CHECK_STEPS, *FAULT_CHECK.values()}:
+    sys.exit(f'FAIL: no such check: {", ".join(sorted(ONLY))}; the checks are {", ".join(CHECK_STEPS)}')
 if FAULT:
     ONLY = {FAULT_CHECK.get(FAULT, '?')}
 

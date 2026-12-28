@@ -577,6 +577,15 @@ def _extra_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--old-bin", type=Path, help="L9: a folder with the programs of a release up to 2.6.5")
     parser.add_argument("--inside", type=Path, help=argparse.SUPPRESS)
 
+# fault -> the checks it must fail, as the header says (gate-final.sh reads this map).
+FAULTS = {
+    "driver-takes-adopted": ("L9",),
+    "driver-decided-once": ("L3", "L4", "L5"),
+    "driver-pid-only": ("L5",),
+    "driver-needs-starter": ("L1",),
+    "driver-check-scans": ("L7",),
+}
+
 
 def main() -> int:
     ns = kit.make_arg_parser("Gate for who may drive another instance", extra=_extra_args).parse_args()

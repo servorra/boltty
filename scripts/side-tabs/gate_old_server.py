@@ -284,6 +284,9 @@ def switches(number, work, side):
 
 
 def main():
+    if unknown := [number for number in sorted(ONLY) if number not in NAMES]:
+        print(f"no such check: {', '.join(unknown)}; the checks are {', '.join(NAMES)}", file=sys.stderr)
+        return 2
     if not OLD or not Path(OLD).is_file():
         print(f"FAIL: --server must name the old build (got {OLD!r})")
         return 2

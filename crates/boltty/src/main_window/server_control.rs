@@ -631,6 +631,7 @@ impl MainWindow {
         self.catch_up_lane.prepare(&self.client);
         self.restart_clipboard(cx);
         self.look_at_build(cx);
+        self.read_saved_recall(super::saved_recall::Why::Changed, cx);
         // The server may be a new one, or one that took over and kept only part of the AI settings: send them again.
         if let Some(config) = self.settings.config() {
             let settings = config.ai.to_json();

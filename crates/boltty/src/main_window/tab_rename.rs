@@ -29,12 +29,21 @@ const MENU_FIRST_ID: u32 = 1;
 /// The rename field's id on the main window's screen (the side filter's is 6990).
 pub(super) const FIELD_ID: u32 = 6991;
 
-/// A tab held across frames by its panes: another owner may close or move tabs while a field or a menu is open.
-struct TabRef {
+/// A tab held across frames by its panes: another owner may close or move tabs while a field or a menu is open, or
+/// before a row's button is clicked.
+#[derive(Clone)]
+pub(super) struct TabRef {
     /// The focused pane first, then the tab's panes.
     panes: Vec<String>,
     /// Where the tab was, for the planted fault `rename-follows-index`.
     place: usize,
+}
+
+/// Where the tab that held `panes` is now: the first of them still in a tab says it. None when all have closed.
+fn place_of(groups: &[boltty_core::WorkspaceGroup], panes: &[String]) -> Option<usize> {
+    panes
+        .iter()
+        .find_map(|pane| groups.iter().position(|group| group.layout.contains(pane)))
 }
 
 /// What the status line says where a folded side column leaves no title to put the name field in.
@@ -174,7 +183,8 @@ impl MainWindow {
         self.rename.open.as_ref().and_then(|open| self.tab_of(&open.tab))
     }
 
-    fn tab_ref(&self, index: usize) -> Option<TabRef> {
+    /// Holds tab `index` for later; None without such a tab.
+    pub(super) fn tab_ref(&self, index: usize) -> Option<TabRef> {
         let group = self.workspace.groups.get(index)?;
         let mut panes = vec![group.focus.clone()];
         panes.extend(group.layout.leaves());
@@ -187,9 +197,12 @@ impl MainWindow {
         if self.kit.record().faults().is("rename-follows-index") {
             return (tab.place < groups.len()).then_some(tab.place);
         }
-        tab.panes
-            .iter()
-            .find_map(|pane| groups.iter().position(|group| group.layout.leaves().contains(pane)))
+        place_of(groups, &tab.panes)
+    }
+
+    /// The held tab as it is now, with the panes it has now; None when it was closed.
+    pub(super) fn held_tab(&self, tab: &TabRef) -> Option<&boltty_core::WorkspaceGroup> {
+        self.workspace.groups.get(self.tab_of(tab)?)
     }
 
     /// Whether tab `index` has a saved name.
@@ -657,5 +670,49 @@ impl MainWindow {
             window.set_window_title(&title);
             self.rename.window_title = title;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::place_of;
+    use boltty_core::{
+        WorkspaceGroup,
+        layout::{Axis, Layout},
+    };
+
+    fn tab(panes: &[&str]) -> WorkspaceGroup {
+        let mut layout = Layout::Leaf(panes[0].to_owned());
+        for pane in &panes[1..] {
+            layout = Layout::Split {
+                axis: Axis::Columns,
+                ratio: 0.5,
+                first: Box::new(layout),
+                second: Box::new(Layout::Leaf((*pane).to_owned())),
+            };
+        }
+        WorkspaceGroup { layout, focus: panes[0].to_owned(), name: None }
+    }
+
+    fn held(panes: &[&str]) -> Vec<String> {
+        panes.iter().map(|pane| (*pane).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_held_tab_is_found_with_the_panes_it_has_now() {
+        let groups = [tab(&["a"]), tab(&["b", "c"])];
+        // Held with one pane, split since.
+        let place = place_of(&groups, &held(&["b"]));
+        assert_eq!(place, Some(1));
+        assert_eq!(groups[1].layout.leaves(), ["b", "c"]);
+        // Its first pane has closed; the other one still says where it is.
+        assert_eq!(place_of(&groups, &held(&["gone", "c"])), Some(1));
+    }
+
+    #[test]
+    fn a_held_tab_is_found_where_it_moved_and_not_once_it_closed() {
+        assert_eq!(place_of(&[tab(&["b"]), tab(&["a"])], &held(&["a"])), Some(1));
+        assert_eq!(place_of(&[tab(&["b"]), tab(&["c"])], &held(&["a"])), None);
+        assert_eq!(place_of(&[], &held(&["a"])), None);
     }
 }

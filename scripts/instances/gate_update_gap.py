@@ -259,6 +259,13 @@ CHECKS = [
     ("G6", "other-build", upgraded(beside=False)),
 ]
 
+# fault -> the checks it must fail, as the header says (gate-final.sh reads this map).
+FAULTS = {
+    "gap-notice-stays": ("G2",),
+    "lost-stays-lost": ("G3",),
+    "build-line-stays": ("G5",),
+}
+
 
 def main() -> int:
     ns = kit.make_arg_parser("Gate for the moment a session server is replaced").parse_args()

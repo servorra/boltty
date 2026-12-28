@@ -337,6 +337,14 @@ CHECKS: list[tuple[str, str, Callable[[Scene, Expect], None]]] = [
     ("HH6", "other-panels", hh6),
 ]
 
+# fault -> the checks it must fail, as the header says (gate-final.sh reads this map).
+FAULTS = {
+    "remote-tab-asks-local-shell": ("HH1",),
+    "remote-projects-on-this-disk": ("HH2",),
+    "local-reads": ("HH3", "HH4", "HH5"),
+    "remote-history-local-repository": ("HH6",),
+}
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="The hostile host gate.")
@@ -346,6 +354,8 @@ def main() -> int:
     parser.add_argument("--show", action="store_true", help="print every call that names the planted folder")
     parser.add_argument("--keep", action="store_true")
     args = parser.parse_args()
+    if unknown := {name.strip() for name in args.only.split(",") if name.strip()} - {number for number, _, _ in CHECKS}:
+        parser.error(f"unknown checks: {', '.join(sorted(unknown))}")
     args.server = args.cli = None
     if not shutil.which("strace"):
         print(f"{GATE}: FAIL strace is not installed", flush=True)

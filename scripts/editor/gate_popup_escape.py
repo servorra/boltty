@@ -45,7 +45,18 @@ sys.path.insert(0, str(HERE.parent / "window-chrome"))
 sys.path.insert(0, str(HERE.parent / "remote"))
 
 GATE = "gate-popup-escape"
-FAULTS = ("escape-leaves-popup",)
+# fault -> the checks it must fail, as the header says (gate-final.sh reads this map).
+FAULTS = {
+    "escape-leaves-popup": (
+        "E-outline",
+        "E-outline-click",
+        "E-rename-click",
+        "Q-question",
+        "Q-question-click",
+        "Q-window",
+        "Q-window-click",
+    ),
+}
 
 
 def parse() -> argparse.Namespace:

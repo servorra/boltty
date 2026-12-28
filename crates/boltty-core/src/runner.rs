@@ -421,6 +421,9 @@ impl Engine {
     fn add_runner_with(&self, pane: String, state: RunnerState) -> Arc<Runner> {
         let runner = Arc::new(Runner { pane: pane.clone(), state: Mutex::new(state), changed: Condvar::new() });
         self.0.1.runners.add(runner.clone());
+        if let Ok(tab) = self.tab(&pane, true) {
+            tab.runs.store(true, std::sync::atomic::Ordering::Release);
+        }
         if let Some(logs) = self.0.1.logs.get() {
             logs.runner(&pane);
         }
@@ -592,7 +595,7 @@ fn launch(engine: &Engine, runner: &Arc<Runner>) -> Option<String> {
             &runner.pane,
             lease,
             true,
-            Launch { argv: job.argv, cwd: &job.cwd, logo_first: false, appearance: None, env: job.env, owner: false },
+            Launch { argv: job.argv, cwd: &job.cwd, logo_first: false, appearance: None, env: job.env, owner: false, shell: false },
         )?;
         let mut commands = tab.commands.lock().unwrap();
         commands.all.retain(|key, _| *key == id || kept.contains(key));

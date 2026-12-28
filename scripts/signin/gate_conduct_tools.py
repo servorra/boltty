@@ -15,6 +15,9 @@ out from plan section 4.3 before any build.
   E48 masked, cut     A pane that printed the output secret: read_screen and read_block (the printf run as a block) give
                       a result with no 8 consecutive characters of the secret and a run of 8 or more "*"; a block that
                       printed 40,000 bytes gives a result of at most 16,384 bytes (and more than 1,000).
+  E48b let go of      With finished_output_mib 16 a small command, then one of 9 MiB in the same pane: read_block of the
+                      small one (number 2) is an error that says exactly "error: the output of command ID is no longer
+                      kept: a pane keeps 16 MiB of its finished commands".
   E49 nothing runs    propose_command {command: "touch MARKER"}: the answer's `proposed` is that command, the result the
                       provider gets is "Put in the input." (not an error), and MARKER is not made within 2 s.
   E50 unknown tool    A call to bash or run_command gets is_error true and "error: no such tool" and runs nothing
@@ -39,6 +42,7 @@ Fail = ck.Fail
 FAULTS = {
     "tool-unmasked": ["E48"],
     "tool-no-cut": ["E48"],
+    "gone-output-reads-empty": ["E48b"],
     "propose-runs": ["E49"],
     "unknown-tool-runs": ["E50"],
     "unknown-tool-free": ["E51"],
@@ -166,6 +170,30 @@ def e48(g, app, fault, keep):
         if not 1000 < size <= 16384:
             wrong.append(f"the 40,000 byte block's result is {size} bytes, want 1,001 to 16,384")
     g.say("E48", not wrong, "; ".join(wrong))
+
+
+@G.check("E48b", "let-go-of")
+def e48b(g, app, fault, keep):
+    wrong = []
+    with ck.stage(app, fault, keep, settings={"finished_output_mib": 16}) as (server, owner, fake):
+        configure(owner, fake, ai_context_lines=0)
+        tab = ck.pane(owner, shell=False)
+        ids = []
+        for script in ("echo small", "head -c 9437184 /dev/zero | tr '\\000' x"):
+            started = owner.call(1, "run", tab_id=tab, argv=["/bin/sh", "-c", script], cwd=str(server.home))
+            ids.append(started["command_id"])
+            if not owner.call(1, "wait", tab_id=tab, command_id=ids[-1], timeout_ms=20000).get("done"):
+                raise Fail(f"{script!r} did not end within 20 s")
+        _, posts = run(
+            owner, tab, fake, "and the first", [ck.tool_step("read_block", {"number": 2}), ck.text_step("done.")]
+        )
+        results = ck.tool_results(posts[-1]) if len(posts) > 1 else []
+        said = f"the output of command {ids[0]} is no longer kept: a pane keeps 16 MiB of its finished commands"
+        want = [(True, f"error: {said}")]
+        got = [(is_error, text) for _, is_error, text in results]
+        if got != want:
+            wrong.append(f"read_block gave {str(got)[:300]}, want {want}")
+    g.say("E48b", not wrong, "; ".join(wrong))
 
 
 @G.check("E49", "propose-runs-nothing")

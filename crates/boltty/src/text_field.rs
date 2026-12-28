@@ -440,7 +440,11 @@ impl TextField {
         let run = |len: usize, underlined: bool| TextRun {
             len,
             color: paint(look.ink, 1.0),
-            underline: underlined.then(|| UnderlineStyle { thickness: px(1.0), color: None, wavy: false }),
+            underline: underlined.then(|| UnderlineStyle {
+                thickness: px(t::COMPOSED_UNDERLINE_WIDTH),
+                color: None,
+                wavy: false,
+            }),
             ..style.to_run(len)
         };
         let runs: Vec<TextRun> = [(composed.start, false), (composed.len(), true), (text.len() - composed.end, false)]

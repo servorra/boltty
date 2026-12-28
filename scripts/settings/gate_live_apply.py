@@ -941,6 +941,9 @@ def run_window(elements, numbers, body):
 
 
 def main():
+    if unknown := [number for number in sorted(ONLY) if number not in NAMES]:
+        print(f"no such check: {', '.join(unknown)}; the checks are {', '.join(NAMES)}", file=sys.stderr)
+        return 2
     run_window(WINDOW_ONE, [f"L{n}" for n in range(1, 12)], window_one)
     run_window(WINDOW_TWO, [f"L{n}" for n in range(12, 16)], window_two)
     expected = [n for n in NAMES if wanted(n)]

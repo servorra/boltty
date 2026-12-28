@@ -415,6 +415,16 @@ CHECKS = [
 def _extra_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--old-bin", type=Path, help="F11: a folder with an earlier release's programs")
 
+# fault -> the checks it must fail, as the header says (gate-final.sh reads this map).
+FAULTS = {
+    "facts-attached-stays": ("F2",),
+    "facts-to-panes": ("F5",),
+    "value-unlimited": ("F7",),
+    "value-lost-on-update": ("F8", "F9"),
+    "value-typed": ("F9",),
+    "value-any-driver": ("F10",),
+}
+
 
 def main() -> int:
     parser = kit.make_arg_parser("Gate for ls --json and value NAME KEY [VALUE]", extra=_extra_args)

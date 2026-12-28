@@ -60,7 +60,7 @@ ROWS, COLUMNS = 24, 80
 WAIT_S = 10.0
 QUESTION = "Discard unsaved edits and quit? y/N"
 CTRL_C, CTRL_Q, CTRL_S = b"\x03", b"\x11", b"\x13"
-PROGRAM_FAULTS = {"save-error-latches": ["TE7", "TE12"], "paste-keeps-cr": ["TE10"]}
+FAULTS = {"save-error-latches": ["TE7", "TE12"], "paste-keeps-cr": ["TE10"]}
 
 
 class Wrong(Exception):
@@ -82,7 +82,7 @@ class Editor:
         fcntl.ioctl(self.slave, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLUMNS, 0, 0))
         self.settings = termios.tcgetattr(self.slave)
         env = {"PATH": "/usr/bin:/bin", "HOME": str(home), "TERM": "xterm-256color", "LANG": "C.UTF-8"}
-        if fault in PROGRAM_FAULTS:
+        if fault in FAULTS:
             env["BOLTTY_EDIT_FAULT"] = fault
         self.proc = subprocess.Popen(
             [str(cli), "edit", *args],
@@ -367,13 +367,13 @@ def main() -> int:
     parser.add_argument("--cli", type=Path)
     parser.add_argument("--app", type=Path)
     parser.add_argument("--only", default="")
-    parser.add_argument("--fault", choices=[*CHECKS, *PROGRAM_FAULTS])
+    parser.add_argument("--fault", choices=[*CHECKS, *FAULTS])
     parser.add_argument("--keep", action="store_true")
     args = parser.parse_args()
     cli = args.cli or (args.app.with_name("boltty-cli") if args.app else REPO / "target/release/boltty-cli")
     if not cli.is_file():
         parser.error(f"no program at {cli}")
-    chosen = [name for name in args.only.split(",") if name] or PROGRAM_FAULTS.get(args.fault, list(CHECKS))
+    chosen = [name for name in args.only.split(",") if name] or FAULTS.get(args.fault, list(CHECKS))
     if unknown := set(chosen) - set(CHECKS):
         parser.error(f"unknown checks: {', '.join(sorted(unknown))}")
     if os.geteuid() == 0:

@@ -336,6 +336,16 @@ What every server's logs share. Whether a server logs, and what, is its own **Lo
 | Log file size | `log_file_mib` | Field, 1 to 4096. "MiB. A file that reaches it moves aside as .1, .2 and so on; nothing is deleted." |
 | Keep logs for | `log_keep_days` | Field, 0 to 36500. "Days. 0 keeps every log; otherwise older session folders go when the server starts." |
 
+**Kept output**
+
+What the session server keeps in memory of what programs print, for scripts and agents to read (see
+[the agent API](agent-api.md)). It is not the pane's scrollback. A change reaches open panes at once.
+
+| Row | Key | Control |
+| --- | --- | --- |
+| Shell output | `shell_output_mib` | Field, 1 to 8. "MiB, 1 to 8, for each pane with your shell. More lets scripts and agents read further back and takes more memory. Your scrollback is not part of it." Another number: "Shell output takes a number from 1 to 8." |
+| Finished commands' output | `finished_output_mib` | Field, 0 or 16 to 4096. "MiB for each pane, 16 to 4096; 0 is no limit. For commands scripts and agents start in a pane: past it the oldest output goes and can no longer be read, exit codes stay." Another number: "Finished commands' output takes 0 (no limit) or a number from 16 to 4096." |
+
 **After a restart**
 
 With Restore layout off, the other rows in this group cannot change.

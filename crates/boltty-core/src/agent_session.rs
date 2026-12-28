@@ -259,7 +259,7 @@ impl Engine {
     }
 
     /// The prompt as the agent gets it: the text, then each attached block's command and output, all masked.
-    fn prompt_text(&self, text: &str, blocks: Option<&Value>) -> Result<String, CoreError> {
+    pub(super) fn prompt_text(&self, text: &str, blocks: Option<&Value>) -> Result<String, CoreError> {
         let unmasked = crate::faults::planted("acp-context-unmasked");
         let mask = |text: &str| -> Result<String, CoreError> {
             if unmasked { Ok(text.to_owned()) } else { self.0.1.policy.text(text, true) }
@@ -277,6 +277,7 @@ impl Engine {
             if !state.done() {
                 return Err(error("busy", "an attached command is still running"));
             }
+            command.still_kept(&state)?;
             // The masked copy of the output is kept beside the raw one as the command runs.
             let output = if unmasked { &state.output } else { &state.safe };
             let output = String::from_utf8_lossy(&output.iter().copied().collect::<Vec<u8>>()).into_owned();

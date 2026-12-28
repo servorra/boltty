@@ -587,6 +587,9 @@ def run_window(group, elements, body):
 
 
 def main():
+    if unknown := [number for number in sorted(ONLY) if number not in NAMES and number not in GROUPS]:
+        print(f"no such check: {', '.join(unknown)}; the checks are {', '.join([*GROUPS, *NAMES])}", file=sys.stderr)
+        return 2
     run_window("M3", COMMON + ["<command_input>classic</command_input>"], m3)
     run_window(
         "M5",

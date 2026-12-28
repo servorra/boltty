@@ -710,6 +710,19 @@ CHECKS = [
 def _extra_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--old-bin", type=Path, help="H16, H17: a folder with an earlier release's programs")
 
+# fault -> the checks it must fail, as the header says (gate-final.sh reads this map).
+FAULTS = {
+    "runs-queue-dropped": ("H1", "H3", "H15"),
+    "runs-not-followed": ("H1", "H4"),
+    "run-record-twice": ("H1", "H4"),
+    "run-asked-again-blindly": ("H6",),
+    "run-output-from-start": ("H2",),
+    "run-follows-any-server": ("H13",),
+    "run-env-on-disk": ("H11",),
+    "runs-limit-ignored": ("H15",),
+    "run-start-during-update": ("H18",),
+}
+
 
 def main() -> int:
     parser = kit.make_arg_parser("Gate for runs that go on through a server update", extra=_extra_args)

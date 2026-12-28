@@ -122,20 +122,6 @@ PASTE_FIELDS: list[kit.Field] = [
 SECRET = "alpha beta"
 COPY_KEYS = ("ctrl+a", "ctrl+c", "ctrl+Insert", "ctrl+shift+c", "ctrl+x", "shift+Home", "shift+Delete")
 
-FAULTS = (
-    "space-not-a-chord",
-    "secret-copies",
-    "field-click-drops-keys",
-    "field-drops-space",
-    "paste-keeps-controls",
-    "paste-cuts-long",
-    "paste-joins-lines",
-    "paste-refused-deselects",
-    "side-shell-paste-answers",
-    "side-shell-password-leaks",
-)
-
-
 def holds(win: PaneWindow, field: kit.Field, want: str, seconds: float = 3.0) -> str | None:
     """What the field reads once it reads `want`, else what it reads when the time is up."""
     wait(lambda: field.read(win) == want, seconds)
@@ -470,6 +456,25 @@ CHECKS: dict[str, tuple[str, Callable[[Suite, Expect], Any]]] = {
     "P6-settings": ("selection-kept", kept_selection(ROW, LONG)),
     "P6-server": ("selection-kept", kept_selection(SERVER, LONG)),
     "P6-editor-rename": ("selection-kept", kept_selection(RENAME_SYMBOL, LONG)),
+}
+
+
+def group(prefix: str) -> tuple[str, ...]:
+    return tuple(name for name in CHECKS if name.startswith(prefix))
+
+
+# fault -> the checks it must fail, as the header says (gate-final.sh reads this map).
+FAULTS = {
+    "space-not-a-chord": ("SP-find", "SP-switcher", "SP-agents"),
+    "secret-copies": group("TS-"),
+    "field-click-drops-keys": ("KB-history", "KB-switcher"),
+    "field-drops-space": group("SP-"),
+    "paste-keeps-controls": group("TV-"),
+    "paste-cuts-long": group("P5-"),
+    "paste-joins-lines": ("P2", *group("P4-")),
+    "paste-refused-deselects": group("P6-"),
+    "side-shell-paste-answers": ("P1",),
+    "side-shell-password-leaks": ("P3",),
 }
 
 

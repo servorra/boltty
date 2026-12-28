@@ -200,6 +200,9 @@ def f3(win: SideWindow) -> None:
 
 def main() -> int:
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
+    if unknown := [number for number in sorted(ONLY) if number not in NAMES]:
+        print(f"no such check: {', '.join(unknown)}; the checks are {', '.join(NAMES)}", file=sys.stderr)
+        return 2
     if FAULT and FAULT not in FAULTS:
         raise SystemExit(f"unknown fault {FAULT!r}; the faults are {', '.join(FAULTS)}")
     for number, step in (("F1", f1), ("F2", f2), ("F3", f3)):

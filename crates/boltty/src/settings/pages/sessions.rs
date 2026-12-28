@@ -7,11 +7,13 @@ use std::rc::Rc;
 
 use boltty_core::{SessionList, SessionNames, SharedPaneSize};
 use boltty_state::attach::{Chord, PrefixKeys, SplitPane, StatusLine};
-use boltty_state::config::{Config, RESTORE_PROGRAM_BYTES, RESTORE_PROGRAMS_MOST, RestoreAgents, RestoreWhen, WindowTabs};
+use boltty_state::config::{
+    Config, RESTORE_PROGRAM_BYTES, RESTORE_PROGRAMS_MOST, RestoreAgents, RestoreWhen, WindowTabs, finished_output_takes,
+};
 use serde_json::{Value, json};
 
 use crate::control_record::Faults;
-use crate::settings::{ButtonAction, Note, PageContext, Removes, Row, whole_number};
+use crate::settings::{ButtonAction, Note, PageContext, Removes, Row, RowControl, whole_number};
 
 /// The settings keys of the programs' rows, by place in `restore_programs`: one for each of the most it may hold.
 const PROGRAM_KEYS: [&str; 32] = [
@@ -415,6 +417,7 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
     .into_iter()
     .chain(window_rows(config))
     .chain(log_rows(config))
+    .chain(kept_output_rows(config, context.faults))
     .chain(restore_rows(config, context.faults))
     .collect()
 }
@@ -464,6 +467,59 @@ fn log_rows(config: &Config) -> Vec<Row> {
         )
         .within_saying(0, 36_500, "Keep logs for takes a number from 0 to 36,500."),
     ]
+}
+
+/// What the banner says to a size Finished commands' output does not take.
+const FINISHED_OUTPUT_PROBLEM: &str = "Finished commands' output takes 0 (no limit) or a number from 16 to 4096.";
+
+/// The text of Finished commands' output as its number: 0, or from the size that holds a whole command.
+fn finished_output(text: &str) -> Result<Value, String> {
+    whole_number(text).and_then(|value| {
+        if value.as_u64().is_some_and(finished_output_takes) { Ok(value) } else { Err(FINISHED_OUTPUT_PROBLEM.to_owned()) }
+    })
+}
+
+/// The "Kept output" group: how much of what programs print the session server keeps in memory for scripts and agents,
+/// beside the lines a pane shows. The planted faults: `kept-rows-ungrouped` leaves out the group's label,
+/// `kept-rows-not-written` writes nothing, `kept-rows-take-any` passes every whole number on to the settings file.
+fn kept_output_rows(config: &Config, faults: Faults) -> Vec<Row> {
+    let mut rows = vec![
+        Row::field(
+            "shell_output_mib",
+            "Shell output",
+            "MiB, 1 to 8, for each pane with your shell. More lets scripts and agents read further back and takes more \
+             memory. Your scrollback is not part of it.",
+            config.sessions.shell_output_mib.to_string(),
+            whole_number,
+        )
+        .within_saying(1, 8, "Shell output takes a number from 1 to 8.")
+        .in_group("Kept output"),
+        Row::field(
+            "finished_output_mib",
+            "Finished commands' output",
+            "MiB for each pane, 16 to 4096; 0 is no limit. For commands scripts and agents start in a pane: past it the \
+             oldest output goes and can no longer be read, exit codes stay.",
+            config.sessions.finished_output_mib.to_string(),
+            finished_output,
+        )
+        .within_saying(0, 4096, FINISHED_OUTPUT_PROBLEM),
+    ];
+    for row in &mut rows {
+        if faults.is("kept-rows-ungrouped") {
+            row.group = None;
+        }
+        if faults.is("kept-rows-not-written") {
+            row.writes = Some(Rc::new(|_: &Value| Vec::new()));
+        }
+        if faults.is("kept-rows-take-any") {
+            row.range = None;
+            row.range_problem = None;
+            if let RowControl::Field { parse, .. } = &mut row.control {
+                *parse = whole_number;
+            }
+        }
+    }
+    rows
 }
 
 /// The "Windows" group (mockups/instances-windows.html): which tabs a window shows, and whether starting Boltty with

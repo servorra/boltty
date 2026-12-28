@@ -276,6 +276,12 @@ CHECKS = [
     ("U11", "readers-not-cut", check_u11),
 ]
 
+# fault -> the checks it must fail, as the header says (gate-final.sh reads this map).
+FAULTS = {
+    "run-record-twice": ("U9",),
+    "update-cuts-readers": ("U11",),
+}
+
 
 def main() -> int:
     ns = kit.make_arg_parser("Gate for updates beside commands started by run").parse_args()

@@ -26,7 +26,7 @@ import expected as chrome  # noqa: E402
 # `SHORTCUT_COMMANDS`): the window's own commands, then every other action with a shortcut (Marc, Y34: the palette lists
 # every action that has a shortcut), the agent ones flagged because Post-AI mode leaves them out; then a "Go to" entry
 # for each tab but the active one. The worktree commands stand between Search history and About Boltty, as the
-# worktree tab mockup names them.
+# worktree tab mockup names them. The names and their order are docs/shortcuts.md's table (Command palette).
 PALETTE_OWN_COMMANDS = (
     "New tab",
     "Split right",
@@ -35,17 +35,25 @@ PALETTE_OWN_COMMANDS = (
     "Show or hide the tools panel",
 )
 PALETTE_SETTINGS = "Settings"
-# Right after Settings: the history panel's entry (it names Ctrl+R, the input's own key) and the About dialog.
+# Right after Settings: the pages and servers, the history panel's entry (it names Ctrl+R, the input's own key) and the
+# About dialog.
 PALETTE_AFTER_SETTINGS = (
+    ("Accounts & models\u2026", True),
+    ("Servers\u2026", False),
+    ("Compact the conversation", True),
     ("Search history", False),
     ("New worktree tab", False),
     ("Start an agent in a new worktree", True),
     ("Worktrees", False),
+    ("Connect to host\u2026", False),
     ("About Boltty", False),
 )
 PALETTE_SHORTCUT_COMMANDS = (
     ("Next session", False),
     ("Rename tab", False),
+    ("Move tab up", False),
+    ("Move tab down", False),
+    ("New window", False),
     # Grouping per project (Marc 2026-11-27, R3): the user switches between projects.
     ("Switch project", False),
     ("Pane to the left", False),
@@ -54,6 +62,7 @@ PALETTE_SHORTCUT_COMMANDS = (
     ("Pane below", False),
     ("Copy", False),
     ("Paste", False),
+    ("Copy mode", False),
     ("Find", False),
     ("Open file", False),
     ("Compose", False),
@@ -67,10 +76,26 @@ PALETTE_SHORTCUT_COMMANDS = (
     # Y52 to Y63); Post-AI mode shows none of AI help, so they are flagged like the agent ones.
     ("Ask for a command", True),
     ("Help panel", True),
+    # Follows the Help panel wherever that is listed.
+    ("Open in its own window", True),
+    ("Side shell", False),
     ("Pane agent access", True),
     ("Stop agents", True),
     # No shortcut: it follows Stop agents, the command it undoes.
     ("Resume agents", True),
+    ("Pane Classic mode", False),
+    ("Move project up", False),
+    ("Move project down", False),
+)
+# A local window's: its session server, then the windows of that server (one window, so no other to move a tab to).
+PALETTE_LOCAL_COMMANDS = (
+    "Restart session server",
+    "Reset session server\u2026",
+    "Update the session server",
+    "Stop session server",
+    "Move tab to new window",
+    "Merge all windows into this one",
+    "Reopen closed window\u2026",
 )
 # The most rows the palette shows at once (crates/boltty/src/tokens.rs, PALETTE_VISIBLE_ROWS).
 PALETTE_VISIBLE_ROWS = 10
@@ -87,6 +112,7 @@ def palette_commands(other_tabs=(), side_tabs=False, post_ai=False):
         list(PALETTE_OWN_COMMANDS)
         + [switch, PALETTE_SETTINGS, *after]
         + shortcuts
+        + list(PALETTE_LOCAL_COMMANDS)
         + [f"Go to {title}" for title in other_tabs]
     )
 

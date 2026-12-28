@@ -1437,6 +1437,20 @@ impl Config {
                         .filter(|n| *n <= boltty_core::SCROLLBACK_CAP)
                         .ok_or("scrollback_lines must be an integer between 0 and 100000")?;
                 }
+                "shell_output_mib" => {
+                    config.sessions.shell_output_mib = value
+                        .as_u64()
+                        .and_then(|n| usize::try_from(n).ok())
+                        .filter(|n| boltty_core::SHELL_OUTPUT_MIB.contains(n) || crate::faults::planted("kept-range-unchecked"))
+                        .ok_or("shell_output_mib must be an integer between 1 and 8")?;
+                }
+                "finished_output_mib" => {
+                    config.sessions.finished_output_mib = value
+                        .as_u64()
+                        .filter(|n| finished_output_takes(*n) || crate::faults::planted("kept-range-unchecked"))
+                        .and_then(|n| usize::try_from(n).ok())
+                        .ok_or("finished_output_mib must be 0 (no limit) or an integer between 16 and 4096")?;
+                }
                 "detached_window" => {
                     config.sessions.detach_others = match value.as_str() {
                         Some("cover") => true,
@@ -1593,6 +1607,11 @@ impl DefaultValue {
     }
 }
 
+/// Whether `finished_output_mib` takes `mib`: 0 for no limit, or a size that holds a whole command.
+pub fn finished_output_takes(mib: u64) -> bool {
+    mib == 0 || usize::try_from(mib).is_ok_and(|mib| boltty_core::FINISHED_OUTPUT_MIB.contains(&mib))
+}
+
 /// The values a setting takes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Range {
@@ -1697,6 +1716,9 @@ pub const DEFAULTS: &[SettingDefault] = {
         setting("session_names", Text("title"), Choices(&["title", "plain", "title_and_handle"])),
         setting("shared_pane_size", Text("latest"), Choices(&["latest", "smallest", "largest"])),
         setting("max_terminals", Whole(128), Range::Whole(8, 256)),
+        setting("shell_output_mib", Whole(1), Range::Whole(1, 8)),
+        // 0, or 16 to 4096 (`finished_output_takes`).
+        setting("finished_output_mib", Whole(64), Free),
         setting("detached_window", Text("cover"), Choices(&["cover", "never"])),
         setting("session_menu_entries", Bool(true), Free),
         setting("pane_commands", Text("verbs_and_ask"), Choices(&["verbs_and_ask", "verbs", "ask_every_time", "off"])),
@@ -1811,6 +1833,26 @@ mod defaults_tests {
         }
         // Left out, the terminal's colours follow the theme.
         assert_eq!(Config::window_defaults().terminal_colors, TerminalColors::default());
+    }
+
+    #[test]
+    fn the_sizes_of_kept_output_are_checked() {
+        let sizes = |config: Config| (config.sessions.shell_output_mib, config.sessions.finished_output_mib);
+        assert_eq!(sizes(Config::read_json("{}").unwrap().0), (1, 64));
+        for (shell, finished) in [(1, 0), (8, 16), (3, 4096)] {
+            let set = serde_json::json!({"shell_output_mib": shell, "finished_output_mib": finished});
+            assert_eq!(sizes(Config::read_json(&set.to_string()).unwrap().0), (shell, finished));
+        }
+        for (key, values, says) in [
+            ("shell_output_mib", ["0", "9", "-1", "1.5", "\"2\""], "shell_output_mib must be an integer between 1 and 8"),
+            ("finished_output_mib", ["1", "15", "4097", "16.5", "\"64\""],
+                "finished_output_mib must be 0 (no limit) or an integer between 16 and 4096"),
+        ] {
+            for value in values {
+                let error = Config::read_json(&format!("{{\"{key}\": {value}}}")).unwrap_err();
+                assert!(error.to_string().contains(says), "{key} = {value}: {error}");
+            }
+        }
     }
 
     #[test]

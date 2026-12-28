@@ -226,6 +226,13 @@ CHECKS = [
 def _extra_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--old-bin", type=Path, help="Z9: a folder with an earlier release's programs")
 
+# fault -> the checks it must fail, as the header says (gate-final.sh reads this map).
+FAULTS = {
+    "size-ignored": ("Z1", "Z2", "Z3", "Z6", "Z8", "Z9"),
+    "size-swapped": ("Z1", "Z2", "Z3", "Z6", "Z8", "Z9"),
+    "size-not-checked": ("Z4",),
+}
+
 
 def main() -> int:
     parser = kit.make_arg_parser("Gate for new --size and run --size", extra=_extra_args)

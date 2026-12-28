@@ -538,6 +538,18 @@ CHECKS = [
 def _extra_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--old-bin", type=Path, help="P6: a folder with an earlier release's programs")
 
+# fault -> the checks it must fail, as the header says (gate-final.sh reads this map).
+FAULTS = {
+    "pane-server-not-asked": ("P1", "P8"),
+    "pane-silence-refused": ("P6",),
+    "pane-silence-allowed": ("P3", "P11", "P12"),
+    "pane-answer-awaited": ("P3",),
+    "pane-answer-any-process": ("P4",),
+    "pane-answer-owner-only": ("P8", "P9"),
+    "pane-question-unbounded": ("P9",),
+    "pane-look-in-accept": ("P10",),
+}
+
 
 def main() -> int:
     ns = kit.make_arg_parser("Gate for asking the pane's own server", extra=_extra_args).parse_args()

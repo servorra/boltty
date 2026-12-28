@@ -19,12 +19,15 @@ Expected results, worked out before gate-final.sh was changed:
   FS3 only      the "prove" function, run on a scratch gate that takes --only: the good run has neither --fault nor
                 --only; each planted fault is run with `--fault F --only CHECKS` (none for a fault with no checks);
                 a gate without --only gets `--fault F` alone; a fault that does not fail every named check is
-                reported "not caught" and prove returns non-zero; all caught gives "3 of 3 planted faults caught" and 0.
+                reported "not caught" and prove returns non-zero; "FAIL C1: why" counts as "FAIL C1 name: why" does; a
+                gate that takes --only through instance_kit's make_arg_parser gets it too; all caught gives "3 of 3 planted faults caught" and 0.
   FS4 lock      a scratch gate that, like the window gates, waits for the gate lock unless BOLTTY_GATE_LOCK_HELD=1
                 says its caller holds it, passes under prove, good run and fault run, within 30 s.
   FS5 env       the dry run with BOLTTY_FINAL_OLD_SERVER, BOLTTY_FINAL_OLD_WINDOW, BOLTTY_FINAL_PACKAGES (two files)
                 and BOLTTY_FINAL_SYSTEMD=1 set: the handover, one-boltty and sessions-p1 lines hold exactly the
                 extra arguments written in ENV_LINES.
+  FS6 no-empty  in that listing, every "prove" step has at least one fault line, and the dry run writes nothing to
+                standard error (a fault map that cannot be read says so there).
 
 Planted faults (the gate changes its scratch copy of gate-final.sh):
   only-dropped      the copy never adds --only to a fault run (FS2, FS3).
@@ -32,6 +35,9 @@ Planted faults (the gate changes its scratch copy of gate-final.sh):
   dry-run-prepares  the copy pins and makes the run folder in a dry run (FS1).
   restore-dropped   the copy has no `restore` step (FS1).
   fault-doubled     the copy lists each fault of a gate's map twice (FS2).
+  maps-unread       the copy reads no gate's map (FS6).
+  shared-only-lost  the copy looks for --only in the gate's own source alone (FS3).
+  colon-not-read    the copy wants a blank after a failed check's number (FS3).
 
 Prints "PASS FSn name" or "FAIL FSn name: why" per check, then PASS (exit 0) or FAIL (exit 1).
 """
@@ -48,8 +54,8 @@ import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-CHECKS = ("FS1", "FS2", "FS3", "FS4", "FS5")
-NAMES = {"FS1": "dry-run", "FS2": "faults", "FS3": "only", "FS4": "lock", "FS5": "env"}
+CHECKS = ("FS1", "FS2", "FS3", "FS4", "FS5", "FS6")
+NAMES = {"FS1": "dry-run", "FS2": "faults", "FS3": "only", "FS4": "lock", "FS5": "env", "FS6": "no-empty"}
 # fault -> the checks it must fail (gate-final.sh reads this map).
 FAULTS = {
     "only-dropped": ("FS2", "FS3"),
@@ -57,6 +63,9 @@ FAULTS = {
     "dry-run-prepares": ("FS1",),
     "restore-dropped": ("FS1",),
     "fault-doubled": ("FS2",),
+    "maps-unread": ("FS6",),
+    "shared-only-lost": ("FS3",),
+    "colon-not-read": ("FS3",),
 }
 STEP_LINE = re.compile(r"^step (\S+) \((\w+), estimate (\S+) min\)$")
 # The 2.1 steps: name -> (kind, the command of its `good:` or `run:` line; {R} is the run folder).
@@ -151,6 +160,12 @@ class Rig:
                 "        faults_of \"$gate\"\n    } | awk '!seen[$1]++'",
                 '        faults_of "$gate"\n        faults_of "$gate"\n    }',
             )
+        if self.fault == "maps-unread":
+            return replace("        faults_of \"$gate\"\n    } | awk", "    } | awk")
+        if self.fault == "shared-only-lost":
+            return replace("|make_arg_parser\\(", "")
+        if self.fault == "colon-not-read":
+            return replace('"^FAIL ${check}[ :]"', '"^FAIL $check "')
         return text
 
     def environment(self, extra: dict[str, str] | None = None) -> dict[str, str]:
@@ -304,6 +319,14 @@ FAKE_PLAIN = (
 )
 
 
+# The same gate as one that has --only from the instance gates' parser and writes "FAIL C1: why".
+FAKE_SHARED = (
+    FAKE_PLAIN.replace("import os, subprocess, sys\n", "import os, subprocess, sys  # make_arg_parser(\n")
+    .replace("FAIL {check} planted: {fault}", "FAIL {check}: {fault}")
+    .replace('"g1"', '"s1"')
+)
+
+
 def prove(rig: Rig, gate: Path, extra_env: dict[str, str]) -> tuple[int, str, str]:
     """Runs gate-final.sh's prove on `gate`: (its exit status, the gate's record of its arguments, the log)."""
     record = rig.root / "record.txt"
@@ -355,6 +378,12 @@ def fs3(rig: Rig) -> list[str]:
     got = record.strip().splitlines()
     if got != ["good", "run --fault g1"] or status != 0:
         wrong.append(f"a gate without --only was run as {got} (status {status}), want ['good', 'run --fault g1']")
+    shared = rig.root / "fake_shared.py"
+    shared.write_text(FAKE_SHARED, encoding="utf-8")
+    status, record, log = prove(rig, shared, {})
+    got = record.strip().splitlines()
+    if got != ["good", "run --fault s1 --only C1"] or status != 0:
+        wrong.append(f"a gate with the shared --only was run as {got} (status {status}), log {log.strip()[-200:]!r}")
     return wrong
 
 
@@ -387,7 +416,17 @@ def fs5(rig: Rig) -> list[str]:
     return wrong
 
 
-BODIES = {"FS1": fs1, "FS2": fs2, "FS3": fs3, "FS4": fs4, "FS5": fs5}
+def fs6(rig: Rig) -> list[str]:
+    code, said, err = rig.dry_run()
+    if code != 0:
+        return [f"--dry-run exit {code}: {(err or said).strip()[-200:]}"]
+    wrong = [f"{name}: no planted fault" for name, step in parse(said).items() if step["kind"] == "prove" and not step["faults"]]
+    if err.strip():
+        wrong.append(f"standard error: {err.strip()[-300:]}")
+    return wrong
+
+
+BODIES = {"FS1": fs1, "FS2": fs2, "FS3": fs3, "FS4": fs4, "FS5": fs5, "FS6": fs6}
 
 
 def main() -> int:

@@ -1,5 +1,51 @@
 # Changelog
 
+## 2.8.0 - 2026-12-27
+
+### Security
+
+- A private key pasted at a prompt that runs it line by line: Ctrl+R, the saved history and `commands.log` show stars for its
+  lines and for the shell's answers, which repeat them. Since 2.2.0 they were saved as typed. Lines saved before stay in the
+  files: delete them in Ctrl+R and in the log folder, and replace the key.
+  Not covered yet: the raw output of a pane whose shell colours what you type (fish, for one), which a program allowed to
+  read the pane gets, and which `log` set to `commands_and_output` keeps.
+
+### Added
+
+- Up, Down and the grey suggestion in the command input also use the saved history: after this pane's own commands come
+  those of the other panes and the saved ones, newest first, each once. Commands that held a secret and commands agents ran
+  are left out, as in Ctrl+R. In a window for another machine they are that machine's.
+- Settings > Sessions has a group Kept output, with how much of what programs print the session server keeps for scripts and
+  agents: Shell output (`shell_output_mib`, 1 to 8 MiB, 1 by default) and Finished commands' output (`finished_output_mib`,
+  64 MiB for each pane by default, 0 for no limit). A change reaches open panes at once.
+
+### Changed
+
+- Up gives this pane's own commands first. It was one list for the whole window.
+- A command an agent ran in a pane is no longer offered with Up or as grey text.
+- After a restart a pane says so when its coding agent was started as part of a longer command, such as `cd x && claude`
+  or a loop: "Not started here: Claude Code was started as part of a longer command." It came back as a shell without a word.
+- A pane with your shell takes less memory: beside its scrollback the session server keeps the newest 1 MiB of the shell's
+  output instead of 8 MiB, raw and masked each. Commands started with the API's `run` and runs of `boltty-cli run` keep
+  8 MiB. An update from an older version gives the memory back too.
+- The finished commands that scripts and agents started in a pane keep 64 MiB of output together. The oldest output goes
+  first; the exit codes stay, and reading it says that it is no longer kept. One pane could hold up to 16 GiB. Runs of
+  `boltty-cli run` are not limited this way.
+- Output the session server lets go of leaves its memory at once. The system's allocator held on to much of it.
+- Tabs on top cost less processor time when there are many. With 47 tabs and a status line that changes 10 times a second a
+  window took about 9% of a core instead of about 16%.
+
+### Fixed
+
+- Commands with `****` in them that hold no secret are offered again with Up.
+- Commands run in a pane whose scrollback was full were all marked as holding a secret, so Up, the grey suggestion and
+  Ctrl+R left them out. Now only a command whose own text held one is. Commands saved with the wrong mark keep it: the
+  history file does not say which of them were safe.
+- **Follow the system** shows the dark theme again on a desktop that states no light or dark preference, or gives no
+  answer at all. Since 2.6.0 it got the light one. A window on a dark desktop no longer starts light for a moment.
+- Side tabs: a changed corner roundness shows at once, and the close button closes the tab it stands on also when two tabs
+  that look alike change places under the pointer.
+
 ## 2.7.2 - 2026-12-27
 
 ### Security

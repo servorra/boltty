@@ -426,6 +426,15 @@ CHECKS = [
 def _extra_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--old-bin", type=Path, required=True, help="the earlier release's programs")
 
+# fault -> the checks it must fail, as the header says (gate-final.sh reads this map).
+# gap-notice-stays is not here: it needs this build as --old-bin, and gate_update_gap.py runs it.
+FAULTS = {
+    "update-forgets-windows": ("O1",),
+    "old-window-refused": ("O2",),
+    "update-refuses-tab-move": ("O3",),
+    "update-refuses-side-shell": ("O4",),
+}
+
 
 def main() -> int:
     ns = kit.make_arg_parser("Gate for windows that stay open during an update", extra=_extra_args).parse_args()

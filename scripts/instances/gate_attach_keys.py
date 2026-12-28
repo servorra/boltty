@@ -396,6 +396,14 @@ CHECKS = [
     ("K8", "nothing-invented", with_rig(check_k8)),
 ]
 
+# fault -> the checks it must fail, as the header says (gate-final.sh reads this map).
+FAULTS = {
+    "attach-keys-never": ("K1", "K2", "K3", "K4", "K5", "K6", "K7"),
+    "attach-keys-always": ("K1", "K2", "K3", "K4", "K5", "K6", "K8"),
+    "attach-keys-left": ("K3", "K4", "K7"),
+    "attach-prefix-plain": ("K3", "K4", "K5", "K6", "K7"),
+}
+
 
 def main() -> int:
     parser = kit.make_arg_parser("Gate for extended keys in attached terminals")

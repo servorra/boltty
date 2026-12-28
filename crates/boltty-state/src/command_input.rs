@@ -1,5 +1,5 @@
-//! The command input at the bottom of a terminal pane: the text being written, its undo, the
-//! history it recalls and suggests from, Tab completion, and bash colours from tree-sitter.
+//! The command input at the bottom of a terminal pane: the text being written, its undo, Tab completion, and bash
+//! colours from tree-sitter. The commands it recalls and suggests are in `recall`.
 //! Nothing here touches the window or the shell: the window sends what `submit_bytes` returns.
 use std::path::Path;
 
@@ -140,56 +140,6 @@ impl LineEdit {
     /// A click (or a drag with `extend`) at a line and column.
     pub fn click(&mut self, line: usize, col: usize, extend: bool) { let at = self.offset(line, col); self.place(at, extend) }
     pub fn at_end(&self) -> bool { self.cursor == self.text.len() && self.anchor == self.cursor }
-}
-
-/// Commands this window knows, newest last, each once: the ones sent from here, the ones the
-/// panes' blocks ran, and the saved history (already masked by the server).
-#[derive(Clone, Debug, Default)]
-pub struct History { entries: Vec<String> }
-
-impl History {
-    pub fn entries(&self) -> &[String] { &self.entries }
-    pub fn push(&mut self, command: &str) {
-        let command = command.trim_end();
-        if command.trim().is_empty() || command.len() > 64 * 1024 { return; }
-        self.entries.retain(|e| e != command);
-        self.entries.push(command.to_owned());
-        if self.entries.len() > 5000 { self.entries.remove(0); }
-    }
-    /// Older commands, oldest first, that this window did not see itself.
-    pub fn add_older(&mut self, older: Vec<String>) {
-        let mut merged: Vec<String> = Vec::new();
-        for command in older.into_iter().chain(std::mem::take(&mut self.entries)) {
-            if command.trim().is_empty() { continue; }
-            merged.retain(|e| *e != command);
-            merged.push(command);
-        }
-        let skip = merged.len().saturating_sub(5000);
-        self.entries = merged.split_off(skip);
-    }
-    /// The rest of the newest command that starts with `text` and is longer (grey ghost text).
-    pub fn ghost(&self, text: &str) -> Option<&str> {
-        if text.is_empty() || text.contains('\n') { return None; }
-        self.entries.iter().rev().find(|e| e.len() > text.len() && e.starts_with(text) && !e.contains('\n'))
-            .map(|e| &e[text.len()..])
-    }
-    /// The next older (or newer) entry starting with `prefix` from `from` (an index; None starts past the newest).
-    pub fn step(&self, prefix: &str, from: Option<usize>, older: bool) -> Option<usize> {
-        let matches = |i: &usize| self.entries[*i].starts_with(prefix);
-        match (from, older) {
-            (None, true) => (0..self.entries.len()).rev().find(matches),
-            (Some(i), true) => (0..i).rev().find(matches),
-            (Some(i), false) => (i + 1..self.entries.len()).find(matches),
-            (None, false) => None,
-        }
-    }
-}
-
-/// The saved history's newest distinct commands typed by a person, oldest first. Rows whose
-/// text the server masked (a run of stars) are left out: they would run as literal stars.
-pub fn saved_commands(path: &Path, limit: usize) -> Vec<String> {
-    boltty_core::history::recent_commands(path, limit).unwrap_or_default()
-        .into_iter().filter(|c| !c.contains("****")).collect()
 }
 
 /// What Enter sends: the text in a bracketed paste and a carriage return, so the shell takes

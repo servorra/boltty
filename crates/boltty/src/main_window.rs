@@ -29,8 +29,8 @@ use boltty_state::{
 };
 use gpui::{
     AnyElement, App, AppContext, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent,
-    Keystroke, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement,
-    Render, Styled, Subscription, Task, Window, WindowBackgroundAppearance, canvas, div, px,
+    Keystroke, ModifiersChangedEvent, ParentElement, Render, Styled, Subscription, Task, Window,
+    WindowBackgroundAppearance, canvas, div, px,
 };
 use serde_json::{Value, json};
 
@@ -87,6 +87,7 @@ mod server_control;
 pub(crate) mod sessions;
 mod servers_page;
 mod settings_window;
+mod saved_recall;
 mod side_drag;
 mod side_panels;
 mod side_shell;
@@ -97,6 +98,7 @@ mod tab_switcher;
 #[cfg(feature = "test-popover")]
 mod test_popover;
 mod tools;
+mod top_tabs;
 mod window_drag;
 mod windows;
 mod worktree_tabs;
@@ -397,7 +399,8 @@ pub struct MainWindow {
     status: Status,
     /// Bumped whenever `status` fields shown in side tabs change.
     status_rev: u64,
-    /// Bumped whenever `colors` change.
+    /// Bumped whenever `colors`, the corner step or how text is smoothed change: what the cached side tabs are drawn
+    /// with.
     colors_rev: u64,
     /// Bumped whenever side-tab-visible settings (`agent_programs`, etc.) change.
     settings_rev: u64,
@@ -427,6 +430,8 @@ pub struct MainWindow {
     side_places: side_drag::SidePlaces,
     /// The side tabs' view, drawn from gpui's cache (side_view.rs).
     side_view: Entity<side_view::SideView>,
+    /// The title bar's tabs, drawn from the same cache (top_tabs.rs).
+    top_tabs: top_tabs::TopTabs,
     /// Dragging tabs between windows (window_drag.rs).
     window_drag: window_drag::WindowDrag,
     /// Compose-mark landmarks drawn this frame and the last one.
@@ -434,6 +439,8 @@ pub struct MainWindow {
     tools: Tools,
     /// What the panes' command inputs share; a Classic pane has no input.
     inputs: SharedInput,
+    /// The reads of the saved commands the inputs offer (saved_recall.rs).
+    saved_recall: saved_recall::SavedRecall,
     /// Which panes are Classic, and whether new ones start Classic (classic_pane.rs).
     classic: classic_pane::ClassicPanes,
     /// The compose settings and spelling every pane's box shares.
@@ -869,6 +876,7 @@ impl MainWindow {
                 let main = cx.weak_entity();
                 cx.new(|_| side_view::SideView { main })
             },
+            top_tabs: top_tabs::TopTabs::new(cx),
             window_drag: window_drag::WindowDrag::default(),
             compose_marks: std::cell::Cell::default(),
             help: help_panel::HelpPanel::default(),
@@ -884,6 +892,7 @@ impl MainWindow {
             ),
             compose: SharedCompose::new(setup.compose.clone()),
             inputs: SharedInput::new(&setup.line_input_programs, setup.history_ctrl_r),
+            saved_recall: saved_recall::SavedRecall::default(),
             classic: classic_pane::ClassicPanes::new(!setup.command_input),
             popover: Popover::default(),
             find: None,
@@ -938,6 +947,9 @@ impl MainWindow {
             _activation: cx.observe_window_activation(window, |this, window, cx| {
                 let tab = this.focused_pane(window, cx);
                 this.publish_focus(window, tab);
+                if window.is_window_active() {
+                    this.read_saved_recall(saved_recall::Why::Focus, cx);
+                }
                 cx.notify();
             }),
             // The desktop switched between dark and light: a window on "system" follows at once.
@@ -989,6 +1001,7 @@ impl MainWindow {
             this.first_start = Some(first_start::FirstStart::open(faults, window, cx));
         }
         this.after_change(window, cx);
+        this.read_saved_recall(saved_recall::Why::Changed, cx);
         // The window's group as the server lists it: its title for the record, and the banner of a reopened window.
         this.windows.refresh(&this.client);
         this.record_session_window();
@@ -2003,6 +2016,7 @@ impl MainWindow {
             self.kit.record().landmark_absent("host-chip", 0);
         }
         if self.vertical() {
+            self.forget_top_tabs_from(0);
             let record = self.kit.record();
             if record.enabled() {
                 for index in 0..self.workspace.groups.len() {
@@ -2022,79 +2036,7 @@ impl MainWindow {
                 .child(self.kit.record().landmark("title-bar", 0))
                 .into_any_element();
         }
-        for (index, group) in self.workspace.groups.iter().enumerate() {
-            let label = self.tab_title(index);
-            let id = FIRST_TAB_ID + 2 * index as u32;
-            let leaves = group.layout.leaves();
-            let closer = this.clone();
-            // Inside the tab: its press is its own, and an inactive tab keeps the close's room but Tab skips it.
-            let close = Control::new(Kind::IconButtonInline, id + 1, format!("Close {label}"))
-                .icon(Icon::Close)
-                .inside(index == self.workspace.active)
-                .on_click(move |window, cx| {
-                    // The tab under the button must not take this click as its own.
-                    cx.stop_propagation();
-                    let leaves = leaves.clone();
-                    closer.update(cx, |this, cx| {
-                        this.act(window, cx, move |this, window, cx| {
-                            this.request_close(leaves, close_guard::Route::TitleTab, window, cx)
-                        });
-                    });
-                });
-            let selecter = this.clone();
-            let mut tab = Control::new(Kind::Tab, id, label)
-                .checked(index == self.workspace.active)
-                .trailing(self.kit.build(SCREEN, close, window, cx));
-            // The state dot's place is kept on every tab, so a dot that comes or goes never moves a tab (the planted
-            // fault `tab-dot-shifts` takes the room only while a dot shows, as before).
-            match self.tab_dot(index, cx) {
-                Some(dot) => tab = tab.leading(dot),
-                None if !self.kit.record().faults().tab_dot_shifts() => {
-                    tab = tab.leading(div().flex_none().size(px(t::TAB_DOT_SIZE)));
-                }
-                None => {}
-            }
-            let tab = tab.on_click(move |window, cx| {
-                selecter.update(cx, |this, cx| {
-                    this.act(window, cx, move |this, _, _| this.select_tab(index));
-                });
-            });
-            // While this tab is being renamed its field takes the tab's place.
-            let renamed = if self.renaming() == Some(index) {
-                self.rename_field(tab_field_width(), window, cx)
-            } else {
-                None
-            };
-            let released = cx.listener(move |this, event: &MouseUpEvent, window, cx| {
-                if event.button == MouseButton::Left
-                    && this.title_released(index, event.click_count, event.position, window, cx)
-                {
-                    cx.stop_propagation();
-                }
-            });
-            let menu = cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                this.open_tab_menu(index, event.position, window, cx);
-            });
-            // The tab inside a box of its own that starts a drag and measures where the tab is.
-            bar = bar.child(
-                div()
-                    .relative()
-                    .flex_none()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                            this.press_tab(index, event.position, cx);
-                        }),
-                    )
-                    .on_mouse_down(MouseButton::Right, menu)
-                    .on_mouse_up(MouseButton::Left, released)
-                    .child(match renamed {
-                        Some(field) => field,
-                        None => self.kit.build(SCREEN, tab, window, cx),
-                    })
-                    .child(self.places.tab(index)),
-            );
-        }
+        bar = bar.children(self.top_tabs(window, cx));
         let adder = this.clone();
         let new_tab = Control::new(Kind::IconButton, NEW_TAB_ID, "New tab")
             .icon(Icon::Plus)

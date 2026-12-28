@@ -900,6 +900,28 @@ impl Kit {
         handle
     }
 
+    /// Which of the cached-slot controls `ids` has the keyboard, itself or in something it holds; the last of them when
+    /// one control sits inside another.
+    pub fn slot_focus(
+        &self,
+        screen: &'static str,
+        ids: std::ops::Range<u32>,
+        window: &Window,
+        cx: &App,
+    ) -> Option<u32> {
+        window.focused(cx)?;
+        ids.rev()
+            .find(|id| self.slot_control_contains_focused(screen, *id, window, cx))
+    }
+
+    /// Forgets what the cached-slot controls `ids` kept (hover, press, focus): they are no longer in the window.
+    pub fn forget_slot_controls(&self, screen: &'static str, ids: std::ops::Range<u32>) {
+        let mut kept = self.slot_kept.borrow_mut();
+        for id in ids {
+            kept.remove(&(screen, id));
+        }
+    }
+
     /// Whether a cached-slot control's focus handle currently contains the focused handle (e.g. an inline rename field).
     pub fn slot_control_contains_focused(
         &self,

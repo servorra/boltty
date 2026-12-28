@@ -115,6 +115,8 @@ pub(super) struct Safety {
     pub logs_handed: Mutex<Option<String>>,
     /// The runner sessions (`boltty-cli run`), by their pane.
     pub runners: super::runner::Runners,
+    /// How much output the panes keep.
+    pub kept: super::kept_output::Limits,
     /// The runner sessions an earlier build of this server handed over, until the server adopts them.
     pub runners_handed: Mutex<Option<super::runner::HandedRunners>>,
     /// Programs' notifications (OSC 9 and 777), masked, numbered from 1, the newest 64 kept for the window.
@@ -155,6 +157,7 @@ impl Safety {
             logs: std::sync::OnceLock::new(),
             logs_handed: Mutex::new(None),
             runners: super::runner::Runners::default(),
+            kept: super::kept_output::Limits::new(),
             runners_handed: Mutex::new(None),
             notices: Mutex::new((0, std::collections::VecDeque::new())),
             questions: super::question::Questions::default(),

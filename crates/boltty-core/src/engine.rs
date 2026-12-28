@@ -22,7 +22,7 @@ mod events;
 mod masking;
 pub use masking::set_request_owner;
 #[path = "kept_output.rs"]
-mod kept_output;
+pub mod kept_output;
 #[path = "shown_commands.rs"]
 mod shown_commands;
 #[path = "stored_secrets.rs"]
@@ -189,10 +189,27 @@ struct ResultState {
     code: Option<i32>,
     signal: Option<i32>,
     failure: Option<String>,
+    /// The user's own shell as a pane starts it: less of its output is kept, since the pane has its scrollback too.
+    shell: bool,
 }
 impl ResultState {
     fn done(&self) -> bool {
         self.exited && self.drained
+    }
+    /// Whether the masked copy of the output was begun, or cannot be made. Until then all of the output is needed: the
+    /// copy is made from its first byte.
+    fn copied(&self) -> bool {
+        self.masker.is_some() || self.masking_failed
+    }
+    /// Keeps the newest `most` bytes of a shell's output from now on, once it has its masked copy. The planted faults:
+    /// `shell-output-whole` keeps a shell's as any other command's, `run-output-cut` cuts every command's,
+    /// `shell-output-cut-early` does not wait for the copy.
+    fn limit_shell(&mut self, most: usize) {
+        let shell = (self.shell && !crate::faults::planted("shell-output-whole")) || crate::faults::planted("run-output-cut");
+        if shell && (self.copied() || crate::faults::planted("shell-output-cut-early")) {
+            self.output.keep_at_most(most);
+            self.safe.keep_at_most(most);
+        }
     }
     fn status(&self) -> Value {
         json!({"done": self.done(), "state": if self.done() {"exited"} else if self.exited {"draining"} else {"running"}, "exit_code": if self.done() {self.code} else {None}, "signal": if self.done() {self.signal} else {None}})
@@ -207,6 +224,8 @@ pub(crate) struct Launch<'a> {
     pub appearance: Option<&'a str>,
     pub env: Vec<(String, String)>,
     pub owner: bool,
+    /// The user's own shell, started by the owner.
+    pub shell: bool,
 }
 pub(crate) struct Command {
     pub id: String,
@@ -224,7 +243,7 @@ pub(crate) struct Command {
     watched: Option<String>,
 }
 impl Command {
-    fn new(id: String, tab_id: String, tab: &Tab, owner: bool) -> Result<Self, CoreError> {
+    fn new(id: String, tab_id: String, tab: &Tab, owner: bool, shell: bool) -> Result<Self, CoreError> {
         Ok(Self {
             id,
             state: Mutex::new(ResultState {
@@ -241,6 +260,7 @@ impl Command {
                 code: None,
                 signal: None,
                 failure: None,
+                shell,
             }),
             changed: Condvar::new(),
             safety: tab.safety.clone(),
@@ -288,6 +308,7 @@ impl Command {
         s.second = crate::faults::mask_twice().then(|| self.safety.policy.known_stream().ok()).flatten();
         if s.total > s.output.len() as u64 {
             s.masking_failed = true;
+            s.limit_shell(self.safety.kept.shell());
             if let Some(logs) = self.safety.logs.get() {
                 logs.raw(&self.tab_id, format!("[{}]\n", masking::OUTGREW).as_bytes());
             }
@@ -295,6 +316,7 @@ impl Command {
             return;
         }
         let waiting: Vec<u8> = s.output.iter().copied().collect();
+        s.limit_shell(self.safety.kept.shell());
         self.mask(s, &waiting);
         if s.drained {
             self.finish_masking(s);
@@ -302,6 +324,18 @@ impl Command {
         if s.exited {
             self.log_end(s);
         }
+    }
+    /// Says that the command, carried over an update, is the user's own shell. The planted fault
+    /// `shell-forgotten-on-update` does not say it.
+    fn carried_shell(&self) {
+        if !crate::faults::planted("shell-forgotten-on-update") {
+            self.state.lock().unwrap().shell = true;
+            self.limit_shell();
+        }
+    }
+    /// Applies the limit for a shell's output as it is now.
+    fn limit_shell(&self) {
+        self.state.lock().unwrap().limit_shell(self.safety.kept.shell());
     }
     /// The command's end in the logs, after its output.
     fn log_end(&self, s: &ResultState) {
@@ -315,7 +349,8 @@ impl Command {
         let mut s = self.state.lock().unwrap();
         self.catch_up(&mut s);
         if s.masking_failed {
-            let outgrew = s.total > s.output.len() as u64 && s.safe_total == 0;
+            // A shell's output may have been cut since, so its length does not say it.
+            let outgrew = s.total > kept_output::KEPT_MOST as u64 && s.safe_total == 0;
             return Err(error("masking_unavailable", if outgrew { masking::OUTGREW } else { "masking policy unavailable" }));
         }
         Ok(s)
@@ -385,13 +420,16 @@ impl Command {
     pub fn failed(&self, message: String) {
         self.state.lock().unwrap().failure = Some(message);
     }
-    pub fn drained(&self) {
+    /// The output was read to its end. `make_room` gets the bytes the command keeps before anyone is told that it is
+    /// done; the command's state is locked meanwhile.
+    fn drained(&self, make_room: impl FnOnce(usize)) {
         let mut s = self.state.lock().unwrap();
         if !s.drained {
             self.catch_up(&mut s);
             if s.masker.is_some() {
                 self.finish_masking(&mut s);
             }
+            make_room(s.output.len() + s.safe.len());
             s.drained = true;
             self.completion(&mut s);
         }
@@ -438,6 +476,8 @@ pub(crate) struct Tab {
     /// A pane's side shell (`side_shell_open`): reached by the owner alone, never by an agent; its commands stay out
     /// of saved history, the recent commands and the notices.
     side: AtomicBool,
+    /// The pane of a runner session (`boltty-cli run`): its commands are runs, each with its whole kept output.
+    runs: AtomicBool,
     /// The token of the terminal's programs and what they reported about starting them again.
     reports: Mutex<crate::program_resume::Reports>,
 }
@@ -483,6 +523,7 @@ impl Tab {
             pane_signal: Arc::new(window_changes::WindowSignal::new()),
             reader_cache: Mutex::new(None),
             side: AtomicBool::new(false),
+            runs: AtomicBool::new(false),
             reports: Mutex::default(),
         }
     }
@@ -577,11 +618,21 @@ impl Tab {
     /// The stored secrets are known: what the pane held back goes on, masked. Gives how many finished blocks were dropped
     /// meanwhile.
     fn release_held(&self) -> usize {
-        let commands: Vec<Arc<Command>> = self.commands.lock().unwrap().all.values().cloned().collect();
-        for command in commands {
-            command.catch_up(&mut command.state.lock().unwrap());
+        let commands = self.commands_in_order();
+        for (at, command) in commands.iter().enumerate() {
+            let copied = {
+                let mut s = command.state.lock().unwrap();
+                let waited = !s.copied();
+                command.catch_up(&mut s);
+                waited && s.copied()
+            };
             command.changed.notify_all();
+            // One after the other, so that the masked copies of many commands are never all held at once.
+            if copied {
+                self.limit_finished(&commands[..=at], None);
+            }
         }
+        self.limit_finished(&commands, None);
         if !self.side.load(Ordering::Acquire) {
             self.save_history();
         }
@@ -595,6 +646,9 @@ impl Tab {
     }
     pub fn feed(&self, command: &str, bytes: &[u8]) {
         self.take_output(bytes, !bytes.is_empty(), |terminal, mask| terminal.feed_masked(command, bytes, mask));
+        if crate::faults::planted("running-output-counts") {
+            self.limit_finished(&self.commands_in_order(), None);
+        }
     }
     /// When output the terminal holds back for a synchronized update must show; None while it holds none.
     pub fn held_until(&self) -> Option<Instant> {
@@ -1436,10 +1490,7 @@ impl Engine {
             return Ok(json!({"tab_ids": ids}));
         }
         if op == "shell_defaults" {
-            let shell = std::env::var("SHELL")
-                .ok()
-                .filter(|s| Path::new(s).is_absolute() && Path::new(s).is_file())
-                .unwrap_or_else(|| "/bin/sh".into());
+            let shell = crate::shell::users_shell();
             let cwd = std::env::current_dir().map_err(|e| error("io_error", e.to_string()))?;
             let home = platform::home_dir().and_then(|path| path.to_str().map(str::to_owned));
             return Ok(json!({"argv":[shell],"cwd":cwd,"home":home}));
@@ -1997,7 +2048,7 @@ impl Engine {
             s.next_command += 1;
             format!("c{}", s.next_command)
         };
-        let command = Arc::new(Command::new(id.clone(), tab_id.into(), tab, launch.owner)?);
+        let command = Arc::new(Command::new(id.clone(), tab_id.into(), tab, launch.owner, launch.shell)?);
         let size = tab.terminal.lock().unwrap().size;
         // The owner's shell gets Boltty's prompt marks; an agent's argv runs as given.
         let (argv, mut env) = trusted.then(|| crate::shell::integrate(&argv, tab_id)).flatten()
@@ -2028,7 +2079,10 @@ impl Engine {
         let mut commands = tab.commands.lock().unwrap();
         commands.driver = None;
         commands.current = Some(id.clone());
-        commands.all.insert(id.clone(), command);
+        commands.all.insert(id.clone(), command.clone());
+        drop(commands);
+        // Settings that changed while it started did not find it in its pane.
+        command.limit_shell();
         *tab.last_output.lock().unwrap()=Instant::now();
         *tab.last_input.lock().unwrap()=None;
         self.0.1.readiness.activity(tab_id);
@@ -2143,8 +2197,9 @@ impl Engine {
                 {
                     return Err(invalid("cwd must be an existing absolute directory"));
                 }
+                let shell = trusted && argv == [crate::shell::users_shell()];
                 let id = self.start_command(&tab, tab_id, lease, trusted, Launch {
-                    argv, cwd, logo_first, appearance, env: Vec::new(), owner: trusted,
+                    argv, cwd, logo_first, appearance, env: Vec::new(), owner: trusted, shell,
                 })?;
                 Ok(json!({"command_id": id, "state": "running"}))
             }
@@ -2194,7 +2249,11 @@ impl Engine {
                 // pending suffix yields no bytes, not a different offset space.
                 let total = s.total;
                 let start = (s.total - s.output.len() as u64).max(output_start);
-                if offset < start {
+                if offset < total {
+                    command.still_kept(&s)?;
+                }
+                let gone = s.output.is_empty() && crate::faults::planted("gone-output-reads-empty");
+                if offset < start && !gone {
                     return Err(error(
                         "output_evicted",
                         format!("earliest available offset: {start}"),
@@ -2205,7 +2264,7 @@ impl Engine {
                 }
                 let bytes: Vec<u8> = output
                     .iter()
-                    .skip((offset - output_start) as usize)
+                    .skip(offset.saturating_sub(output_start) as usize)
                     .take(limit)
                     .copied()
                     .collect();

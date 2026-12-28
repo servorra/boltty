@@ -306,6 +306,9 @@ impl MainWindow {
             "ghost".into(),
             serde_json::Value::String(shown.view.ghost.clone()),
         );
+        let (saved, reads) = self.inputs.saved_known();
+        fields.insert("saved".into(), saved.into());
+        fields.insert("saved_reads".into(), reads.into());
         let agent = shown.agent && self.agent_mode_offered();
         let mode = if shown.ask && self.ask_offered() {
             "ask"

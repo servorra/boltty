@@ -967,8 +967,8 @@ def main() -> int:
     aimed = {**STATIC_FAULTS, **WINDOW_FAULTS}.get(args.fault)  # one check, or several joined by commas
     if args.only:
         wanted = args.only.split(",")
-        if set(wanted) - set(CHECKS):
-            parser.error(f"unknown check in --only; the checks are {', '.join(CHECKS)}")
+        if unknown := set(wanted) - set(CHECKS):
+            parser.error(f"unknown check in --only: {', '.join(sorted(unknown))}; the checks are {', '.join(CHECKS)}")
     else:
         wanted = aimed.split(",") if aimed else [name for name in CHECKS if name != "G12"]
     work = Path(tempfile.mkdtemp(prefix="boltty-greet-"))

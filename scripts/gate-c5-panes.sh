@@ -11,10 +11,10 @@ if [[ -z ${BOLTTY_BIN:-} ]]; then
     export BOLTTY_BIN=$CARGO_TARGET_DIR/release/boltty
 fi
 if [[ ${1:-} == --faults ]]; then
-    declare -A want=([nokey]=P2 [noclick]=S1 [badvalue]=E1 [norestore]=R1 [idle]=I1)
-    faults=(nokey noclick badvalue norestore idle)
+    declare -A want=([twokey]=P2 [noclick]=S1 [badvalue]=E1 [norestore]=R1 [idle]=I1)
+    faults=(twokey noclick badvalue norestore idle)
     # boltty runs P1, P2, E1's pane count, R1 and the idle checks; the Settings ones come in G4.
-    [[ -n ${BOLTTY_BIN:-} ]] && faults=(nokey badvalue norestore idle)
+    [[ -n ${BOLTTY_BIN:-} ]] && faults=(twokey badvalue norestore idle)
     caught=0
     for fault in "${faults[@]}"; do
         if out=$(python3 scripts/gate-c5-panes.py --fault "$fault"); then

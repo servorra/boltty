@@ -2487,6 +2487,12 @@ impl MainWindow {
         for row in &rows {
             let mut rh = std::collections::hash_map::DefaultHasher::new();
             hash_row(row, misses_state, &mut rh);
+            // The row's buttons act on this tab, not on another that looks the same and took its place.
+            if !faults.is("side-close-remembers")
+                && let Some(group) = self.workspace.groups.get(row.tab)
+            {
+                for_each_leaf(&group.layout, &mut |pane| pane.hash(&mut rh));
+            }
             let clients = session_view
                 .as_ref()
                 .and_then(|view| view.clients.get(row.tab).copied())
@@ -5248,13 +5254,15 @@ impl MainWindow {
                         ))
                         .on_mouse_up(MouseButton::Left, {
                             let opener = cx.entity();
-                            let pane = self.workspace.groups[index].focus.clone();
+                            let held = self.tab_ref(index);
                             move |_, window, cx| {
                                 // A click on the count opens the Changes tool; it does not also select the tab.
                                 cx.stop_propagation();
-                                let pane = pane.clone();
                                 opener.update(cx, |this, cx| {
-                                    this.open_changes_tool(&pane, window, cx)
+                                    let tab = held.as_ref().and_then(|held| this.held_tab(held));
+                                    if let Some(pane) = tab.map(|tab| tab.focus.clone()) {
+                                        this.open_changes_tool(&pane, window, cx);
+                                    }
                                 });
                             }
                         }),
@@ -5334,7 +5342,15 @@ impl MainWindow {
                 || self.side.focused_slot == Some(ItemId::Tab(index))
                 || self.side.pointer_in_key.is_some());
         if show_close {
-            let leaves = self.workspace.groups[index].layout.leaves();
+            // The row may be older than the tab's panes: the click closes the ones the tab has then, and none when it
+            // is gone. The planted `side-close-remembers` closes the panes it had when the row was drawn.
+            let held = self.tab_ref(index);
+            let remembered = self
+                .kit
+                .record()
+                .faults()
+                .is("side-close-remembers")
+                .then(|| self.workspace.groups[index].layout.leaves());
             let closer = cx.entity();
             let close = Control::new(
                 Kind::IconButtonInline,
@@ -5346,8 +5362,11 @@ impl MainWindow {
             .on_click(move |window, cx| {
                 // The row under the button must not take this click as its own.
                 cx.stop_propagation();
-                let leaves = leaves.clone();
                 closer.update(cx, |this, cx| {
+                    let now = || Some(this.held_tab(held.as_ref()?)?.layout.leaves());
+                    let Some(leaves) = remembered.clone().or_else(now) else {
+                        return;
+                    };
                     this.act(window, cx, move |this, window, cx| {
                         this.request_close(leaves, super::close_guard::Route::SideRow, window, cx)
                     });

@@ -17,24 +17,29 @@ use std::{
 
 use boltty_core::{MODE_ALT_SCREEN, MODE_BRACKETED_PASTE};
 use boltty_state::{
-    command_input::{Highlighter, History},
+    command_input::Highlighter,
     config::HistoryCtrlR,
     cursor_blink::Blink,
     keys::Key,
     pane_input::{self, Aside, PaneInput, Rules, Step, Target, View},
+    recall::{History, Recall, RecallFaults},
     shell_complete::{self, Shell},
 };
 use gpui::{Context, Keystroke};
 use serde_json::{Value, json};
 
 use super::TerminalPane;
-use crate::main_window::chord_of;
+use crate::{control_record::Faults, main_window::chord_of};
 
-/// What every pane's input in a window shares: the history it recalls and suggests from, each program's own history,
-/// the programs the config adds to the line editors, and the bash colourer.
+/// What every pane's input in a window shares: the commands of all its panes and the saved ones, which it recalls and
+/// suggests after its own, each program's own history, the programs the config adds to the line editors, and the bash
+/// colourer.
 #[derive(Clone)]
 pub struct SharedInput {
     history: Rc<RefCell<History>>,
+    /// The saved commands (main_window/saved_recall.rs), and how many reads of them have ended.
+    saved: Rc<RefCell<History>>,
+    saved_reads: Rc<std::cell::Cell<u64>>,
     /// Lines sent to programs reading a line, by program (python3, psql): in memory only, never saved.
     programs: Rc<RefCell<HashMap<String, History>>>,
     /// The config's `line_input_programs`.
@@ -48,6 +53,8 @@ impl SharedInput {
     pub fn new(line_editors: &[String], ctrl_r: HistoryCtrlR) -> Self {
         Self {
             history: Rc::default(),
+            saved: Rc::default(),
+            saved_reads: Rc::default(),
             programs: Rc::default(),
             line_editors: Rc::new(RefCell::new(line_editors.to_vec())),
             highlighter: Rc::new(RefCell::new(Highlighter::new())),
@@ -63,6 +70,41 @@ impl SharedInput {
     /// The config's `line_input_programs` changed.
     pub fn set_line_editors(&self, line_editors: &[String]) {
         *self.line_editors.borrow_mut() = line_editors.to_vec();
+    }
+
+    /// The saved commands as just read.
+    pub fn set_saved(&self, saved: History) {
+        *self.saved.borrow_mut() = saved;
+    }
+
+    /// A read of the saved commands ended, with a list or without.
+    pub fn saved_read_ended(&self) {
+        self.saved_reads.set(self.saved_reads.get() + 1);
+    }
+
+    /// How many saved commands are known, and how many reads of them have ended.
+    pub fn saved_known(&self) -> (usize, u64) {
+        (self.saved.borrow().len(), self.saved_reads.get())
+    }
+
+    /// Takes a deleted command out of the shared lists.
+    pub fn forget(&self, command: &str) {
+        self.history.borrow_mut().forget(command);
+        self.saved.borrow_mut().forget(command);
+    }
+
+    /// What an input whose pane ran `own` offers for lines to `target`: at a shell its own commands, then the window's
+    /// and the saved ones; in a program that program's lines alone.
+    fn recall<R>(&self, own: &History, target: &Target, faults: Faults, use_it: impl FnOnce(&Recall<'_>) -> R) -> R {
+        if matches!(target, Target::Program(_)) {
+            return self.history(target, faults.shared_history(), |history| use_it(&Recall::only(history)));
+        }
+        let wrong = RecallFaults {
+            own_last: faults.is("recall-saved-first"),
+            repeats: faults.is("recall-repeats"),
+            live: faults.is("recall-live-walk"),
+        };
+        use_it(&Recall::pane(own, &self.history.borrow(), &self.saved.borrow(), wrong))
     }
 
     /// The history for lines sent to `target`: the shell's, or the program's own. The planted fault `shared-history`
@@ -86,6 +128,8 @@ impl SharedInput {
 pub struct Input {
     pub(super) model: PaneInput,
     shared: SharedInput,
+    /// The commands this pane ran: sent from its input, or by its finished blocks.
+    own: History,
     seen: BTreeSet<String>,
     /// The left button went down in the text and a drag selects.
     dragging: bool,
@@ -114,6 +158,7 @@ impl Input {
         Self {
             model: PaneInput::default(),
             shared,
+            own: History::default(),
             seen: BTreeSet::new(),
             dragging: false,
             line: None,
@@ -257,21 +302,13 @@ impl TerminalPane {
     /// The input as drawn, or None in a pane without one (classic input).
     pub fn input_shown(&self) -> Option<InputShown> {
         let input = self.input.as_ref()?;
-        let history = input.shared.history.borrow();
         let mut highlighter = input.shared.highlighter.borrow_mut();
         let target = self.input_target()?;
         let faults = self.record.faults();
-        let view = match &target {
-            Ok(target @ Target::Program(_)) => {
-                drop(history);
-                input
-                    .shared
-                    .history(target, faults.shared_history(), |history| {
-                        input.model.view(history, highlighter.as_mut())
-                    })
-            }
-            _ => input.model.view(&history, highlighter.as_mut()),
-        };
+        let reads = target.as_ref().unwrap_or(&Target::Shell);
+        let view = input.shared.recall(&input.own, reads, faults, |recall| {
+            input.model.view(recall, highlighter.as_mut())
+        });
         Some(InputShown {
             view,
             aside: target.err(),
@@ -540,14 +577,27 @@ impl TerminalPane {
         Duration::from_secs_f64(((crate::motion::now() - self.blink_start) / 1000.0).max(0.0))
     }
 
-    /// Commands the pane's finished blocks ran join the shared history.
+    /// Commands the pane's finished blocks ran join its own history and the window's.
     pub(super) fn learn_commands(&mut self) {
         if let Some(input) = self.input.as_mut() {
-            pane_input::learn(
-                &mut input.shared.history.borrow_mut(),
-                &mut input.seen,
-                &self.blocks,
-            );
+            let mut window = input.shared.history.borrow_mut();
+            for (command, at) in pane_input::learn(&mut input.seen, &self.blocks) {
+                for history in [&mut input.own, &mut *window] {
+                    match at {
+                        Some(at) => history.push_at(&command, at),
+                        None => history.push(&command),
+                    }
+                }
+            }
+        }
+    }
+
+    /// `command` was deleted from the saved history: the input no longer offers it.
+    pub(crate) fn forget_command(&mut self, command: &str, cx: &mut Context<Self>) {
+        if let Some(input) = self.input.as_mut() {
+            input.own.forget(command);
+            input.model.end_recall();
+            cx.notify();
         }
     }
 
@@ -591,7 +641,10 @@ impl TerminalPane {
                 return;
             }
         }
-        let shared = self.record.faults().shared_history();
+        let faults = self.record.faults();
+        if faults.is("recall-reads-on-key") {
+            read_on_key();
+        }
         let Some(input) = self.input.as_mut() else {
             return;
         };
@@ -630,9 +683,7 @@ impl TerminalPane {
             cx.notify();
             return;
         }
-        let step = input.shared.clone().history(&target, shared, |history| {
-            input.model.key(chord, None, history)
-        });
+        let step = input.shared.recall(&input.own, &target, faults, |recall| input.model.key(chord, None, recall));
         match step {
             Step::Ignored | Step::Done => {}
             Step::Submit if program => self.submit_line(&target),
@@ -731,16 +782,14 @@ impl TerminalPane {
         };
         let mut known: Vec<String> = input.shared.clone().history(target, shared, |history| {
             history
-                .entries()
-                .iter()
+                .newest()
                 .flat_map(|line| {
-                    line.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.'))
+                    line.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.')).rev()
                 })
                 .filter(|word| word.chars().count() >= 3)
                 .map(str::to_owned)
                 .collect()
         });
-        known.reverse();
         known.extend(words);
         input.model.complete_from(&known);
     }
@@ -765,10 +814,9 @@ impl TerminalPane {
             return;
         };
         let (text, before) = (input.model.text().to_owned(), input.model.sent_seq());
-        let bytes = input
-            .model
-            .submit(bracketed, seq, &mut input.shared.history.borrow_mut());
+        let bytes = input.model.submit(bracketed, seq, &mut input.own);
         if let Some(bytes) = bytes {
+            input.shared.history.borrow_mut().push(&text);
             input.sent_at = Some(Instant::now());
             self.trace.borrow_mut().key_event();
             self.send_line(&bytes, &text, before);
@@ -892,5 +940,14 @@ impl TerminalPane {
         if let Some(input) = self.input.as_mut() {
             input.dragging = false;
         }
+    }
+}
+
+/// The planted fault `recall-reads-on-key`'s read: the history file on the drawing thread at every key, as slow as a
+/// large file on a slow disk.
+fn read_on_key() {
+    std::thread::sleep(Duration::from_millis(600));
+    if let Some(path) = boltty_core::platform::history_path() {
+        let _ = boltty_core::history::saved_page(&path, Duration::ZERO, None);
     }
 }

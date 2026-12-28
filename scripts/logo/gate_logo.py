@@ -1194,6 +1194,9 @@ def settings_checks(work):
 
 
 def main():
+    if unknown := [number for number in sorted(ONLY) if number not in NAMES]:
+        print(f"no such check: {', '.join(unknown)}; the checks are {', '.join(NAMES)}", file=sys.stderr)
+        return 2
     for path in (
         ART_DIR / "ascii-logo-40.txt",
         ART_DIR / "ascii-logo-20.txt",

@@ -509,7 +509,7 @@ pub fn preview(
         .relative()
         .flex()
         .flex_col()
-        .w(px(560.0))
+        .w(px(t::PROMPT_PREVIEW_WIDTH))
         .max_w_full()
         .max_h(gpui::relative(1.0))
         .p(px(t::SPACE_16))

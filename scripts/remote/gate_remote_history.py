@@ -24,7 +24,8 @@ Commands of the open panes that the window already has may still be listed in th
                             the panel no longer lists it
   RH3 local-unchanged       with the remote window open, A's panel lists exactly here-only-4k x1 and on-both-2x x2;
                             Shift+Delete twice on on-both-2x removes those 2 runs here and changes nothing on the host
-  RH4 older-server          against OLD_SERVER the panel lists nothing but host-ran-9p, with the note "gate runs an
+  RH4 older-server          against OLD_SERVER, a server from before 2.6.6: 5 s after the window connected no notice stands
+                            in it and its command input has read no saved commands; the panel then lists nothing but host-ran-9p, with the note "gate runs an
                             older Boltty: its saved history can't be shown here."; Shift+Delete twice there says "Not
                             deleted: gate runs an older Boltty." and changes neither file
   RH5 link-lost             the panel open on on-both-2x when the link goes down: Shift+Delete twice says "Not deleted:
@@ -340,6 +341,11 @@ def rh3(suite: Suite, expect: Expect, show: bool) -> None:
 def rh4(suite: Suite, expect: Expect, show: bool) -> None:
     scene = Scene(suite)
     here, there = saved(scene.here), saved(scene.there)
+    # The command input asks for the host's saved commands by itself; an older server's no must not be told.
+    time.sleep(5)
+    told = shown(scene.b, "notice")
+    expect.that(not told, f"with nothing touched the window says {told}")
+    expect.that(not command_input(scene.b).get("saved"), "the input counts an older server's history as read")
     open_panel(scene.b)
     report(show, "RH4", scene.b)
     expect.that(set(listed(scene.b)) <= {HOST_RAN}, f"the remote window lists {listed(scene.b)}")
@@ -632,6 +638,19 @@ def new_host(suite: Suite, name: str, server: Path) -> Host:
     host.client_path = f"{suite.pin_bin}:{host.client_path}"
     return host
 
+# fault -> the checks it must fail, as the header says (gate-final.sh reads this map).
+FAULTS = {
+    "remote-history-local-list": ("RH1", "RH2", "RH4", "RH5", "RH6", "RH7", "RH8"),
+    "remote-history-local-delete": ("RH2", "RH4", "RH5", "RH7"),
+    "remote-history-old-silent": ("RH4",),
+    "remote-history-lost-silent": ("RH5", "RH6"),
+    "remote-history-lost-local": ("RH5", "RH6"),
+    "remote-history-local-repository": ("RH8",),
+    "remote-history-endless": ("RH9",),
+    "remote-history-reads-on": ("RH10",),
+    "history-delete-one-run": ("RH2", "RH3", "RH7"),
+}
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="The remote history gate.")
@@ -642,6 +661,8 @@ def main() -> int:
     parser.add_argument("--show", action="store_true")
     parser.add_argument("--keep", action="store_true")
     args = parser.parse_args()
+    if unknown := {name.strip() for name in args.only.split(",") if name.strip()} - {number for number, _, _ in CHECKS}:
+        parser.error(f"unknown checks: {', '.join(sorted(unknown))}")
     args.server = args.cli = None
     take_lock(Path(__file__).resolve(), sys.argv[1:])
     # A stopped run still ends what it started: SIGTERM becomes an ordinary exit, so the cleanup below runs.

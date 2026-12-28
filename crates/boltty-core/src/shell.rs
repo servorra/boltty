@@ -148,6 +148,26 @@ pub fn logo_program() -> Option<&'static Path> {
     LOGO_PROGRAM.get().map(std::path::PathBuf::as_path)
 }
 
+/// The user's own shell, which a new pane runs: `$SHELL`, else `/bin/sh`.
+pub(crate) fn users_shell() -> String {
+    std::env::var("SHELL")
+        .ok()
+        .filter(|shell| Path::new(shell).is_absolute() && Path::new(shell).is_file())
+        .unwrap_or_else(|| "/bin/sh".into())
+}
+
+/// Whether `argv` is `shell`, the user's own, as a pane starts it: alone or with what [`integrate`] adds, and also while
+/// the logo still draws before it.
+pub(crate) fn starts_shell(argv: &[String], shell: &str) -> bool {
+    let words: Vec<&str> = argv.iter().map(String::as_str).collect();
+    let words = match words.as_slice() {
+        [_, "+logo", "--then", rest @ ..] => rest,
+        all => all,
+    };
+    words.first() == Some(&shell)
+        && matches!(words[1..], [] | ["-i"] | ["--init-file", _, "-i"] | ["--init-command", _])
+}
+
 /// A shell's argv with the integration, and the extra environment it needs.
 pub(crate) type Integration = (Vec<String>, Vec<(String, String)>);
 /// The argv and extra environment that start `argv` (a lone bash, zsh or fish) with the integration,
@@ -225,6 +245,34 @@ pub fn pane_editor(tab_id: &str) -> (bool, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_running_shell_is_known_by_how_a_pane_starts_it() {
+        let starts = |argv: &[&str]| {
+            let argv: Vec<String> = argv.iter().map(|word| (*word).to_owned()).collect();
+            starts_shell(&argv, "/bin/bash")
+        };
+        for own in [
+            &["/bin/bash"][..],
+            &["/bin/bash", "-i"],
+            &["/bin/bash", "--init-file", "/x/boltty.bash", "-i"],
+            &["/bin/bash", "--init-command", "source /x/boltty.fish"],
+            &["/bin/boltty", "+logo", "--then", "/bin/bash", "-i"],
+        ] {
+            assert!(starts(own), "{own:?}");
+        }
+        for other in [
+            &[][..],
+            &["bash"],
+            &["/bin/zsh", "-i"],
+            &["/bin/bash", "-c", "x"],
+            &["/bin/bash", "run.sh"],
+            &["/bin/bash", "-i", "-c", "x"],
+            &["/bin/boltty", "+logo"],
+        ] {
+            assert!(!starts(other), "{other:?}");
+        }
+    }
 
     #[test]
     fn only_scripts_folder_names_of_this_user_are_cleanup_candidates() {

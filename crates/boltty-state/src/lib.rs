@@ -43,6 +43,7 @@ pub mod pane_input;
 pub mod path_link;
 pub mod platform;
 pub mod project;
+pub mod recall;
 pub mod prompt_stack;
 pub mod settings;
 pub mod shell_complete;

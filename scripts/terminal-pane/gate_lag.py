@@ -419,6 +419,9 @@ def l3(work: Path) -> None:
 
 def main() -> int:
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
+    if unknown := [number for number in sorted(ONLY) if number not in NAMES]:
+        print(f"no such check: {', '.join(unknown)}; the checks are {', '.join(NAMES)}", file=sys.stderr)
+        return 2
     if FAULT and FAULT not in FAULTS:
         raise SystemExit(f"unknown fault {FAULT!r}; the faults are {', '.join(FAULTS)}")
     steps = (("L3", l3, {"L3"}), ("L1", l4_l1_l2, {"L1", "L2", "L4"}), ("L5b", l5b, {"L5b"}), ("L5a", l5a, {"L5a"}))

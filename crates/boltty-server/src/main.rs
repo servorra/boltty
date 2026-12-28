@@ -164,6 +164,7 @@ fn main() -> ExitCode {
         return failed(&format!("cannot start the server's reaper: {error}"));
     }
     boltty_core::platform::raise_open_files();
+    boltty_core::platform::give_back_large_blocks();
     let done = if stdio && lanes {
         boltty_server::lanes::bridge(&socket, config.as_deref(), overrides)
     } else if stdio {

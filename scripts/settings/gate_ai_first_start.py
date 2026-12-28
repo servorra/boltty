@@ -636,6 +636,9 @@ def c5():
 
 
 def main():
+    if unknown := [number for number in sorted(ONLY) if number not in NAMES]:
+        print(f"no such check: {', '.join(unknown)}; the checks are {', '.join(NAMES)}", file=sys.stderr)
+        return 2
     if FAULT is not None and FAULT not in FAULTS:
         print(f"unknown fault {FAULT!r}; known: {sorted(FAULTS)}")
         return 2

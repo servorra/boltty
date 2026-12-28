@@ -1349,7 +1349,7 @@ impl MainWindow {
             .child(
                 div()
                     .flex_none()
-                    .max_w(px(220.0))
+                    .max_w(px(t::SIDE_SHELL_FOLDER_MAX_WIDTH))
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_color(muted)

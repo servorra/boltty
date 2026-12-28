@@ -776,6 +776,9 @@ class Suite:
         self.faults = faults
         self.args = args
         self.selected = [item.strip() for item in args.only.split(",") if item.strip()]
+        if unknown := [item for item in self.selected if item not in order]:
+            print(f"{gate_name}: no such check: {', '.join(unknown)}; the checks are {', '.join(order)}", file=sys.stderr)
+            sys.exit(2)
         self.work = work_folder(work_var, gate_name)
         self.work.mkdir(parents=True, mode=0o700, exist_ok=True)
         self.work.chmod(0o700)

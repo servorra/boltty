@@ -84,6 +84,15 @@ Expected results, fixed before the run:
   Q17 hostile      a command of over 5,000 characters holding ESC, BEL and U+202E: no title, text or row holds a
                    control character or U+202E; the card is under 500 px high and both buttons are inside the window.
                    A tab of 12 busy panes: 12 rows, the card and both buttons inside the window.
+  Q18 pane-joins   side tabs, two tabs; the pointer comes to rest on tab 0's ×. Its tab then gets a second pane through
+                   the owner API, and 2.5 s later the × is clicked with no pointer move in between. (a) an idle shell
+                   joined by a running sleep: asks, one row, the sleep; (b) a running sleep joined by an idle shell:
+                   asks, one row, and the text counts "1 idle shell". Both: "Close the tab “NAME”?"; Close tab ends both
+                   panes and leaves tab 1.
+                   Then three tabs that look alike (same folder, one idle shell each), the pointer at rest on the
+                   second's ×: (c) the second and the third swap places through the owner API; (d) the second is closed
+                   through it. The × is clicked with the window's process stopped, so that press and release reach it
+                   together, with no frame in between: the tab that is second now closes, and no other.
 
 Drafts (the mockup's "A compose draft, or text in an agent's prompt box, not sent: yes"; "It does ask about what
 lives only in the window: compose drafts"). A draft's row holds "Compose draft", its line count, "not sent" and its
@@ -115,6 +124,7 @@ behaviour other checks rest on (running-closes, key-unasked) fails those too.
   Q12 stop-held-by-question      Q13 window-close-asks window-close-kills
   Q14 exit-asks socket-close-asks         Q15 last-pane-kept-running
   Q16 setting-ignored list-ignored answer-remembered                     Q17 label-raw buttons-pushed-out
+  Q18 side-close-remembers
   D1 draft-ignored empty-draft-asks draft-ignores-setting
   D2 window-draft-ignored window-lists-commands hidden-draft-forgotten
 draft-ignored and empty-draft-asks change what counts as a draft for every close, the window's too, so each fails
@@ -225,10 +235,12 @@ NAMES = {
     "Q15": "last-pane",
     "Q16": "settings",
     "Q17": "hostile",
+    "Q18": "pane-joins",
     "D1": "draft",
     "D2": "window-draft",
 }
 FAULTS = {
+    "side-close-remembers": "Q18",
     "running-closes": "Q1",
     "shade-covers-all": "Q1",
     "jobs-ignored": "Q2",
@@ -690,6 +702,10 @@ class Window:
         self.hover_close(tabs[place]["box"])
 
     def hover_close(self, box):
+        self.win.click_box(self.close_button(box)["box"])
+
+    def close_button(self, box):
+        """The × of the tab drawn in `box`, with the pointer on that tab."""
         x, y, w, h = box
         self.win.move(x + w / 3, y + h / 2)
         time.sleep(0.4)
@@ -703,8 +719,7 @@ class Window:
                     return c
             return None
 
-        found = until(button, "the tab's close button", 3)
-        self.win.click_box(found["box"])
+        return until(button, "the tab's close button", 3)
 
     def right_click(self, pane):
         x, y, w, h = self.pane_box(pane)
@@ -1737,6 +1752,127 @@ def draft_row(lines, first):
     return rf"Compose draft.*\b{lines} lines?\b.*not sent.*{re.escape(first)}"
 
 
+def leaves_of(layout):
+    if "Leaf" in layout:
+        return [layout["Leaf"]]
+    return leaves_of(layout["Split"]["first"]) + leaves_of(layout["Split"]["second"])
+
+
+def outside_pane(w):
+    """A pane with the user's shell, made through the owner API and in no tab of the window."""
+    owner = w.win.owner
+    pane = owner.call(1, "open_tab", rows=24, cols=80, allow_agent=False)["tab_id"]
+    owner.call(1, "run", tab_id=pane, argv=owner.call(3, "shell_defaults")["argv"], cwd=str(w.home / "HIH"))
+    until(lambda: (w.win.cwd(pane) or "").endswith("/HIH"), "the new pane's shell", 20)
+    time.sleep(1)
+    return pane
+
+
+def join(w, pane, tab):
+    """Puts `pane` beside what tab `tab` holds, through the owner API."""
+    space = w.win.workspace()
+    groups = []
+    for index, group in enumerate(space["groups"]):
+        if leaves_of(group["layout"]) == [pane]:
+            continue
+        kept = {key: value for key, value in group.items() if key in ("layout", "focus", "name") and value is not None}
+        if index == tab:
+            both = {"axis": "Columns", "ratio": 0.5, "first": group["layout"], "second": {"Leaf": pane}}
+            kept["layout"] = {"Split": both}
+        groups.append(kept)
+    w.win.owner.call(3, "workspace_set", revision=space["revision"], groups=groups, active=space["active"])
+
+
+def q18(wrong):
+    def joined(first_busy):
+        def body(w):
+            first = w.focused()
+            other = w.new_tab()
+            w.focus(0, first)
+            pid = w.run(first, "sleep 600.81", "600.81") if first_busy else None
+            second = outside_pane(w)
+            if pid is None:
+                pid = w.run(second, "sleep 600.82", "600.82")
+            row = until(lambda: w.win.rows_by_tab().get(0), "tab 0's side row", 5)
+            x, y, width, height = w.close_button(row["box"])["box"]
+            at = int(x + width / 2), int(y + height / 2)
+            w.win.move(*at)
+            time.sleep(1.5)
+            join(w, second, 0)
+            until(lambda: w.leaves(0) == [first, second], "the second pane in tab 0", 5)
+            time.sleep(2.5)
+            still = w.win.rows_by_tab().get(0)["box"]
+            if not inside([*at, 0, 0], still):
+                return [f"the pointer {at} is no longer on tab 0's row {still}: nothing was measured"]
+            w.win.x("click", "1")
+            found = w.asks(
+                [pid], [first, second], rows=["sleep"], title=TAB_TITLE, close="Close tab", count=1, stays=3.0,
+            )
+            line = w.question()
+            if not line:
+                return found
+            if "1 idle shell" not in line.get("text", ""):
+                found.append(f"text {line.get('text')!r} does not count '1 idle shell'")
+            w.press("Close tab")
+            if not wait(lambda: not {first, second} & set(w.listed()), 5):
+                found.append(f"Close tab left {sorted({first, second} & set(w.listed()))} of {[first, second]}")
+            if alive(pid):
+                found.append("Close tab left the sleep running")
+            if other not in w.listed():
+                found.append("the other tab closed too")
+            return found
+
+        return body
+
+    def alike(change):
+        def body(w):
+            panes = [w.focused(), w.new_tab(), w.new_tab()]
+            w.focus(0, panes[0])
+            time.sleep(1.5)
+            row = until(lambda: w.win.rows_by_tab().get(1), "the second tab's side row", 5)["box"]
+            x, y, width, height = w.close_button(row)["box"]
+            at = int(x + width / 2), int(y + height / 2)
+            w.win.move(*at)
+            time.sleep(1.5)
+            now = change(w, panes)
+            until(lambda: [leaves_of(g["layout"]) for g in w.win.workspace()["groups"]] == [[p] for p in now],
+                  "the tabs' new order", 5)
+            time.sleep(2.5)
+            if not inside([*at, 0, 0], w.win.rows_by_tab().get(1)["box"]):
+                return [f"the pointer {at} is no longer on the second row: nothing was measured"]
+            mark = w.mark()
+            window = w.win.process.pid
+            os.kill(window, signal.SIGSTOP)
+            try:
+                w.win.x("click", "1")
+                time.sleep(0.3)
+            finally:
+                os.kill(window, signal.SIGCONT)
+            wait(lambda: len(w.listed()) < len(now), GONE_SECONDS)
+            time.sleep(1)
+            left = [pane for pane in now if pane in w.listed()]
+            found = [] if left == [now[0], *now[2:]] else [f"of {now} the click left {left}, want all but {now[1]}"]
+            return found + (["a close-question was drawn"] if w.asked_since(mark) else [])
+
+        return body
+
+    def swapped(w, panes):
+        space = w.win.workspace()
+        kept = [{k: v for k, v in g.items() if k in ("layout", "focus", "name") and v is not None} for g in space["groups"]]
+        groups = [kept[0], kept[2], kept[1]]
+        w.win.owner.call(3, "workspace_set", revision=space["revision"], groups=groups, active=space["active"])
+        return [panes[0], panes[2], panes[1]]
+
+    def closed(w, panes):
+        w.win.owner.call(1, "close_tab", tab_id=panes[1])
+        return [panes[0], panes[2]]
+
+    part(wrong, "a a busy pane joins", joined(first_busy=False))
+    part(wrong, "b an idle pane joins", joined(first_busy=True))
+    part(wrong, "c two alike swap", alike(swapped))
+    part(wrong, "d the second closed", alike(closed))
+
+
 def d1(wrong):
     def agent_draft(w):
         left, right = two_panes(w)
@@ -1855,7 +1991,7 @@ def main():
     if unknown:
         print(f"FAIL: unknown checks {sorted(unknown)}")
         return 1
-    bodies = [q1, q2, q3, q4, q5, q6, q7, q8, q9, q10, q11, q12, q13, q14, q15, q16, q17, d1, d2]
+    bodies = [q1, q2, q3, q4, q5, q6, q7, q8, q9, q10, q11, q12, q13, q14, q15, q16, q17, q18, d1, d2]
     for number, body in zip(NAMES, bodies, strict=True):
         if ONLY and number not in ONLY:
             continue

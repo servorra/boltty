@@ -341,6 +341,9 @@ def run_window(number, prompt, step):
 
 
 def main():
+    if unknown := [ONLY] if ONLY and not any(number.startswith(ONLY) for number in NAMES) else []:
+        print(f"no such check: {', '.join(unknown)}; the checks are {', '.join(NAMES)}", file=sys.stderr)
+        return 2
     checks = [("M4", "m4> ", tab_check)] + [
         (number, "m7> ", program_check(number)) for number in PROGRAMS
     ]

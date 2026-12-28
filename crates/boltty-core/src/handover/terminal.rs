@@ -133,6 +133,9 @@ impl Observer {
             prompt_start,
             command_start,
             command_starts,
+            // Lasts for one paste; a key is not pasted across an update.
+            in_key: _,
+            hide_output: _,
             kitty,
             at,
             cursor,

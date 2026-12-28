@@ -555,6 +555,9 @@ def git_fixture(w):
 
 
 def main():
+    if unknown := [number for number in sorted(ONLY) if number not in NAMES]:
+        print(f"no such check: {', '.join(unknown)}; the checks are {', '.join(NAMES)}", file=sys.stderr)
+        return 2
     # The classic input: text typed after a hide goes straight to the shell, whose output shows in the pane text.
     settings = cu.config(command_input="classic")
 

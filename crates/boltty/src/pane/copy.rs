@@ -146,8 +146,8 @@ impl TerminalPane {
             .top(px(t::SPACE_8))
             .right(px(t::SPACE_8))
             .px(px(t::SPACE_4 + 2.0))
-            .py(px(2.0))
-            .rounded(px(5.0))
+            .py(px(t::COPY_TAG_PADDING_Y))
+            .rounded(px(t::COPY_TAG_RADIUS))
             .bg(gpui::rgb(u32::from_be_bytes([0, tag_fill[0], tag_fill[1], tag_fill[2]])))
             .text_color(gpui::rgb(u32::from_be_bytes([
                 0,

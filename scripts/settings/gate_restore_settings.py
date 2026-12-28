@@ -70,6 +70,14 @@ CHOICES = ["Off", "Only those started from Boltty", "Also those I typed"]
 SILENT = {1: "Bare two", 5: "Silent"}
 RECORDER = '#!/bin/sh\necho "$0 $*" >> "$HOME/started"\nexec cat\n'
 
+FAULTS = {
+    "restore-agents-row-not-written": "W2",
+    "placeholder-not-required": "W3",
+    "fill-for-any-command": "W5",
+    "fill-over-text": "W5",
+    "fill-writes-both": "W6",
+    "fill-starts-agent": "W6",
+}
 GATE = kit.Gate(
     names={
         "W2": "mode",
@@ -80,14 +88,7 @@ GATE = kit.Gate(
         "W5": "who-has-a-button",
         "W6": "a-click",
     },
-    faults={
-        "restore-agents-row-not-written": "W2",
-        "placeholder-not-required": "W3",
-        "fill-for-any-command": "W5",
-        "fill-over-text": "W5",
-        "fill-writes-both": "W6",
-        "fill-starts-agent": "W6",
-    },
+    faults=FAULTS,
 )
 
 

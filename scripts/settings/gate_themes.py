@@ -1189,6 +1189,9 @@ def config_writer(work_box, theme="dark"):
 
 
 def main():
+    if unknown := [number for number in sorted(ONLY) if number not in NAMES]:
+        print(f"no such check: {', '.join(unknown)}; the checks are {', '.join(NAMES)}", file=sys.stderr)
+        return 2
     card_checks()
     main_checks = [n for n in NAMES if int(n[1:]) <= 16 or n == "T27"]
     if not any(wanted(n) for n in main_checks):
