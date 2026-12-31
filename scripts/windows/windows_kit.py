@@ -8,6 +8,7 @@ management (`WindowRig`, reusing `SideWindow` / `PaneWindow` and `mini_wm.py` on
 from __future__ import annotations
 
 import argparse
+import atexit
 import base64
 import copy
 import ctypes
@@ -33,7 +34,7 @@ for _folder in (SCRIPTS, SCRIPTS / "window-chrome", SCRIPTS / "side-tabs", SCRIP
 import boltty_gate_app
 from boltty_gate_app import pin_binaries
 from chrome_harness import Fail, until
-from gate_processes import end_processes_under
+from gate_processes import end_processes_under, processes_under
 from gate_work import work_folder
 from pane_gate_kit import PaneWindow
 
@@ -782,6 +783,9 @@ class Suite:
         self.work = work_folder(work_var, gate_name)
         self.work.mkdir(parents=True, mode=0o700, exist_ok=True)
         self.work.chmod(0o700)
+        # However the gate ends, by a signal too, nothing it started stays behind.
+        atexit.register(end_processes_under, [self.work])
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
         self.results: dict[str, str] = {}
         self.failed_ids: list[str] = []
         self.skipped_ids: list[str] = []
@@ -827,21 +831,41 @@ class Suite:
             self.record(check_id, "FAIL", f"{type(exc).__name__}: {exc}")
             return False
 
+    def left_running(self) -> list[str]:
+        """What is still alive below the gate's folder, by name; ended here, since each check ends its own."""
+        # A window's last helpers can take a moment to follow it.
+        wait(lambda: not processes_under([self.work]), 3)
+        names = []
+        for pid in processes_under([self.work]):
+            try:
+                names.append(f"{Path(f'/proc/{pid}/comm').read_text(encoding='utf-8').strip()} {pid}")
+            except OSError:
+                continue
+        end_processes_under([self.work])
+        return names
+
     def finish(self) -> int:
+        if left := self.left_running():
+            print(f"FAIL nothing-left: {len(left)} processes of the gate were still running: {left[:6]}", flush=True)
+            print(f"{self.gate_name}: FAIL (processes left running)", flush=True)
         if not self.args.keep:
             shutil.rmtree(self.work, ignore_errors=True)
         if self.args.fault:
             print(f"fault run: failed checks {self.failed_ids}", flush=True)
             expected = self.faults.get(self.args.fault, ())
-            ok = bool(expected) and all(cid in self.failed_ids for cid in expected if cid in self.selected)
+            ok = not left and bool(expected) and all(cid in self.failed_ids for cid in expected if cid in self.selected)
             if self.exact_faults:
                 others = [cid for cid in self.failed_ids if cid not in expected]
-                says = "caught by exactly its checks" if ok and not others else f"NOT caught exactly, also failed: {others}"
+                named = [cid for cid in expected if cid in self.selected]
+                missed = [cid for cid in named if cid not in self.failed_ids]
+                says = "caught by exactly its checks" if named else "failed none of these checks, which are not its own"
+                if missed or others:
+                    says = f"NOT caught exactly: did not fail {missed}, also failed {others}"
                 print(f"{self.gate_name}: FAIL, fault {self.args.fault} {says}", flush=True)
                 return 1
             print(f"{self.gate_name}: {'PASS' if ok else 'FAIL'}", flush=True)
             return 0 if ok else 1
-        passed = not self.failed_ids and (not self.skipped_ids or self.args.manual_ok)
+        passed = not left and not self.failed_ids and (not self.skipped_ids or self.args.manual_ok)
         summary = "PASS" if passed else f"FAIL ({len(self.failed_ids)} failed, {len(self.skipped_ids)} skipped)"
         print(f"{self.gate_name}: {summary}", flush=True)
         return 0 if passed else 1

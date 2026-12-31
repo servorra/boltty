@@ -319,6 +319,7 @@ cat > "$work/expected-files" <<'EOF'
 /usr/share/licenses/boltty/LICENSE-Catppuccin
 /usr/share/licenses/boltty/LICENSE-DejaVu.txt
 /usr/share/licenses/boltty/LICENSE-MIT
+/usr/share/licenses/boltty/LICENSE-lucide.txt
 /usr/share/licenses/boltty/NOTICE
 /usr/share/licenses/boltty/OFL-Geist.txt
 /usr/share/licenses/boltty/OFL-Inter.txt

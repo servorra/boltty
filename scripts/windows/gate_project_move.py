@@ -36,6 +36,10 @@ Parts 1 (PM1 to PM6) and 2 (PM7 to PM12), where it goes
   PM12 one-tab       A tab moved alone leaves its open file in A, as before 2.9.0.
 
 Part 7, on GNOME (a private headless GNOME Shell; not with --x11)
+  PM14 gnome-nothing B is a window of another server. Alpha dragged over the bare desktop and Esc, then released over B:
+                     A keeps alpha and beta, and each drag ends "cancelled". Released over the desktop, having crossed
+                     B: a third window holds alpha and has the keyboard, A has beta, the drag ends "nowhere". Beta, A's
+                     last project, released there stays.
   PM13 gnome         By drag, back by menu, then to a new window: alpha goes where it should, and each time the window
                      that has it now has the keyboard.
 
@@ -63,19 +67,25 @@ Parts 5 (PM40 to PM43) and 6 (PM44 to PM47), what does not go
   PM42 no-taker      By menu to B while B is stopped (SIGSTOP): the tabs go to B and are back within 13 s, all there,
                      with that banner; B running again does not get them.
   PM43 killed        The same, B killed once the tabs are there.
-  PM44 cancelled     Released over no window, and on X11 also Esc over B: all there, no banner, the drag "cancelled".
+  PM44 stays         A with alpha alone, released over no window, and on X11 also Esc over B: all there, no banner, the
+                     drag "nowhere" and "cancelled".
   PM45 other-server  A window on another instance shows neither line nor join and takes nothing; all there.
   PM46 old-server    On a server from before 2.9.0 (--old-server) neither menu, palette nor drag offers the move.
   PM47 late-file     The file can no longer be read once the drag is over B: B's notice says "alpha was not moved:
                      REASON.", the drag ends "cancelled", at no time is a tab of alpha in B; all there.
 
+  PM48 on-nothing    Released over no window: a third window holds alpha with its file, unsaved; A has beta, B is as
+                     before, the drag "nowhere".
+
 Planted faults (BOLTTY_CONTROL_FAULT, a control-faults build), each failing exactly the checks named:
   project-files-stay, project-unsaved-lost PM5 PM8 PM9 PM21 PM22 PM23 PM25 PM26, the first also PM20 PM40
-  PM41 PM47
-  project-undo-many PM22                    project-moves-before-files PM41 PM47   project-join-apart PM3
+  PM41 PM47, both also PM48
+  drop-on-nothing-ignored PM14 PM48         drag-cancel-tears-off PM14 PM45
+  project-undo-many PM22                    project-join-apart PM3                 project-unfolds PM4
   project-not-followed PM6 PM9 PM13         project-other-moves PM7                project-timeout-ignored PM42 PM43
-  project-unfolds PM4                       project-drafts-lost PM24               parcel-in-log PM27
-  project-cancel-loses-files PM44 PM45 PM47 project-on-old-server PM46             drag-accepts-other-instance PM45
+  project-moves-before-files PM40 PM41 PM47 project-drafts-lost PM24               parcel-in-log PM27
+  project-cancel-loses-files PM44 PM45 PM47 PM48
+  project-on-old-server PM46                drag-accepts-other-instance PM45
 
 Prints "<gate>: PASS" (exit 0) or "<gate>: FAIL ..." (exit 1) last; a fault run always the second, saying whether the
 fault was caught by exactly its checks.
@@ -97,6 +107,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
@@ -116,27 +127,32 @@ SCREEN_W, SCREEN_H = 3200, 950
 A_AT, B_AT = (0, 0), (1600, 0)
 NOWHERE = (800, 880)
 BTN_RIGHT = 0x111
+# The keysym of Esc, for GNOME's virtual keyboard.
+ESCAPE = 0xFF1B
 BACK_S = 13
 TO_NEW, TO_WINDOW = "Move project to new window", "Move project to window"
 KEPT = "kept-7391 "
 QUIET = ["sleep", "600"]
 NOTES = "alpha\nbeta\ngamma\ndelta\n"
 
-FILES_LOST = ("PM5", "PM8", "PM9", "PM21", "PM22", "PM23", "PM25", "PM26")
+FILES_LOST = ("PM5", "PM8", "PM9", "PM21", "PM22", "PM23", "PM25", "PM26", "PM48")
 FAULTS: dict[str, tuple[str, ...]] = {
     # With no file in the parcel there is none that cannot be opened, so nothing stops those three moves.
     "project-files-stay": (*FILES_LOST, "PM20", "PM40", "PM41", "PM47"),
     "project-unsaved-lost": FILES_LOST,
     "project-undo-many": ("PM22",),
-    "project-moves-before-files": ("PM41", "PM47"),
+    "project-moves-before-files": ("PM40", "PM41", "PM47"),
     "project-join-apart": ("PM3",),
     "project-not-followed": ("PM6", "PM9", "PM13"),
     "project-other-moves": ("PM7",),
     "project-timeout-ignored": ("PM42", "PM43"),
     "project-unfolds": ("PM4",),
     "project-drafts-lost": ("PM24",),
-    "project-cancel-loses-files": ("PM44", "PM45", "PM47"),
+    "project-cancel-loses-files": ("PM44", "PM45", "PM47", "PM48"),
     "project-on-old-server": ("PM46",),
+    "drop-on-nothing-ignored": ("PM14", "PM48"),
+    # Alpha stays either way in PM44, as A's only project, and in PM47, as one of its files cannot be opened.
+    "drag-cancel-tears-off": ("PM14", "PM45"),
     "parcel-in-log": ("PM27",),
     "drag-accepts-other-instance": ("PM45",),
 }
@@ -665,22 +681,27 @@ def pm7(suite: Suite) -> None:
         made.close()
 
 
+def in_third_window(d: Desk) -> None:
+    """A third window, in front, holds alpha with its file, unsaved, and A has beta."""
+    folder, name = d.a.record_path.parent, d.a.record_path.name
+    # A window started by another writes its record beside that one's, with a number at the end.
+    record = need(wait(lambda: next((p for p in folder.glob(f"{name}.*") if p.suffix[1:].isdigit()), None), 10),
+                  "no third window")
+    third = WindowHandle(d.a.env, record, None, "", d.owner)
+    d.at[str(record)] = (0, 0)
+    need(wait(lambda: third.screen(MAIN_SCREEN), 15), "the third window draws")
+    d.lands(third, ["alpha"], "the new window's ")
+    d.lands(d.a, ["beta"], "A's ")
+    d.unsaved_in(third)
+    if not d.x11:
+        d.in_front("another")
+
+
 def pm8(suite: Suite) -> None:
     with with_notes(suite, "PM8") as d:
-        folder, name = d.a.record_path.parent, d.a.record_path.name
         need(item_of(d.menu(d.a, "alpha"), TO_NEW), f"alpha's menu has no {TO_NEW!r}")
         d.pick(d.a, "project-menu", TO_NEW)
-        # A window started by another writes its record beside that one's, with a number at the end.
-        record = need(wait(lambda: next((p for p in folder.glob(f"{name}.*") if p.suffix[1:].isdigit()), None), 10),
-                      "no third window")
-        third = WindowHandle(d.a.env, record, None, "", d.owner)
-        d.at[str(record)] = (0, 0)
-        need(wait(lambda: third.screen(MAIN_SCREEN), 15), "the third window draws")
-        d.lands(third, ["alpha"], "the new window's ")
-        d.lands(d.a, ["beta"], "A's ")
-        d.unsaved_in(third)
-        if not d.x11:
-            d.in_front("another")
+        in_third_window(d)
 
 
 def pm9(suite: Suite) -> None:
@@ -729,13 +750,16 @@ def pm12(suite: Suite) -> None:
         need(not files(d.b), f"the tab's file went along: {files(d.b)}")
 
 
-def pm13(suite: Suite) -> None:
+@contextmanager
+def gnome_desk(suite: Suite, check: str, apart: bool = False) -> Iterator[SimpleNamespace]:
+    """A private GNOME with window A (alpha, beta) in front and window B (gamma) beside it; `apart` gives B a server of
+    its own, and only its first tab."""
     missing = [tool for tool in frame.NEEDS[frame.Gnome] if not shutil.which(tool)]
     if missing:
         raise SkipCheck(f"{', '.join(missing)} not installed")
     # Two windows side by side, each wide enough for its side tabs.
     frame.MONITOR, size, places = (2040, 900), (980, 700), {"a": (20, 60), "b": (1030, 60)}
-    work = suite.check_folder("PM13")
+    work = suite.check_folder(check)
     # The harness makes its folders itself, and closes what an unfinished start has begun.
     desktop = frame.Gnome.__new__(frame.Gnome)
     try:
@@ -749,7 +773,7 @@ def pm13(suite: Suite) -> None:
         }), encoding="utf-8")
         sock = work / "project.sock"
 
-        def window(name: str) -> frame.Window:
+        def window(name: str, sock: Path = sock) -> frame.Window:
             record = work / f"controls-{name}.jsonl"
             fault = {"BOLTTY_CONTROL_FAULT": suite.args.fault} if suite.args.fault else {}
             process = desktop.start(str(suite.app), "--socket", str(sock), "--config", str(config), "--size",
@@ -793,39 +817,87 @@ def pm13(suite: Suite) -> None:
         owner = RawConn(sock)
         owner.auth(Path(f"{sock}.owner").read_text(encoding="utf-8").strip())
         fill(a, "alpha", "beta")
-        b = window("b")
-        fill(b, "gamma")
+        if apart:
+            b = window("b", work / "apart.sock")
+        else:
+            b = window("b")
+            fill(b, "gamma")
         a.settle(places["a"])
         a.click_box(need(rigs_drawn(a.handle, "pane"), "A's pane")["box"])
         front(a.process.pid, "setup")
 
-        head, over = need(project(a, "alpha"), "alpha's header")["box"], need(project(b, "gamma"), "gamma's header")["box"]
-        start = (places["a"][0] + head[0] + 60, places["a"][1] + head[1] + head[3] // 2)
-        end = (places["b"][0] + over[0] + 60, places["b"][1] + over[1] + 4)
-        desktop.point(*start)
-        desktop.press(True)
-        for step in range(1, 25):
-            desktop.point(*(start[n] + (end[n] - start[n]) * step // 24 for n in (0, 1)))
-        time.sleep(0.4)
-        desktop.press(False)
-        holds(b, "alpha", "gamma")
-        front(b.process.pid, "by drag")
+        def carry(name: str, *way: tuple[int, int], escape: bool = False) -> None:
+            """Takes A's project `name` through the points of `way` and releases it at the last, after Esc when asked."""
+            head = need(project(a, name), f"{name}'s header")["box"]
+            at = (places["a"][0] + head[0] + 60, places["a"][1] + head[1] + head[3] // 2)
+            desktop.point(*at)
+            desktop.press(True)
+            for end in way:
+                for step in range(1, 25):
+                    desktop.point(*(at[n] + (end[n] - at[n]) * step // 24 for n in (0, 1)))
+                at = end
+            time.sleep(0.4)
+            if escape:
+                desktop.ask(f"gate.chord([{ESCAPE}])")
+                time.sleep(0.3)
+            desktop.press(False)
 
-        by_menu(b, TO_WINDOW)
-        listed = need(wait(lambda: b.handle.controls("move-to-window"), 3), "the list of windows opens")
-        b.click_box(listed[0]["box"])
-        holds(a, "beta", "alpha")
-        front(a.process.pid, "by menu")
+        def third_in_front(how: str) -> None:
+            known = {a.process.pid, b.process.pid}
+            third = wait(lambda: next((int(pid) for pid in desktop.ask(
+                "global.get_window_actors().map(actor => actor.meta_window.get_pid())") or [] if pid not in known), None), 10)
+            front(need(third, f"{how}: a third window opens"), how)
 
-        known = {a.process.pid, b.process.pid}
-        by_menu(a, TO_NEW)
-        holds(a, "beta")
-        third = wait(lambda: next((int(pid) for pid in desktop.ask(
-            "global.get_window_actors().map(actor => actor.meta_window.get_pid())") or [] if pid not in known), None), 10)
-        front(need(third, "a third window opens"), "to a new window")
+        yield SimpleNamespace(a=a, b=b, places=places, project=project, holds=holds, front=front, by_menu=by_menu,
+                              carry=carry, third_in_front=third_in_front, owner=owner)
     finally:
         if hasattr(desktop, "procs"):
             desktop.close()
+
+
+def pm13(suite: Suite) -> None:
+    with gnome_desk(suite, "PM13") as d:
+        over = need(d.project(d.b, "gamma"), "gamma's header")["box"]
+        d.carry("alpha", (d.places["b"][0] + over[0] + 60, d.places["b"][1] + over[1] + 4))
+        d.holds(d.b, "alpha", "gamma")
+        d.front(d.b.process.pid, "by drag")
+
+        d.by_menu(d.b, TO_WINDOW)
+        listed = need(wait(lambda: d.b.handle.controls("move-to-window"), 3), "the list of windows opens")
+        d.b.click_box(listed[0]["box"])
+        d.holds(d.a, "beta", "alpha")
+        d.front(d.a.process.pid, "by menu")
+
+        d.by_menu(d.a, TO_NEW)
+        d.holds(d.a, "beta")
+        d.third_in_front("to a new window")
+
+
+def pm14(suite: Suite) -> None:
+    with gnome_desk(suite, "PM14", apart=True) as d:
+        # Bare desktop below the two windows, and the middle of B.
+        desktop, over_b = (600, 850), (d.places["b"][0] + 490, d.places["b"][1] + 350)
+
+        def ends(name: str, want: str, *way: tuple[int, int], escape: bool = False) -> None:
+            before = len(rigs.drag_lines(d.a.handle))
+            d.carry(name, *way, escape=escape)
+            lines = wait(lambda: rigs.drag_lines(d.a.handle)[before + 1:], 5)
+            outcomes = [line.get("outcome") for line in need(lines, f"{name}'s drag {way} has no end in A's record")]
+            need(outcomes == [want], f"{name}'s drag through {way} ended {outcomes}, want {want}")
+
+        for way in ({"way": (desktop,), "escape": True}, {"way": (over_b,), "escape": False}):
+            tabs = rigs.placement(d.owner)
+            ends("alpha", "cancelled", *way["way"], escape=way["escape"])
+            # A wrong new window gets 3 s to show.
+            time.sleep(3)
+            need(rigs.placement(d.owner) == tabs, f"{way} moved something: {rigs.placement(d.owner)}, was {tabs}")
+        ends("alpha", "nowhere", over_b, desktop)
+        d.holds(d.a, "beta")
+        d.third_in_front("dropped on the desktop")
+        tabs = rigs.placement(d.owner)
+        ends("beta", "nowhere", desktop)
+        time.sleep(3)
+        need(rigs.placement(d.owner) == tabs, f"A's last project moved: {rigs.placement(d.owner)}, was {tabs}")
 
 
 # ---------------------------------------------------------------- part 2, what goes along
@@ -965,7 +1037,8 @@ def pm24(suite: Suite) -> None:
         drafts(d, first, second)
         d.take()
         d.lands(d.b, ["alpha", "gamma", "Other"], "B's ")
-        need(wait(lambda: d.shown(d.b) == d.tabs["a2"], 3), "B shows a2")
+        # A click gives a2 the keyboard: whether B has it by itself is PM6's question.
+        d.show(d.b, "a2")
         if not wait(lambda: rigs_drawn(d.b, "compose-box"), 2):
             d.focus(d.b)
             d.key("ctrl+shift+Return")
@@ -1107,15 +1180,24 @@ def pm43(suite: Suite) -> None:
 
 
 def pm44(suite: Suite) -> None:
-    with with_notes(suite, "PM44") as d:
-        ways: list[dict[str, Any]] = [{"to": NOWHERE}]
+    with with_notes(suite, "PM44", a=("a1", "a2")) as d:
+        ways: list[tuple[dict[str, Any], str]] = [({"to": NOWHERE}, "nowhere")]
         if d.x11:
-            ways.append({"escape": True})
-        for way in ways:
+            ways.append(({"escape": True}, "cancelled"))
+        for way, outcome in ways:
             with d.nothing_moves():
                 d.take(**way)
-                d.ended("cancelled")
-            need(not d.banner(d.a), f"a cancelled drag says {d.banner(d.a)!r}")
+                d.ended(outcome)
+            need(not d.banner(d.a), f"a drag that ended {outcome} says {d.banner(d.a)!r}")
+
+
+def pm48(suite: Suite) -> None:
+    with with_notes(suite, "PM48") as d:
+        others = d.headers(d.b)
+        d.take(to=NOWHERE)
+        d.ended("nowhere")
+        in_third_window(d)
+        need(d.headers(d.b) == others, f"B's projects are {d.headers(d.b)}, were {others}")
 
 
 def pm45(suite: Suite) -> None:
@@ -1199,6 +1281,7 @@ CHECKS: dict[str, tuple[str, Callable[[Suite], None]]] = {
     "PM11": ("top-tabs", pm11),
     "PM12": ("one-tab", pm12),
     "PM13": ("gnome", pm13),
+    "PM14": ("gnome-nothing", pm14),
     "PM20": ("files", pm20),
     "PM21": ("unsaved", pm21),
     "PM22": ("undo", pm22),
@@ -1211,20 +1294,21 @@ CHECKS: dict[str, tuple[str, Callable[[Suite], None]]] = {
     "PM41": ("bad-file-menu", pm41),
     "PM42": ("no-taker", pm42),
     "PM43": ("killed", pm43),
-    "PM44": ("cancelled", pm44),
+    "PM44": ("stays", pm44),
     "PM45": ("other-server", pm45),
     "PM46": ("old-server", pm46),
     "PM47": ("late-file", pm47),
+    "PM48": ("on-nothing", pm48),
 }
-PARTS = {"1": range(1, 7), "2": range(7, 13), "3": range(20, 24), "4": range(24, 28), "5": range(40, 44), "6": range(44, 48),
-         "7": range(13, 14)}
+PARTS = {"1": range(1, 7), "2": range(7, 13), "3": range(20, 24), "4": range(24, 28), "5": range(40, 44), "6": range(44, 49),
+         "7": range(13, 15)}
 
 
 def main() -> int:
     if "--x11" in sys.argv:
         sys.argv.remove("--x11")
         rigs.PLATFORM = "x11"
-    order = tuple(name for name in CHECKS if name != "PM13" or rigs.PLATFORM != "x11")
+    order = tuple(name for name in CHECKS if name not in ("PM13", "PM14") or rigs.PLATFORM != "x11")
     parser = make_parser("Gate for moving a project between windows (Wayland, or X11 with --x11)", order)
     parser.add_argument("--part", choices=tuple(PARTS), help="only this part's checks")
     args = parser.parse_args()

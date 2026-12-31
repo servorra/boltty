@@ -426,24 +426,31 @@ open beside it stays in its window. A window left with no tabs closes. **Merge a
 own and in the order the windows were last used; it asks nothing, since nothing ends, and a line under the title bar
 says `Merged M windows into this one: N tabs.`
 
-**Dragging a tab to another window** (Wayland and X11): drag a tab's row out of the side tabs and over another window
-of the same session server. Over that window's side tabs a line shows where it lands; anywhere else in the window it
+**Dragging a tab to another window** (Wayland and X11): drag a tab's row out of the side tabs, or a tab out of
+the title bar, and over another window of the same session server. Over that window's side tabs a line shows where it lands; anywhere else in the window it
 joins as the last tab. It keeps everything a moved tab keeps, and a window left with no tabs closes. A window refuses
 a tab from another server instance (no line shows) and from a drag that is not Boltty's own. On X11 Esc cancels the
 drag over any window, since the window the drag started in holds the keyboard until it ends. On Wayland Esc cancels
 it while it is over its own window; over another window it depends on the desktop, since some compositors keep keys
 from every window during a drag. A drop the session server refuses (the drag took too long, or the tab or window is
 gone) leaves the tab where it was, the window it was dropped on says why, and the window it came from treats it as a
-cancel. A cancel, or a drop where no Boltty window takes it, changes nothing: a drag cannot
-tear a tab off into a new window, since Wayland does not tell a drop on empty space from a cancel, so tearing off
-stays with **Move tab to new window**.
+cancel. A cancel changes nothing.
+
+**Dragging a tab out into a new window.** Dropped where there is no Boltty window, on the desktop or over another
+program, the tab opens in a new window of its own, as **Move tab to new window** does. A window's only tab stays where it
+is. A tab of the title bar has to be about 40 pixels away from the window before it leaves it, so moving a tab along the
+strip never tears it off. This works on X11, GNOME, KDE Plasma, Sway and COSMIC, and on Hyprland when the tab is dropped on
+the bare desktop: Hyprland reports a drop on another program like Esc, so the tab stays. Where a desktop never tells the
+two apart (niri), use the menu.
 
 **Moving a whole project.** With grouping by project on, a project moves to another window with all its tabs at once: drag
 its header out of the side tabs and over another window of the same session server, or use **Move project to new window**
 and **Move project to window** in the header's right-click menu, in the palette (for the shown tab's project) and, with
 tabs on top, in a tab's menu. Over the other window's side tabs a line shows where the project lands, between two
 projects; anywhere else in the window it joins as the last one. When that window has tabs of the same project already,
-an edge around them shows instead, and the moved tabs join them. "Other" is no project and stays.
+an edge around them shows instead, and the moved tabs join them. "Other" is no project and stays. Dropped where there is
+no Boltty window, the project opens in a new window of its own, on the desktops where a tab does; a window's only project
+stays where it is.
 
 Everything of the project goes along: its tabs as a moved tab keeps them, the files open in editors beside its panes with
 their cursors, scroll and unsaved edits, a hidden editor still hidden, and text typed in an input or a compose box but not

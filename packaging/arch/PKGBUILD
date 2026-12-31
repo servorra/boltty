@@ -1,7 +1,7 @@
 # Maintainer: Marc Mironescu
 pkgbase=boltty
 pkgname=('boltty' 'boltty-cli' 'boltty-server')
-pkgver=2.9.0
+pkgver=2.10.0
 pkgrel=1
 pkgdesc='GPU-rendered terminal for coding agents'
 arch=('x86_64')
@@ -85,12 +85,12 @@ package_boltty() {
     (cd assets/icons/hicolor && find . -type f -exec install -Dm644 {} "$pkgdir/usr/share/icons/hicolor/{}" \;)
     install -Dm644 packaging/linux/boltty.1 "$pkgdir/usr/share/man/man1/boltty.1"
     _licences
-    # The bundled fonts' own licences.
+    # The bundled fonts' and icons' own licences.
     install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" \
         assets/fonts/OFL-Geist.txt assets/fonts/OFL-JetBrainsMono.txt assets/fonts/OFL-Inter.txt \
         assets/fonts/OFL-FiraCode.txt assets/fonts/OFL-CascadiaCode.txt assets/fonts/OFL-Monaspace.txt \
         assets/fonts/OFL-MapleMono.txt assets/fonts/OFL-IBMPlexMono.txt assets/fonts/OFL-Iosevka.txt \
-        assets/fonts/LICENSE-DejaVu.txt assets/fonts/LICENSE-NerdFonts.txt
+        assets/fonts/LICENSE-DejaVu.txt assets/fonts/LICENSE-NerdFonts.txt assets/icons/LICENSE-lucide.txt
 }
 
 package_boltty-cli() {

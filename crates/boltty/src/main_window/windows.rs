@@ -444,6 +444,29 @@ impl MainWindow {
     /// Moves tab `tab` to a new window (`to` None), which is started for it, or to the open window `to`. The window
     /// then shows the next tab; left with none, it closes, and the server keeps no closed window for it.
     pub(super) fn move_tab_to_window(&mut self, tab: usize, to: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_tab_with(tab, to, None, window, cx);
+    }
+
+    /// The tab named by its first pane `tab` was dragged out and dropped on nothing: it moves to a new window, which
+    /// comes to the front where the desktop allows it.
+    pub(super) fn tear_off_tab(&mut self, tab: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.with_activation(window, cx, move |this, token, window, cx| {
+            // Its place is looked up now: the tabs may have changed while the desktop answered.
+            if let Some(at) = this.tab_by_first_pane(&tab) {
+                this.move_tab_with(at, None, token.as_deref(), window, cx);
+            }
+        });
+    }
+
+    /// [`Self::move_tab_to_window`], handing a new window the desktop's `activation` token.
+    fn move_tab_with(
+        &mut self,
+        tab: usize,
+        to: Option<&str>,
+        activation: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.windows.entries() != Entries::Shown {
             return;
         }
@@ -462,7 +485,7 @@ impl MainWindow {
         let target = to.map_or(Target::New, Target::Window);
         match move_tab(&self.client, &pane, target) {
             Ok(id) if to.is_none() => {
-                if let Err(why) = start(&self.start_of(Some(&id))) {
+                if let Err(why) = self.start_window_for(&id, activation) {
                     self.notice = Some(why);
                     // No window came for the tab: it goes back to its place.
                     if let Err(error) = self.return_tabs(std::slice::from_ref(&pane), before.as_ref()) {

@@ -619,8 +619,10 @@ pub enum Faults {
     EmptiedWindowStays,
     /// A tab dragged in from another window is not moved when it is dropped.
     DragDropIgnored,
-    /// A tab dragged out and dropped on nothing (or cancelled) goes to a new window.
-    DropOnNothingTearsOff,
+    /// A tab or project dragged out and dropped on nothing stays in its window.
+    DropOnNothingIgnored,
+    /// A drag out of the window that is cancelled puts what it carried in a new window.
+    DragCancelTearsOff,
     /// A drag from another window that is cancelled after this window accepted it moves the tab all the same.
     DragCancelStillMoves,
     /// A window takes a tab dragged from another server's window.
@@ -1795,7 +1797,8 @@ impl Faults {
             "closed-dialog-hit-mismatch" => Self::ClosedDialogHitMismatch,
             "emptied-window-stays" => Self::EmptiedWindowStays,
             "drag-drop-ignored" => Self::DragDropIgnored,
-            "drop-on-nothing-tears-off" => Self::DropOnNothingTearsOff,
+            "drop-on-nothing-ignored" => Self::DropOnNothingIgnored,
+            "drag-cancel-tears-off" => Self::DragCancelTearsOff,
             "drag-cancel-still-moves" => Self::DragCancelStillMoves,
             "drag-accepts-other-instance" => Self::DragAcceptsOtherInstance,
             "drag-last-tab-keeps-closed" => Self::DragLastTabKeepsClosed,

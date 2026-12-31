@@ -4,7 +4,7 @@
 Usage: gate_window_drag.py [--x11] [--app PATH] [--server PATH] [--cli PATH]
                            [--fault NAME] [--only WD1,WD2,...] [--keep] [--manual-ok]
 
-With --x11 the same WD1 to WD5 run on a private Xvfb (:300 up, no window manager), the pointer and keys through
+With --x11 the same WD1 to WD7 run on a private Xvfb (:300 up, no window manager), the pointer and keys through
 XTEST (xdotool), then the X11 checks WX1 to WX5; their foreign X clients are xdnd_peer.py.
 
 Runs two Boltty windows side by side inside a private headless sway compositor driven by a virtual
@@ -18,10 +18,10 @@ or "SKIP ID name: why"):
                            (drop line shown over B) and release; separately drag a3 onto B's terminal pane
                            area: a2 lands at the hovered drop-line place in B and a3 appends as B's last tab,
                            both keeping pids, split ratio and scrollback, removed from A.
-  WD2  drop-on-nothing     Drag a2 from A's side tabs out onto empty Wayland workspace and release: nothing
-                           changes, as a cancel (Y318 A: Wayland cannot tell a drop on nothing from Esc, so
-                           there is no tear-off by drag; Move tab to new window tears off): windows_list is
-                           as before, a2 stays in A and no third window opens.
+  WD2  drop-on-nothing     B's only tab dragged out onto the empty workspace and released: B's drag ends "nowhere" and
+                           nothing changes. Then a2 from A's side tabs, across B and onto the empty workspace below it:
+                           within 5 s a third window opens that holds a2 alone, the same terminal as before; A keeps
+                           its other tab, B is as before, and A's drag ends "nowhere".
   WD3  drag-cancel         A holds the keyboard; drag a2 up over A's own first row (A's drop line shown), press
                            Esc before releasing: nothing moves, A's rows keep their order, windows are as
                            before. (Esc while the pointer is over another window cannot be tested here: a
@@ -38,10 +38,15 @@ or "SKIP ID name: why"):
                            keep their order with a2, B's rows stay ["b1"], and B's notice reads the server's refusal
                            "the drag token is not valid for this tab" within 2 s.
 
+  WD7  top-tabs            Tabs on top, A holds t1, t2 and t3 and stands 100 px below the screen's top. t1 dragged to the
+                           strip's end with the pointer 20 px above the window: the order is t2 t3 t1 and no drag left
+                           A. Then t2 dragged out below the window onto the empty workspace: a new window holds it alone
+                           and A has t3 t1.
+
   WX1  x11-esc-over-other (X11) Drag a2 over B's side tabs (B's drop line shown), Esc, release: nothing moves, A
                            records its drag ended "cancelled" (the dragging window holds the keyboard on X11).
   WX2  x11-drop-on-plain   (X11) Drag a2 onto a foreign X window without XdndAware, release: A records its drag
-                           started and ended "cancelled", nothing moves.
+                           started and ended "nowhere", and a third window holds a2 alone.
   WX3  x11-foreign-source  (X11) A foreign XDND source offers Boltty's type to B with another instance's hash, a
                            bad token, and a 2 MiB payload: no XdndFinished reports success, every XdndStatus refuses
                            (but for the bad token, which only the server judges at the drop), nothing moves, A and B
@@ -52,7 +57,8 @@ or "SKIP ID name: why"):
                            row: A shows its drop line, a2 lands first.
 
 Planted faults (BOLTTY_CONTROL_FAULT, control-faults build):
-  drag-drop-ignored WD1 WD5 WX3 WX4 WX5     drop-on-nothing-tears-off WD2 WD4 WX1 WX2 WX4
+  drag-drop-ignored WD1 WD5 WX3 WX4 WX5     drop-on-nothing-ignored WD2 WD7 WX2
+  drag-cancel-tears-off WD4 WD6 WX1 WX4
   drag-cancel-still-moves WD3 WX1           drag-accepts-other-instance WD4 WX3
   drag-last-tab-keeps-closed WD5             drop-refusal-unreported WD6 WX3
 
@@ -75,13 +81,14 @@ from typing import Any, Self
 
 HERE = Path(__file__).resolve().parent
 SCRIPTS = HERE.parent
-for _folder in (HERE, SCRIPTS, SCRIPTS / "window-chrome", SCRIPTS / "side-tabs", SCRIPTS / "editor"):
+for _folder in (HERE, SCRIPTS, *(SCRIPTS / name for name in ("window-chrome", "side-tabs", "editor", "sessions"))):
     if str(_folder) not in sys.path:
         sys.path.insert(0, str(_folder))
 
 import boltty_config_xml
 import boltty_gate_app
 from boltty_gate_app import render_env, start_xvfb
+from gate_processes import end_processes_under
 from windows_kit import (
     MAIN_SCREEN,
     Fail,
@@ -97,8 +104,8 @@ from windows_kit import (
     wait,
 )
 
-ORDER = ("WD1", "WD2", "WD3", "WD4", "WD5", "WD6")
-# The X11 checks, run with --x11 after WD1 to WD5 there.
+ORDER = ("WD1", "WD2", "WD3", "WD4", "WD5", "WD6", "WD7")
+# The X11 checks, run with --x11 after WD1 to WD7 there.
 X11_ORDER = ("WX1", "WX2", "WX3", "WX4", "WX5")
 
 NAMES = {
@@ -108,6 +115,7 @@ NAMES = {
     "WD4": "cross-instance",
     "WD5": "drag-last-tab",
     "WD6": "drag-refused",
+    "WD7": "top-tabs",
     "WX1": "x11-esc-over-other",
     "WX2": "x11-drop-on-plain",
     "WX3": "x11-foreign-source",
@@ -119,9 +127,9 @@ FAULTS: dict[str, tuple[str, ...]] = {
     # WD5 needs a drop into A to be taken as well; on X11 so do WX4's last drag and WX5's drop back over A, and an
     # ignored drop is never refused, so WX3's bad token is answered as taken.
     "drag-drop-ignored": ("WD1", "WD5", "WX3", "WX4", "WX5"),
-    # WD4's refused drop is a cancel at the source too, which the fault tears off; on X11 so are WX1's Esc, WX2's
-    # drop on a plain window and WX4's drop nobody finishes.
-    "drop-on-nothing-tears-off": ("WD2", "WD4", "WX1", "WX2", "WX4"),
+    "drop-on-nothing-ignored": ("WD2", "WD7", "WX2"),
+    # The refused drops of WD4 and WD6 are cancels at the source; on X11 so are WX1's Esc and WX4's drop nobody finishes.
+    "drag-cancel-tears-off": ("WD4", "WD6", "WX1", "WX4"),
     # On X11 WX1's Esc over the other window is the same cancel.
     "drag-cancel-still-moves": ("WD3", "WX1"),
     # On X11 WX3's foreign source offers another instance's payload too.
@@ -387,6 +395,8 @@ class WaylandDragRig:
                     proc.wait(timeout=5)
                 except subprocess.TimeoutExpired:
                     proc.kill()
+        # A window's session server is no child of it and outlives it, with its shells.
+        end_processes_under([self.work])
 
     def __enter__(self) -> Self:
         return self
@@ -474,6 +484,9 @@ class X11DragRig(WaylandDragRig):
         self.procs.append(xvfb)
         need(int(display.lstrip(":")) >= 300, f"the private X display is {display}, not :300 up")
         env["DISPLAY"] = display
+        # Without it the window takes its scale from the display, which differs between X servers; at 1.25 a window of
+        # WIN_W px has no room for side tabs with names, folds them to icons, and there is no row to drag.
+        env["GPUI_X11_SCALE_FACTOR"] = "1"
         self.env = env
         self.sock = work / "window.sock"
         self.owner: RawConn | None = None
@@ -579,6 +592,7 @@ class X11DragRig(WaylandDragRig):
                     proc.wait(timeout=5)
                 except subprocess.TimeoutExpired:
                     proc.kill()
+        end_processes_under([self.work])
 
 
 PLATFORM = "wayland"
@@ -632,6 +646,19 @@ def placement(conn: RawConn) -> list[tuple[str, str, list[str]]]:
     return [(str(w["id"]), str(w["state"]), list(w["tabs"])) for w in conn.call(3, "windows_list")["windows"]]
 
 
+def torn_off(conn: RawConn, before: list[tuple[str, str, list[str]]], tab: str) -> None:
+    """Within 5 s one more open window than `before` holds `tab` alone, and the others only miss it."""
+    rest = [(window, state, [t for t in tabs if t != tab]) for window, state, tabs in before]
+    known = {window for window, _, _ in before}
+
+    def moved() -> bool:
+        now = placement(conn)
+        new = [entry for entry in now if entry[0] not in known]
+        return [entry[1:] for entry in new] == [("open", [tab])] and [e for e in now if e[0] in known] == rest
+
+    need(wait(moved, 5), f"no new window with {tab} alone: before {before}, after {placement(conn)}")
+
+
 def require_support(rig: WaylandDragRig) -> None:
     assert rig.owner is not None
     hello = rig.owner.call(3, "hello")
@@ -675,19 +702,25 @@ def check_wd2(suite: Suite) -> None:
     with drag_rig(suite.check_folder("WD2"), suite.app, fault=suite.args.fault) as rig:
         a = rig.launch("a", 0, 0)
         require_support(rig)
-        rig.launch("b", 1100, 0)
+        b = rig.launch("b", 1100, 0)
         assert rig.owner is not None
-        shell_tab_in(rig.owner, window_of(a), "a2", rig.home)
-        need(wait(lambda: "a2" in [r.get("text") for r in a.side_rows()], 5), "a2 missing in A")
+        a2 = shell_tab_in(rig.owner, window_of(a), "a2", rig.home)
+        rig.owner.call(3, "tab_rename", tab_id=first_tab(rig.owner, window_of(b)), name="b1")
+        need(wait(lambda: "a2" in texts(a) and texts(b) == ["b1"], 5), f"setup: A has {texts(a)}, B {texts(b)}")
         before = placement(rig.owner)
+        # Empty workspace, below the 700 px tall windows; a2's way there crosses B.
+        nowhere = (1600, 820)
 
-        # Drop into empty workspace area at (500, 820) below both 700 px tall windows, then give a wrong tear-off
-        # 3 s to show: nothing may change.
-        rig.drag(row_center(a, (0, 0), "a2"), (500, 820))
+        # A wrong new window for B's only tab gets 3 s to show.
+        rig.drag(row_center(b, (1100, 0), "b1"), nowhere)
         time.sleep(3.0)
-        after = placement(rig.owner)
-        need(after == before, f"a drop on nothing changed the windows: before {before}, after {after}")
-        need("a2" in [r.get("text") for r in a.side_rows()], "a2 left A after a drop on nothing")
+        need(placement(rig.owner) == before, f"B's only tab moved: before {before}, after {placement(rig.owner)}")
+        rig.drag(row_center(a, (0, 0), "a2"), nowhere)
+        torn_off(rig.owner, before, a2)
+        for handle, name in ((b, "B"), (a, "A")):
+            line = need(ended(handle), f"{name} recorded no end of its drag: {drag_lines(handle)}")
+            need(line.get("outcome") == "nowhere", f"{name}'s drag ended {line}, want nowhere")
+        need(wait(lambda: "a2" not in texts(a), 3), f"A still shows a2: {texts(a)}")
 
 
 def check_wd3(suite: Suite) -> None:
@@ -770,6 +803,38 @@ def check_wd5(suite: Suite) -> None:
 
 
 # ------------------------------------------------------------------ the X11 checks (--x11)
+
+
+def top_tabs(handle: WindowHandle) -> list[dict[str, Any]]:
+    """The title bar's tabs, from the left."""
+    return sorted((c for c in handle.controls() if c["kind"] == "tab"), key=lambda tab: tab["box"][0])
+
+
+def check_wd7(suite: Suite) -> None:
+    with drag_rig(suite.check_folder("WD7"), suite.app, config={"tab_style": "horizontal"}, fault=suite.args.fault) as rig:
+        top = 100
+        a = rig.launch("a", 0, top)
+        require_support(rig)
+        assert rig.owner is not None
+        first = first_tab(rig.owner, window_of(a))
+        rig.owner.call(3, "tab_rename", tab_id=first, name="t1")
+        tabs = {name: shell_tab_in(rig.owner, window_of(a), name, rig.home) for name in ("t2", "t3")}
+
+        def order() -> list[str]:
+            return [str(tab["label"])[:2] for tab in top_tabs(a)]
+
+        def middle(name: str) -> tuple[int, int]:
+            x, y, w, h = next(tab for tab in top_tabs(a) if str(tab["label"]).startswith(name))["box"]
+            return int(x + w / 2), top + int(y + h / 2)
+
+        need(wait(lambda: order() == ["t1", "t2", "t3"], 5), f"setup: A's tabs are {order()}")
+        rig.drag(middle("t1"), (middle("t3")[0] + 30, top - 20))
+        need(wait(lambda: order() == ["t2", "t3", "t1"], 3), f"along the strip: A's tabs are {order()}")
+        need(not drag_lines(a), f"a tab left A from 20 px above it: {drag_lines(a)}")
+        before = placement(rig.owner)
+        rig.drag(middle("t2"), (500, top + WIN_H + 70))
+        torn_off(rig.owner, before, tabs["t2"])
+        need(wait(lambda: order() == ["t3", "t1"], 3), f"after t2 left: A's tabs are {order()}")
 
 
 # The server's drag token life in WD6, and how long the drag is held over B: long past it.
@@ -869,7 +934,7 @@ def check_wx1(suite: Suite) -> None:
 
 
 def check_wx2(suite: Suite) -> None:
-    """A drop on an X window without XdndAware moves nothing, and the source reports Cancelled."""
+    """An X window without XdndAware is no target: a tab dropped on it moves to a new window."""
     with drag_rig(suite.check_folder("WX2"), suite.app, fault=suite.args.fault) as rig:
         a, _b, _wa, _wb = two_windows(rig)
         assert isinstance(rig, X11DragRig) and rig.owner is not None
@@ -880,9 +945,8 @@ def check_wx2(suite: Suite) -> None:
         rig.drag(row_center(a, (0, 0), "a2"), PEER_POINT)
         need(wait(lambda: started_out(a), 2), f"A never handed the drag to X11 (no started line): {drag_lines(a)}")
         line = need(wait(lambda: ended(a), 3), f"A recorded no end of its drag: {drag_lines(a)}")
-        need(line.get("outcome") == "cancelled", f"A's drag ended {line}, want cancelled")
-        need(placement(rig.owner) == before, f"a drop on a plain window changed the windows: {placement(rig.owner)}")
-        need("a2" in texts(a), f"a2 left A: {texts(a)}")
+        need(line.get("outcome") == "nowhere", f"A's drag ended {line}, want nowhere")
+        torn_off(rig.owner, before, rig.tabs["a2"])
 
 
 def check_wx3(suite: Suite) -> None:
@@ -966,6 +1030,7 @@ CHECKS = {
     "WD4": check_wd4,
     "WD5": check_wd5,
     "WD6": check_wd6,
+    "WD7": check_wd7,
     "WX1": check_wx1,
     "WX2": check_wx2,
     "WX3": check_wx3,

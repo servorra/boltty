@@ -2,7 +2,7 @@
 %global __brp_mangle_shebangs_exclude_from ^%{_prefix}/src/debug/
 
 Name:           boltty
-Version:        2.9.0
+Version:        2.10.0
 Release:        1%{?dist}
 Summary:        GPU-rendered terminal for coding agents
 # Boltty is MIT OR Apache-2.0; its bundled fonts are OFL-1.1 (Geist, Geist Mono, JetBrains Mono, Inter) and Bitstream-Vera (DejaVu).
@@ -53,7 +53,7 @@ find %{buildroot} -type d -exec chmod 00755 {} +
 %license LICENSE-MIT LICENSE-APACHE NOTICE
 %license assets/fonts/OFL-JetBrainsMono.txt assets/fonts/OFL-Inter.txt assets/fonts/LICENSE-DejaVu.txt
 %license assets/fonts/OFL-Geist.txt
-%license assets/themes/upstream/LICENSE-Catppuccin
+%license assets/themes/upstream/LICENSE-Catppuccin assets/icons/LICENSE-lucide.txt
 %{_bindir}/boltty
 %{_datadir}/applications/boltty.desktop
 %{_metainfodir}/com.servorra.Boltty.metainfo.xml
@@ -62,6 +62,9 @@ find %{buildroot} -type d -exec chmod 00755 {} +
 %{_mandir}/man1/boltty.1*
 
 %changelog
+* Wed Dec 30 2026 Marc Mironescu <marcm@servorra.com> - 2.10.0-1
+- Drag a tab or project out into a window of its own
+
 * Mon Dec 28 2026 Marc Mironescu <marcm@servorra.com> - 2.9.0-1
 - Move a whole project to another window
 

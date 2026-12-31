@@ -28,6 +28,11 @@ and contributors, licensed under MIT OR Apache-2.0. Its lyon_algorithms,
 lyon_geom, lyon_path and lyon_tessellation components use the same licences.
 Supporting geometry uses euclid (MIT OR Apache-2.0) and float_next_after (MIT).
 
+The interface icons are from Lucide 1.70.0 (https://github.com/lucide-icons/lucide),
+Copyright (c) 2026 Lucide Icons and Contributors, licensed under the ISC License;
+some derive from Feather, Copyright (c) 2013-present Cole Bemis, MIT licence:
+assets/icons/LICENSE-lucide.txt.
+
 Catppuccin theme colours are from catppuccin/palette v1.8.0, commit
 07d02aa110ef9eb7e7427afca5c73ba9cf7f8ebd. Copyright (c) 2021 Catppuccin.
 MIT licence: assets/themes/upstream/LICENSE-Catppuccin.

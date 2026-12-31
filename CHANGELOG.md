@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.10.0 - 2026-12-30
+
+### Added
+
+- Dragging a tab or a whole project out of the window and dropping it where there is no Boltty window opens it in a new
+  window, with everything "Move tab to new window" and "Move project to new window" take along. Esc still cancels, and a
+  window's only tab or project stays. On X11, GNOME, KDE Plasma, Sway and COSMIC, and on Hyprland when dropped on the bare
+  desktop.
+- With tabs on top, a tab can be dragged out of the title bar too, onto another window or into a new one.
+
+### Fixed
+
+- NOTICE names the Lucide icons, and the packages carry their licence.
+
 ## 2.9.0 - 2026-12-28
 
 ### Added

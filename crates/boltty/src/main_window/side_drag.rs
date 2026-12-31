@@ -228,7 +228,7 @@ impl MainWindow {
     }
 
     /// The tab whose first pane is `id`, by its place in the workspace.
-    fn tab_by_first_pane(&self, id: &str) -> Option<usize> {
+    pub(super) fn tab_by_first_pane(&self, id: &str) -> Option<usize> {
         self.workspace
             .groups
             .iter()

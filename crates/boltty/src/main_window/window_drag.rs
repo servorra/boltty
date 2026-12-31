@@ -2,9 +2,9 @@
 //!
 //! The source: a side-tab drag of a tab that leaves the window becomes a platform drag. The window asks its server for
 //! a single-use token for the tab (`tab_drag_token`) and offers `{instance, window, tab, token}` as JSON under
-//! [`MIME`]. What happens to the drag is the target's: a drop moves the tab, a drop on nothing or Esc changes nothing
-//! (Wayland cannot tell the two apart, so there is no tear-off by dragging on either; "Move tab to new window" tears
-//! off).
+//! [`MIME`]. A drop on another window moves the tab, which is the target's doing. Dropped where no Boltty window takes
+//! it, the tab moves to a new window, unless it is the only one here. Esc, or a Boltty window that refuses the drop,
+//! changes nothing. A desktop that does not tell a drop on nothing from Esc ends both as a cancel.
 //!
 //! The target: a window takes such a drag only from its own server (the `instance`, a hash of the server's socket
 //! path, matches its own) and only while it holds a window group. Over the side tabs it shows the drop line and the
@@ -142,9 +142,13 @@ impl Load {
 enum Outgoing {
     /// A tab, by its first pane.
     Tab(String),
-    /// A project, by its name.
-    Project(String),
+    /// A project, by its name and its top folder.
+    Project { name: String, key: PathBuf },
 }
+
+/// How far outside the window, in logical pixels, a tab of the title bar has to be before it leaves: that strip lies at
+/// the window's edge, and a tab dragged along it is only changing places.
+const TOP_TAB_MARGIN: f32 = 40.0;
 
 /// Something dragged in from another window, while it is over this one.
 #[derive(Clone, Debug)]
@@ -191,11 +195,11 @@ fn place_at(rows: &[(String, Bounds<Pixels>)], y: f32) -> Option<(Bounds<Pixels>
 }
 
 /// The control record's line for a platform drag this window started: `started` while it runs (no outcome), `ended`
-/// with `dropped` or `cancelled` once the platform said how it ended.
+/// with `dropped`, `cancelled` or `nowhere` once the platform said how it ended.
 fn platform_drag_line(outgoing: &Outgoing, outcome: Option<DragOutcome>) -> Value {
     let (kind, name) = match outgoing {
         Outgoing::Tab(tab) => ("tab", tab),
-        Outgoing::Project(name) => ("project", name),
+        Outgoing::Project { name, .. } => ("project", name),
     };
     match outcome {
         None => json!({"record": "platform-drag", "state": "started", kind: name}),
@@ -203,13 +207,27 @@ fn platform_drag_line(outgoing: &Outgoing, outcome: Option<DragOutcome>) -> Valu
             "record": "platform-drag",
             "state": "ended",
             kind: name,
-            "outcome": if outcome == DragOutcome::Dropped { "dropped" } else { "cancelled" },
+            "outcome": match outcome {
+                DragOutcome::Dropped => "dropped",
+                DragOutcome::Cancelled => "cancelled",
+                DragOutcome::Nowhere => "nowhere",
+            },
         }),
     }
 }
 
 impl MainWindow {
-    /// A side-tab drag of a tab whose pointer left the window becomes a platform drag, where the platform can start
+    /// What the drag in this window moves, once it may leave the window: a tab or project of the side tabs, or a tab of
+    /// the title bar, and how far outside the pointer has to be.
+    fn leaving_drag(&self) -> Option<(Moving, f32)> {
+        match &self.drag {
+            Some(Drag::Side(side)) if side.moved && !self.side_drag_cancelled() => Some((side.moving.clone(), 0.0)),
+            Some(Drag::Tab { at, moved: true, .. }) => Some((Moving::Tab(self.tab_key(*at)?), TOP_TAB_MARGIN)),
+            _ => None,
+        }
+    }
+
+    /// A drag of a tab or project whose pointer left the window becomes a platform drag, where the platform can start
     /// one. True when it did: the in-window drag is over, and the platform has the pointer until the drag ends.
     pub(super) fn hand_drag_to_platform(
         &mut self,
@@ -217,19 +235,18 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(Drag::Side(side)) = &self.drag else {
+        let Some((moving, margin)) = self.leaving_drag() else {
             return false;
         };
         let viewport = window.viewport_size();
         let (x, y) = (f32::from(position.x), f32::from(position.y));
-        let inside = x >= 0.0
-            && y >= 0.0
-            && x < f32::from(viewport.width)
-            && y < f32::from(viewport.height);
-        if inside || !side.moved || self.side_drag_cancelled() {
+        let inside = x >= -margin
+            && y >= -margin
+            && x < f32::from(viewport.width) + margin
+            && y < f32::from(viewport.height) + margin;
+        if inside {
             return false;
         }
-        let moving = side.moving.clone();
         let Some(own) = self.windows.own.clone() else {
             return false;
         };
@@ -261,6 +278,10 @@ impl MainWindow {
             let outgoing = Outgoing::Tab(tab);
             self.kit.record().theme(platform_drag_line(&outgoing, None));
             self.window_drag.outgoing = Some(outgoing);
+            if matches!(held, Some(Drag::Tab { .. })) {
+                // The places it passed in the title bar on its way out are the tabs' order now.
+                self.act(window, cx, |this, _, _| this.save());
+            }
             true
         } else {
             // The platform cannot start a drag now: the drag stays in the window, refused outside it.
@@ -311,7 +332,7 @@ impl MainWindow {
             return false;
         }
         self.set_away(&packed);
-        let outgoing = Outgoing::Project(packed.name);
+        let outgoing = Outgoing::Project { name: packed.name, key: key.to_path_buf() };
         self.kit.record().theme(platform_drag_line(&outgoing, None));
         self.window_drag.outgoing = Some(outgoing);
         true
@@ -339,28 +360,33 @@ impl MainWindow {
         true
     }
 
-    /// The drag this window started ended. A drop moved the tab (the target did it); a cancel, a drop on nothing or a
-    /// refused drop changes nothing. The planted `drop-on-nothing-tears-off` puts a cancelled tab in a new window.
+    /// The drag this window started ended. A drop moved the tab or project (the target did it); a cancel or a refused
+    /// drop changes nothing; dropped on nothing it moves to a new window, unless it is all this window has. The planted
+    /// `drop-on-nothing-ignored` leaves it here, `drag-cancel-tears-off` takes a cancel for a drop on nothing.
     fn outgoing_ended(&mut self, outcome: DragOutcome, window: &mut Window, cx: &mut Context<Self>) {
         let Some(outgoing) = self.window_drag.outgoing.take() else {
             return;
         };
         // Written first, so the line marks the moment the platform said the drag ended, before any fault acts.
         self.kit.record().theme(platform_drag_line(&outgoing, Some(outcome)));
-        let tab = match outgoing {
-            Outgoing::Tab(tab) => tab,
-            Outgoing::Project(_) => {
+        let faults = self.kit.record().faults();
+        let tears_off = match outcome {
+            DragOutcome::Nowhere => !faults.is("drop-on-nothing-ignored"),
+            DragOutcome::Cancelled => faults.is("drag-cancel-tears-off"),
+            DragOutcome::Dropped => false,
+        };
+        let tabs = 0..self.workspace.groups.len();
+        match outgoing {
+            Outgoing::Tab(tab) if tears_off && tabs.len() > 1 => self.tear_off_tab(tab, window, cx),
+            Outgoing::Tab(_) => {}
+            Outgoing::Project { key, .. } => {
                 self.end_away(outcome == DragOutcome::Dropped, cx);
                 self.after_window_change(window, cx);
-                return;
+                let all = tabs.into_iter().all(|tab| self.tab_project(tab).as_ref() == Some(&key));
+                if tears_off && !all {
+                    self.move_project_to_window(&key, None, window, cx);
+                }
             }
-        };
-        if outcome == DragOutcome::Cancelled && self.kit.record().faults().is("drop-on-nothing-tears-off") {
-            self.act(window, cx, move |this, _, _| {
-                crate::request_log::exchange(&this.client, 3, "tab_move", &json!({"tab_id": tab, "window": "new"}))
-                    .map(drop)
-                    .map_err(|e| e.message)
-            });
         }
         cx.notify();
     }
@@ -617,6 +643,7 @@ mod tests {
 
     #[test]
     fn a_platform_drag_records_its_start_and_how_it_ended() {
+        let project = Outgoing::Project { name: "alpha".to_owned(), key: PathBuf::from("/git/alpha") };
         assert_eq!(
             platform_drag_line(&Outgoing::Tab("t7".to_owned()), None),
             json!({"record": "platform-drag", "state": "started", "tab": "t7"})
@@ -630,7 +657,11 @@ mod tests {
             json!({"record": "platform-drag", "state": "ended", "tab": "t7", "outcome": "cancelled"})
         );
         assert_eq!(
-            platform_drag_line(&Outgoing::Project("alpha".to_owned()), Some(DragOutcome::Dropped)),
+            platform_drag_line(&Outgoing::Tab("t7".to_owned()), Some(DragOutcome::Nowhere)),
+            json!({"record": "platform-drag", "state": "ended", "tab": "t7", "outcome": "nowhere"})
+        );
+        assert_eq!(
+            platform_drag_line(&project, Some(DragOutcome::Dropped)),
             json!({"record": "platform-drag", "state": "ended", "project": "alpha", "outcome": "dropped"})
         );
     }

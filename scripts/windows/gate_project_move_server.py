@@ -181,11 +181,17 @@ class Wire(RawConn):
         return str(self.ask("parcel_state", parcel=parcel)["state"])
 
 
+def folder_of(suite: Suite, check: str) -> Path:
+    """The check's own folder. What a check leaves is found by its folder's name, and checks run side by side, so no
+    name may be the beginning of another, as ps1 is of ps10."""
+    return suite.check_folder(f"{check}-run")
+
+
 class Bench:
     """A server with an owner connection, and windows and tabs by name."""
 
     def __init__(self, suite: Suite, check: str, server: Path | None = None, **options: Any) -> None:
-        work = suite.check_folder(check)
+        work = folder_of(suite, check)
         self.server = WindowServer(server or suite.server, suite.cli, work, fault=suite.args.fault, **options)
         self.owner = self.connect()
         self.windows: dict[str, str] = {}
@@ -623,7 +629,7 @@ def updated(b: Bench) -> None:
 
 def own_server(suite: Suite, check: str) -> Path:
     """A copy of the server in the check's own folder: an update starts the program from its path again."""
-    copy = suite.check_folder(check) / "boltty-server"
+    copy = folder_of(suite, check) / "boltty-server"
     shutil.copy2(suite.server, copy)
     return copy
 

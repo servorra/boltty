@@ -295,13 +295,27 @@ impl MainWindow {
         if !self.projects_move() || self.moves.leaving.is_some() || self.moves.asking {
             return;
         }
-        self.moves.activation = None;
-        let Some(mut answer) = window.request_activation_token() else {
-            self.send_project(key, to, window, cx);
-            return;
-        };
         self.moves.asking = true;
         let (key, to) = (key.to_path_buf(), to.map(str::to_owned));
+        self.with_activation(window, cx, move |this, token, window, cx| {
+            this.moves.asking = false;
+            this.moves.activation = token;
+            this.send_project(&key, to.as_deref(), window, cx);
+        });
+    }
+
+    /// Runs `then` with the desktop's leave for another window to take the focus from this one, or with None once it
+    /// has not come within [`FOLLOW_WITHIN`]; at once where the desktop has none to give.
+    pub(super) fn with_activation(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, Option<String>, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let Some(mut answer) = window.request_activation_token() else {
+            then(self, None, window, cx);
+            return;
+        };
         cx.spawn_in(window, async move |this, cx| {
             let started = std::time::Instant::now();
             let token = loop {
@@ -313,11 +327,7 @@ impl MainWindow {
                     Err(_) => break None,
                 }
             };
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.moves.asking = false;
-                this.moves.activation = token;
-                this.send_project(&key, to.as_deref(), window, cx);
-            });
+            let _ = this.update_in(cx, |this, window, cx| then(this, token, window, cx));
         })
         .detach();
     }

@@ -40,7 +40,7 @@ The **Line style** button at the head of the side tabs, and of the Files tab, li
 
 Click a project header to fold or open it. A folded project still shows how many of its tabs need you. Which projects are open survives a restart, in `side-folds.json` under `$XDG_STATE_HOME/boltty`, or `~/.local/state/boltty` when `XDG_STATE_HOME` is unset or empty. A project you have not seen before opens when it holds the shown tab.
 
-A project can move to another window with all its tabs and open files: drag its header onto that window, or right-click it for **Move project to new window** and **Move project to window**. See [Windows](terminal.md#windows).
+A project can move to another window with all its tabs and open files: drag its header onto that window, or out onto the desktop for a new window, or right-click it for **Move project to new window** and **Move project to window**. See [Windows](terminal.md#windows).
 
 The filter field at the head of the side column says **Filter tabs**. It narrows the list.
 
