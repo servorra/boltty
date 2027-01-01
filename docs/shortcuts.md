@@ -422,6 +422,8 @@ Commands, in list order. A key in the last column is the same command's shortcut
 | Stop session server | none. Local windows only. Asks first: Stop the session server?, with a line for each shell the server holds, those of other windows too. Keep it holds the keyboard; the other button is Stop server. Afterwards the window has no server. Editor tabs stay |
 | Disconnect from HOST | none. Remote windows only; also in the app menu. Closes the window and leaves everything on HOST running |
 | Stop server on HOST… | none. Remote windows only; also in the app menu. Asks first, then stops the session server on HOST and ends its shells |
+| Move tab to project… | none. Lists the window's other projects and groups, and New group…, to put the shown tab in. Listed while tabs are grouped by project |
+| Move tab back to its folder's project | none. Only for a tab that was put elsewhere |
 | Move tab to new window | none. Moves the shown tab into a window of its own. Left out, as the rows for windows below are, while each window shows every tab or the server is an older one |
 | Move tab to window: TITLE | none. One row for each other open window, the most recently used first |
 | Move project to new window | none. Moves the shown tab's project, with all its tabs and open files, into a window of its own. Listed while tabs are grouped by project and the shown tab is in one |

@@ -65,7 +65,7 @@ fn icon_of(command: &Command) -> Icon {
         Command::About => Icon::Agent,
         Command::ResumeAgents => Icon::Shield,
         Command::RestartServer | Command::ResetServer | Command::UpdateServer => Icon::Reset,
-        Command::MoveProject(_) => Icon::Folder,
+        Command::MoveProject(_) | Command::PlaceTab | Command::PlaceTabBack => Icon::Folder,
         Command::StopServer | Command::StopRemoteServer | Command::Disconnect => Icon::Close,
         Command::ConnectHost => Icon::Plus,
         Command::MoveTabToNewWindow
@@ -227,6 +227,7 @@ impl MainWindow {
                     .map(|group| (group.id.clone(), group.title.clone()))
                     .collect()
             }),
+            places: self.places_known().then(|| self.tab_placed(self.workspace.active)),
             project_moves: self.projects_move() && self.tab_project(self.workspace.active).is_some(),
         };
         let query = self.palette_state.query.text();
@@ -359,6 +360,8 @@ impl MainWindow {
             Command::ConnectHost => self.open_host_picker(window, cx),
             Command::Disconnect => self.disconnect(cx),
             Command::StopRemoteServer => self.ask_stop_remote(window, cx),
+            Command::PlaceTab => self.open_places_for_shown(window, cx),
+            Command::PlaceTabBack => self.put_tab_back(self.workspace.active, window, cx),
             Command::MoveTabToNewWindow => self.move_shown_tab(None, window, cx),
             Command::MoveTabToWindow(id) => self.move_shown_tab(Some(&id), window, cx),
             Command::MoveProjectToNewWindow => self.move_project_of(self.workspace.active, None, window, cx),

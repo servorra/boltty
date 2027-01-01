@@ -17,6 +17,8 @@ pub enum Icon {
     ChevronUp,
     /// A folder row.
     Folder,
+    /// A group of tabs the user made.
+    OwnGroup,
     /// A file row.
     File,
     /// The tools panel's toggle.
@@ -87,6 +89,7 @@ impl Icon {
             Icon::ChevronDown => CHEVRON_DOWN,
             Icon::ChevronUp => CHEVRON_UP,
             Icon::Folder => FOLDER,
+            Icon::OwnGroup => OWN_GROUP,
             Icon::File => FILE,
             Icon::Sidebar => SIDEBAR,
             Icon::SplitRight => SPLIT_RIGHT,
@@ -152,6 +155,8 @@ const CHEVRON_RIGHT: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBo
 const CHEVRON_DOWN: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6" /></svg>"##;
 /// Lucide `chevron-up`.
 const CHEVRON_UP: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6" /></svg>"##;
+/// Three boxes that belong together, on Lucide's grid.
+const OWN_GROUP: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="8" height="6" rx="1.5" /><rect x="13" y="4" width="8" height="6" rx="1.5" /><rect x="8" y="14" width="8" height="6" rx="1.5" /></svg>"##;
 /// Lucide `folder`.
 const FOLDER: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" /></svg>"##;
 /// Lucide `file`.

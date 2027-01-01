@@ -25,6 +25,7 @@ use gpui::{
 use serde_json::json;
 
 use super::{MainWindow, side_tabs::escape};
+use super::own_places::{self, Landing};
 use crate::{control_look::paint, controls::interface_font, icons::Icon, tokens as t};
 
 /// How far the pointer moves with the button held before a press is a drag, as with the title bar's tabs.
@@ -47,6 +48,9 @@ pub(super) const MOVING_OPACITY: f32 = 0.38;
 /// The drop line's landmark, and the card's.
 const DROP_LINE: &str = "side-drop-line";
 const DRAG_CARD: &str = "side-drag";
+/// The place for a new group, and the header a tab is about to join.
+const NEW_GROUP: &str = "side-new-group";
+const HEAD_DROP: &str = "side-head-drop";
 
 /// What a drag moves.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,6 +76,9 @@ struct Slot {
     place: usize,
     line: Bounds<Pixels>,
     flat: Option<usize>,
+    /// Another project or group the tab goes to, or a new one; `line` is then the whole box that lights up when it is a
+    /// header's or the new group's.
+    into: Option<Landing>,
 }
 
 /// A press on a side row or header, until its release.
@@ -262,6 +269,7 @@ impl MainWindow {
         else {
             return;
         };
+        self.places_ready();
         let label = self.side_row_title(tab);
         self.begin_side_drag(Moving::Tab(id), position, label, String::new(), cx);
     }
@@ -421,6 +429,7 @@ impl MainWindow {
                             place: at + usize::from(after),
                             line,
                             flat: None,
+                            into: None,
                         }),
                         false,
                     );
@@ -446,13 +455,17 @@ impl MainWindow {
                                     place: at + usize::from(after),
                                     line,
                                     flat: Some(flat),
+                                    into: None,
                                 }),
                                 false,
                             );
                         }
                     }
                 }
-                (None, true)
+                match self.elsewhere_at(tab, pointer) {
+                    Some(slot) => (Some(slot), false),
+                    None => (None, true),
+                }
             }
             Moving::Project(None) => (None, true),
             Moving::Project(Some(key)) => {
@@ -494,6 +507,7 @@ impl MainWindow {
                                         place: at,
                                         line,
                                         flat: Some(laid.tabs[at]),
+                                        into: None,
                                     }),
                                     false,
                                 );
@@ -534,6 +548,7 @@ impl MainWindow {
                         place: at + usize::from(after),
                         line,
                         flat: None,
+                        into: None,
                     }),
                     false,
                 )
@@ -568,7 +583,7 @@ impl MainWindow {
     }
 
     /// The box of a project's header and the rows drawn under it.
-    fn laid_box(&self, laid: &Laid) -> Option<Bounds<Pixels>> {
+    pub(super) fn laid_box(&self, laid: &Laid) -> Option<Bounds<Pixels>> {
         let rows = laid.tabs.iter().filter_map(|&tab| self.side_places.tab_box(tab));
         self.side_places.head_box(&laid.key).into_iter().chain(rows).reduce(union)
     }
@@ -805,6 +820,33 @@ impl MainWindow {
             .and_then(|group| group.layout.leaves().first().cloned())
     }
 
+    /// Where a release puts tab `tab` in another project or group: on a header at its end, between two of its tabs there,
+    /// or in a new group. None over nothing of the kind; Other takes no tab, as it is no project.
+    fn elsewhere_at(&self, tab: usize, pointer: Point<Pixels>) -> Option<Slot> {
+        let slot = |place, line, into| Some(Slot { place, line, flat: None, into: Some(into) });
+        let zone = self.new_group_zone()?;
+        if zone.contains(&pointer) {
+            return slot(0, zone, Landing::NewGroup);
+        }
+        let y = f32::from(pointer.y);
+        for laid in self.side.laid.iter().filter(|laid| laid.head && !laid.tabs.contains(&tab)) {
+            let Some(key) = laid.key.clone() else {
+                continue;
+            };
+            if let Some(head) = self.side_places.head_box(&laid.key).filter(|head| head.contains(&pointer)) {
+                return slot(laid.tabs.len(), head, Landing::In { key, on_head: true });
+            }
+            let rows: Vec<(usize, Bounds<Pixels>)> =
+                laid.tabs.iter().enumerate().filter_map(|(at, &tab)| Some((at, self.side_places.tab_box(tab)?))).collect();
+            let spans: Vec<Bounds<Pixels>> = rows.iter().map(|(_, span)| *span).collect();
+            if laid.open && let Some((index, after)) = slot_at(&spans, y) {
+                let place = rows[index].0 + usize::from(after);
+                return slot(place, edge_line(spans[index], after, false), Landing::In { key, on_head: false });
+            }
+        }
+        None
+    }
+
     /// Carries out a drop: the new order goes to the server.
     fn drop_side(
         &mut self,
@@ -818,6 +860,13 @@ impl MainWindow {
                 let Some(tab) = self.tab_by_first_pane(id) else {
                     return;
                 };
+                match &slot.into {
+                    Some(Landing::NewGroup) => return self.new_group_for(tab, window, cx),
+                    Some(Landing::In { key, on_head }) => {
+                        return self.put_tab(tab, key, (!on_head).then_some(slot.place), window, cx);
+                    }
+                    None => {}
+                }
                 if let Some(flat) = slot.flat {
                     flat_insert(self.workspace.groups.len(), &[tab], flat)
                 } else if self.grouped() {
@@ -1081,11 +1130,15 @@ impl MainWindow {
         let Some(super::drag::Drag::Side(drag)) = &self.drag else {
             record.landmark_absent(DROP_LINE, 0);
             record.landmark_absent(DRAG_CARD, 0);
+            record.landmark_absent(NEW_GROUP, 0);
+            record.landmark_absent(HEAD_DROP, 0);
             return None;
         };
         if !drag.moved || drag.cancelled {
             record.landmark_absent(DROP_LINE, 0);
             record.landmark_absent(DRAG_CARD, 0);
+            record.landmark_absent(NEW_GROUP, 0);
+            record.landmark_absent(HEAD_DROP, 0);
             return None;
         }
         let colors = &self.colors;
@@ -1152,9 +1205,69 @@ impl MainWindow {
                     .child(drag.detail.clone()),
             );
         }
+        let mut layer = div().absolute().top_0().left_0().size_full();
+        let route = self.tools.lines.colours.route();
+        let into = drag.slot.as_ref().and_then(|slot| slot.into.as_ref());
+        // The place for a new group shows as long as a tab is dragged, and lights up under the pointer.
+        if let Some(zone) = self.new_group_zone().filter(|_| matches!(drag.moving, Moving::Tab(_))) {
+            let over = into == Some(&Landing::NewGroup);
+            let ink = if over { colors.foreground } else { colors.muted_foreground };
+            layer = layer.child(
+                div()
+                    .absolute()
+                    .left(zone.origin.x)
+                    .top(zone.origin.y)
+                    .w(zone.size.width)
+                    .h(zone.size.height)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(t::SPACE_6))
+                    .rounded(px(t::RADIUS_LARGE))
+                    .border_1()
+                    .border_dashed()
+                    .border_color(if over { paint(route, 1.0) } else { paint(colors.ring, 1.0) })
+                    .bg(paint(colors.card, 1.0))
+                    .font_family(interface_font())
+                    .text_size(px(t::TEXT_UI))
+                    .text_color(paint(ink, 1.0))
+                    .child(svg().flex_none().data(Icon::Plus.svg()).size(px(t::SIDE_SUB_ICON_SIZE)).text_color(paint(ink, 1.0)))
+                    .child("New group")
+                    .child(record.landmark_with_fields(
+                        NEW_GROUP,
+                        0,
+                        json!({"over": over}).as_object().cloned().unwrap_or_default(),
+                    )),
+            );
+        } else {
+            record.landmark_absent(NEW_GROUP, 0);
+        }
         // The line draws over the card, which may lie across it.
-        let mut layer = div().absolute().top_0().left_0().size_full().child(card);
+        layer = layer.child(card);
         match &drag.slot {
+            Some(slot) if matches!(slot.into, Some(Landing::NewGroup)) => record.landmark_absent(DROP_LINE, 0),
+            // A header takes the tab at its project's end: it lights up whole.
+            Some(Slot { line: head, into: Some(Landing::In { key, on_head: true }), .. }) => {
+                record.landmark_absent(DROP_LINE, 0);
+                let name = own_places::place_name(key);
+                layer = layer.child(
+                    div()
+                        .absolute()
+                        .left(head.origin.x)
+                        .top(head.origin.y)
+                        .w(head.size.width)
+                        .h(head.size.height)
+                        .rounded(px(t::RADIUS_MEDIUM))
+                        .border(px(LINE))
+                        .border_color(paint(route, 1.0))
+                        .child(record.landmark_with_fields(
+                            HEAD_DROP,
+                            0,
+                            json!({"project": name}).as_object().cloned().unwrap_or_default(),
+                        )),
+                );
+                return Some(deferred(layer).priority(2).into_any_element());
+            }
             Some(slot) => {
                 let line = slot.line;
                 layer = layer.child(
@@ -1180,6 +1293,7 @@ impl MainWindow {
             }
             None => record.landmark_absent(DROP_LINE, 0),
         }
+        record.landmark_absent(HEAD_DROP, 0);
         Some(deferred(layer).priority(2).into_any_element())
     }
 }

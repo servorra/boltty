@@ -336,16 +336,18 @@ without a fork) and `n=PID.COUNT`, a number for each prompt: a prompt readline o
 
 ## Moving tabs and projects
 
-In the side tabs, drag a tab's row to move it within its project, or a project's header to move the whole project.
+In the side tabs, drag a tab's row to move it within its project or into another one, or a project's header to move the
+whole project.
 A press that moves more than 4 px is a drag; less is a click, which does what it always did. While you drag, the row
 stays in place, dimmed, a card with its name follows the pointer, and a 2 px blue line shows where it will land: above
 the middle of a tab (with its pane rows) it goes before that tab, below the middle after it. A project lands only
 between whole projects, folded or open, and stays as it was. A drag never changes which tab is shown or where the
 keyboard is.
 
-A tab stays in its project, since a tab belongs to the project its folder is in. Over another project, the filter,
-the empty list or anything outside the side tabs there is no line, the pointer shows "not allowed", and a release
-there changes nothing; nor does a release over the row being dragged. Other (tabs outside any repository) stays last:
+A tab dropped on another project joins it: between two of its tabs there, or at its end when dropped on its header,
+which lights up. Below the list a place for a new group shows while a tab is dragged. See
+[putting tabs together](projects.md#putting-tabs-together). Over the filter or Other the pointer shows "not allowed", and
+a release there changes nothing; nor does a release over the row being dragged. Other (tabs outside any repository) stays last:
 it cannot be dragged and nothing goes below it. Esc cancels a drag at once, with the button still held, and so does
 the window losing the keyboard. A long list scrolls while the pointer is within 24 px of its top or bottom.
 

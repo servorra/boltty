@@ -218,7 +218,7 @@ impl MainWindow {
             ("keyboard-leaves-settings", self.settings.is_open()),
             (
                 "keyboard-leaves-rename",
-                self.rename.field.is_focused(window),
+                self.rename.field.is_focused(window) || self.own_places.field.is_focused(window),
             ),
         ]
         .into_iter()

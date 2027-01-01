@@ -151,29 +151,35 @@ impl MainWindow {
             return Vec::new();
         }
         self.windows.refresh(&self.client);
-        let mut tabs: Vec<(&super::windows::WindowGroup, &String, String)> = Vec::new();
+        // Each tab with its folder, and where the user put it.
+        let mut tabs: Vec<(&super::windows::WindowGroup, &String, String, Option<PathBuf>)> = Vec::new();
         for group in self.windows.others() {
             for tab in &group.tabs {
                 let info = crate::request_log::exchange(&self.client, 3, "terminal_info", &json!({"tab_id": tab}))
                     .unwrap_or_default();
-                tabs.push((group, tab, info["cwd"].as_str().unwrap_or_default().to_owned()));
+                let place = info["place"].as_str().map(PathBuf::from);
+                tabs.push((group, tab, info["cwd"].as_str().unwrap_or_default().to_owned(), place));
             }
         }
-        let projects = self.projects_of(tabs.iter().map(|(_, _, cwd)| cwd.as_str()).filter(|cwd| !cwd.is_empty()));
+        let projects = self.projects_of(tabs.iter().map(|(_, _, cwd, _)| cwd.as_str()).filter(|cwd| !cwd.is_empty()));
         let mut found: Vec<(Option<PathBuf>, String, String, Vec<String>)> = Vec::new();
-        for (group, tab, cwd) in tabs {
-            let key = projects.get(&cwd).cloned();
+        for (group, tab, cwd, place) in tabs {
+            let key = place.or_else(|| projects.get(&cwd).cloned());
             match found.iter_mut().find(|(k, id, _, _)| *k == key && *id == group.id) {
                 Some((_, _, _, tabs)) => tabs.push(tab.clone()),
                 None => found.push((key, group.id.clone(), group.title.clone(), vec![tab.clone()])),
             }
         }
-        let roots: Vec<PathBuf> = found.iter().filter_map(|(key, ..)| key.clone()).collect();
+        let own = |key: &Option<PathBuf>| key.as_deref().and_then(super::own_places::group_name).map(super::side_tabs::escape);
+        let roots: Vec<PathBuf> =
+            found.iter().filter(|(key, ..)| own(key).is_none()).filter_map(|(key, ..)| key.clone()).collect();
         let mut labels = boltty_state::project::labels(&roots).into_iter();
         found
             .into_iter()
             .map(|(key, window_id, window_title, tabs)| OtherProject {
-                label: if key.is_some() {
+                label: if let Some(name) = own(&key) {
+                    name
+                } else if key.is_some() {
                     labels.next().unwrap_or_default()
                 } else {
                     super::side_tabs::OTHER_GROUP.to_owned()

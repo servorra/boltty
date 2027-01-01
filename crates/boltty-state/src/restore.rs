@@ -1571,6 +1571,7 @@ impl Restore {
                         focus: ids.get(&g.focus).ok_or("missing focus")?.clone(),
                         // The planted fault `tab-name-lost-on-move` brings the tab back without its name.
                         name: if fault("tab-name-lost-on-move") { None } else { g.name.clone() },
+                        place: if fault("place-lost-on-restart") { None } else { g.place.clone() },
                     })
                 })
                 .collect::<Result<Vec<_>, String>>()?;

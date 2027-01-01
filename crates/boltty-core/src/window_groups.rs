@@ -688,9 +688,10 @@ impl Engine {
                 group.remove("clients");
             }
         }
-        let submitted: crate::session::Workspace =
+        let mut submitted: crate::session::Workspace =
             serde_json::from_value(json!({"revision": 0, "groups": groups, "active": args.get("active")}))
                 .map_err(|_| invalid("invalid workspace"))?;
+        submitted.keep_places(&s.workspace.groups);
         let slots: Vec<usize> = s
             .workspace
             .groups

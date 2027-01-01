@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.11.0 - 2026-12-31
+
+### Added
+
+- Tabs in the project you choose. Drag a tab onto another project in the side tabs, on its header or between its tabs, and
+  it stays there whatever folder it works in, also after an update and a restart. Its second line shows its real folder.
+  "Move to project…" in the tab's menu and the palette does the same without the mouse, and "Back to its folder's project"
+  undoes it. New tabs opened from it join it there.
+- Groups of your own: while you drag a tab, a place for a new group shows below the list. A group can be renamed, broken
+  up and moved to another window like a project, and is there as long as it has a tab.
+
+### Fixed
+
+- After a restart of the session server that ends the shells, each window shows its own tabs again, not those of every
+  window.
+
+### Changed
+
+- About Boltty and the README say who makes Boltty: Servorra, the makers of Larra.
+
 ## 2.10.0 - 2026-12-30
 
 ### Added

@@ -83,6 +83,7 @@ fn validate(value: &Value) -> Result<Validated, String> {
     let mut groups: Vec<WorkspaceGroup> = serde_json::from_value(value["groups"].clone()).map_err(|_| "invalid saved groups")?;
     // A saved name is cleaned as a new one is, so a hand-edited file cannot put a control or bidi character in a tab's name.
     for group in &mut groups { group.name = group.name.take().and_then(|name| boltty_core::tab_name::clean(&name)); }
+    for group in &mut groups { group.place = group.place.take().filter(|place| boltty_core::valid_place(place)); }
     let active = value["active"].as_u64().and_then(|n| usize::try_from(n).ok()).ok_or("invalid saved active group")?;
     if groups.len() > boltty_core::MAX_TERMINALS_CAP || (groups.is_empty() && active != 0) || (!groups.is_empty() && active >= groups.len()) { return Err("invalid saved active group".into()); }
     let mut ids = BTreeSet::new();
@@ -153,7 +154,7 @@ pub fn restore(client: &impl Owner, path: &Path, fresh: bool) -> Result<bool, St
             }
         }
         let workspace = client.workspace_get()?;
-        let groups = groups.iter().map(|g| Ok(WorkspaceGroup { layout: remap(&g.layout, &ids)?, focus: ids.get(&g.focus).ok_or("missing focus")?.clone(), name: g.name.clone() })).collect::<Result<Vec<_>, String>>()?;
+        let groups = groups.iter().map(|g| Ok(WorkspaceGroup { layout: remap(&g.layout, &ids)?, focus: ids.get(&g.focus).ok_or("missing focus")?.clone(), name: g.name.clone(), place: g.place.clone() })).collect::<Result<Vec<_>, String>>()?;
         client.workspace_set(&Workspace { revision: workspace.revision, groups, active })?;
         for (old, handle) in &handles {
             let id = ids.get(old).ok_or("missing restored ID")?;

@@ -71,6 +71,10 @@ pub enum Command {
     StopRemoteServer,
     /// Settings on its Servers page: the session server instances.
     OpenServers,
+    /// The list of projects and groups to put the shown tab in.
+    PlaceTab,
+    /// Put the shown tab back in its folder's project.
+    PlaceTabBack,
     /// Windows that own their tabs: move the shown tab into a new window of its own.
     MoveTabToNewWindow,
     /// Windows that own their tabs: move the shown tab into the open window of this id.
@@ -116,6 +120,8 @@ pub struct Context {
     /// open windows by id and title, most recently used first. None while it shows every tab or its server keeps no
     /// window groups.
     pub windows: Option<Vec<(String, String)>>,
+    /// Tabs can be put in a project or group of the user's choice, and whether the shown one was.
+    pub places: Option<bool>,
     /// The shown tab is in a project that can move to another window as a whole.
     pub project_moves: bool,
 }
@@ -297,6 +303,13 @@ fn commands(context: &Context) -> Vec<Entry> {
             keys: None,
             command: Command::StopServer,
         });
+    }
+    if let Some(placed) = context.places {
+        out.push(Entry { label: "Move tab to project\u{2026}".to_owned(), keys: None, command: Command::PlaceTab });
+        if placed {
+            let label = "Move tab back to its folder's project".to_owned();
+            out.push(Entry { label, keys: None, command: Command::PlaceTabBack });
+        }
     }
     if let Some(others) = &context.windows {
         out.push(Entry { label: "Move tab to new window".to_owned(), keys: None, command: Command::MoveTabToNewWindow });

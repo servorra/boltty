@@ -40,6 +40,7 @@ use gpui::{
 use serde_json::{Map, Value, json};
 
 use super::side_view::{ItemId, SectionId, SideItemView, SideLinesView, SideSectionView};
+use super::own_places;
 use super::{MainWindow, NEW_TAB_ID, SCREEN};
 use crate::control_record::RoundedSurface;
 use crate::{
@@ -631,6 +632,8 @@ pub(super) struct PaneLook {
     sub: String,
     /// Whether `sub` is a branch.
     branch: bool,
+    /// The folder, shortened with `~`; escaped.
+    folder: String,
     /// The project the folder is in (its repository's main folder, also for a worktree's folder); None outside any.
     project: Option<PathBuf>,
     /// The project's own branch (its top folder's), escaped: what the project's header stands for.
@@ -723,6 +726,7 @@ impl PaneLook {
         let PaneLook {
             sub,
             branch,
+            folder,
             project,
             project_branch,
             worktree,
@@ -735,6 +739,7 @@ impl PaneLook {
         } = self;
         *sub != other.sub
             || *branch != other.branch
+            || *folder != other.folder
             || *project != other.project
             || *project_branch != other.project_branch
             || *worktree != other.worktree
@@ -882,6 +887,7 @@ pub(super) fn read_pane_look(
     PaneLook {
         sub: escape(&sub),
         branch: branch.is_some(),
+        folder: if cwd.is_empty() { String::new() } else { escape(&home_short(cwd, home)) },
         project,
         project_branch,
         worktree,
@@ -1130,12 +1136,23 @@ impl MainWindow {
         self.tab_groups == TabGroups::Project
     }
 
-    /// The project tab `index` belongs to: its focused pane's, as the last look found it; None outside any project.
+    /// The project of the folder tab `index` works in, wherever the user put the tab.
+    pub(super) fn tab_home(&self, index: usize) -> Option<PathBuf> {
+        let focus = &self.workspace.groups.get(index)?.focus;
+        self.status.side.get(focus).and_then(|look| look.project.clone())
+    }
+
+    /// The project or group tab `index` belongs to: where the user put it (the planted `place-ignored` does not ask),
+    /// else its focused pane's project, as the last look found it; None outside any project.
     /// The planted fault `group-by-name` keys projects by their folder's name, `tab-stuck-in-group` keeps the first
     /// project the pane was seen in.
     pub(super) fn tab_project(&self, index: usize) -> Option<PathBuf> {
-        let focus = &self.workspace.groups.get(index)?.focus;
+        let group = self.workspace.groups.get(index)?;
+        let focus = &group.focus;
         let faults = self.kit.record().faults();
+        if let Some(place) = group.place.as_ref().filter(|_| !faults.is("place-ignored")) {
+            return Some(PathBuf::from(place));
+        }
         let mut project = self
             .status
             .side
@@ -1188,13 +1205,15 @@ impl MainWindow {
                 sections.insert(other + offset, (Some(key), Vec::new()));
             }
         }
-        let roots: Vec<PathBuf> = sections.iter().filter_map(|(key, _)| key.clone()).collect();
+        let roots: Vec<PathBuf> =
+            sections.iter().filter_map(|(key, _)| key.clone()).filter(|key| own_places::group_name(key).is_none()).collect();
         let mut labels = boltty_state::project::labels(&roots).into_iter();
         let raw = self.kit.record().faults().label_raw();
         sections
             .into_iter()
             .map(|(key, tabs)| {
                 let label = match &key {
+                    Some(key) if let Some(name) = own_places::group_name(key) => escape(name),
                     Some(_) => {
                         let label = labels.next().unwrap_or_default();
                         if raw { label } else { escape(&label) }
@@ -1693,11 +1712,17 @@ impl MainWindow {
                 // A named tab shows its automatic title on the second line while that is all the branch would say
                 // (grouping on, and the branch is the project header's); else it keeps the branch and the automatic
                 // title goes to the tooltip.
+                // A tab the user put here says where it really works.
+                let placed = grouped && group.place.is_some() && !faults.is("placed-folder-hidden");
                 let auto_sub = named
+                    && !placed
                     && grouped
                     && !second_line_branch
                     && (!look.branch || look.project_branch.as_deref() == Some(look.sub.as_str()));
-                let tooltip = if named && !auto_sub {
+                let tooltip = if placed {
+                    let branch = if look.branch { format!(", branch {}", look.sub) } else { String::new() };
+                    format!("Works in {}{branch}", look.folder)
+                } else if named && !auto_sub {
                     format!("Automatic title: {auto_title}")
                 } else {
                     String::new()
@@ -1735,10 +1760,12 @@ impl MainWindow {
                     group: grouped.then(|| tab_group[index].unwrap_or(OTHER_GROUP).to_owned()),
                     sub: if auto_sub {
                         auto_title
+                    } else if placed {
+                        own_places::short_folder(&look.folder)
                     } else {
                         look.sub.clone()
                     },
-                    branch: look.branch,
+                    branch: look.branch && !placed,
                     worktree: look.worktree,
                     mark,
                     agent,
@@ -2312,6 +2339,7 @@ impl MainWindow {
             let mut fields = Map::new();
             fields.insert("project".into(), json!(section.label));
             fields.insert("folded".into(), json!(folded));
+            fields.insert("own".into(), json!(section.key.as_deref().is_some_and(|key| own_places::group_name(key).is_some())));
             fields.insert("terminals".into(), json!(section.tabs.len()));
             fields.insert(
                 "editors".into(),
@@ -2324,6 +2352,7 @@ impl MainWindow {
             let branch = section
                 .key
                 .as_deref()
+                .filter(|key| key.is_absolute())
                 .and_then(pane_input::git_branch)
                 .map(|branch| escape(&branch));
             fields.insert("branch".into(), json!(branch));
@@ -2368,15 +2397,24 @@ impl MainWindow {
             .text_size(px(t::SIDE_GROUP_TEXT))
             .text_color(paint(colors.muted_foreground, 1.0))
             .child(chevron)
-            .child(
-                div()
+            .child(match self.group_name_field(section.key.as_deref(), (width - 84.0).max(60.0), window, cx) {
+                Some(field) => field,
+                None => div()
                     .min_w_0()
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
                     .font_weight(FontWeight(f32::from(t::WEIGHT_DIALOG_TITLE)))
-                    .child(section.label.clone()),
-            )
+                    .child(section.label.clone())
+                    .into_any_element(),
+            })
+            .children(section.key.as_deref().and_then(own_places::group_name).map(|_| {
+                svg()
+                    .flex_none()
+                    .data(Icon::OwnGroup.svg())
+                    .size(px(t::SIDE_SUB_ICON_SIZE))
+                    .text_color(paint(colors.muted_foreground, 1.0))
+            }))
             .child(
                 div()
                     .ml_auto()
@@ -4011,6 +4049,10 @@ impl MainWindow {
                         let mut fields = Map::new();
                         fields.insert("project".into(), json!(sec_label));
                         fields.insert("folded".into(), json!(sec_folded));
+                        fields.insert(
+                            "own".into(),
+                            json!(sec_key.as_deref().is_some_and(|key| own_places::group_name(key).is_some())),
+                        );
                         fields.insert("terminals".into(), json!(sec_tabs_len));
                         fields.insert("editors".into(), json!(self.project_editors(&sec_key, cx)));
                         fields.insert("needs_you".into(), json!(needs_you));
@@ -4023,6 +4065,7 @@ impl MainWindow {
                         );
                         let branch = sec_key
                             .as_deref()
+                            .filter(|key| key.is_absolute())
                             .and_then(pane_input::git_branch)
                             .map(|branch| escape(&branch));
                         fields.insert("branch".into(), json!(branch));
@@ -4580,6 +4623,7 @@ impl MainWindow {
                     group_moving.hash(&mut hasher);
                     editors.hash(&mut hasher);
                     sec_branch.hash(&mut hasher);
+                    self.hash_group_name(&mut hasher);
                     group_count.hash(&mut hasher);
                     inner.to_bits().hash(&mut hasher);
                     scale.to_bits().hash(&mut hasher);

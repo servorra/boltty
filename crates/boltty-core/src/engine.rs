@@ -1308,6 +1308,31 @@ impl Engine {
         Ok(json!({"name": saved}))
     }
 
+    /// Owner `tab_place`: puts the tab that holds `tab_id` in the project or group `place`, or with null back in its
+    /// folder's project. With `like` instead, where the tab of that pane is: what is opened from a tab belongs with it.
+    fn tab_place(&self, args: &Value) -> Result<Value, CoreError> {
+        let pane = string(args, "tab_id")?;
+        let mut s = self.0.0.lock().unwrap();
+        let of = |s: &State, pane: &str| {
+            let found = s.workspace.groups.iter().position(|group| group.layout.contains(pane));
+            found.ok_or_else(|| error("not_found", "unknown pane"))
+        };
+        let index = of(&s, pane)?;
+        let place = match (args.get("place"), args.get("like")) {
+            (Some(Value::Null), None) => None,
+            (Some(Value::String(place)), None) if crate::session::valid_place(place) => Some(place.clone()),
+            (None, Some(Value::String(like))) => s.workspace.groups[of(&s, like)?].place.clone(),
+            _ => return Err(invalid("place must be a project's absolute path, a group's name after a colon, or null; or like a pane")),
+        };
+        if s.workspace.groups[index].place != place {
+            s.workspace.groups[index].place.clone_from(&place);
+            s.workspace.revision += 1;
+            self.0.1.window_signal.notify();
+            self.0.1.workspace_signal.notify();
+        }
+        Ok(json!({"place": place}))
+    }
+
     /// Owner-only operations. The transport must authenticate before calling.
     /// Deliberately separate from the unprivileged v1/v2 dispatcher.
     pub fn owner_request(&self, op: &str, args: &Value) -> Result<Value, CoreError> {
@@ -1323,6 +1348,7 @@ impl Engine {
             "workspace_wait" => &["after", "timeout_ms"],
             "status" => &["tab_ids"],
             "tab_rename" => &["tab_id", "name", "handle"],
+            "tab_place" => &["tab_id", "place", "like"],
             "session_new" => &["name", "handle", "title", "cwd", "argv", "rows", "cols", "window"],
             "session_get" => &["name"],
             "session_list" => &["windows", "facts"],
@@ -1558,6 +1584,9 @@ impl Engine {
         if op == "tab_rename" {
             return self.tab_rename(args);
         }
+        if op == "tab_place" {
+            return self.tab_place(args);
+        }
         if op == "workspace_set" {
             let revision = number(args, "revision", 0, u64::MAX)?;
             let mut s = self.0.0.lock().unwrap();
@@ -1585,6 +1614,7 @@ impl Engine {
                 "revision": revision, "groups": args.get("groups"), "active": args.get("active")
             }))
             .map_err(|_| invalid("invalid workspace"))?;
+            workspace.keep_places(&s.workspace.groups);
             if !workspace.valid(s.tabs.keys()) {
                 return Err(invalid("invalid workspace layout, focus or active group"));
             }
@@ -1896,12 +1926,18 @@ impl Engine {
                 let cwd = cwd.to_str().ok_or_else(|| invalid("terminal directory is not UTF-8"))?;
                 let exe = exe.to_str().ok_or_else(|| invalid("terminal executable is not UTF-8"))?;
                 let agent_tool = tab.agent_tool.lock().unwrap().clone();
+                // Where the user put its tab, for a window that lists the projects of others.
+                let place = {
+                    let id = string(args, "tab_id")?;
+                    let s = self.0.0.lock().unwrap();
+                    s.workspace.groups.iter().find(|group| group.layout.contains(id)).and_then(|group| group.place.clone())
+                };
                 let terminal = tab.terminal.lock().unwrap();
                 let title = terminal.title().map(|title| self.0.1.policy.label(&title));
                 // A typed command still running (its block open), even while the shell itself is the foreground
                 // program between the command's own children (a `while` loop between its `sleep`s).
                 let command_running = terminal.command_running();
-                Ok(json!({"cwd":cwd,"exe":exe,"program":program.map(|name|self.0.1.policy.label(&name)),"title":title,"rows":terminal.size.0,"cols":terminal.size.1,"agent_tool":agent_tool,"command_running":command_running}))
+                Ok(json!({"cwd":cwd,"exe":exe,"program":program.map(|name|self.0.1.policy.label(&name)),"title":title,"rows":terminal.size.0,"cols":terminal.size.1,"agent_tool":agent_tool,"command_running":command_running,"place":place}))
             }
             "close_info" => {
                 // What a close of this terminal would end, for the window's question: every process in its

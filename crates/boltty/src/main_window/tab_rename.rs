@@ -69,6 +69,10 @@ enum Item {
     CopyAttach,
     /// Detaches every other client showing the session.
     DetachOthers,
+    /// Opens the list of projects and groups to put the tab in (own_places.rs).
+    MoveToProject,
+    /// Puts it back in its folder's project.
+    BackToFolder,
     /// Moves the tab into a new window of its own (windows.rs).
     MoveToNewWindow,
     /// Opens the list of the other open windows to move the tab into.
@@ -85,6 +89,8 @@ impl Item {
             Self::Automatic => "Use automatic name",
             Self::CopyAttach => "Copy attach command",
             Self::DetachOthers => "Detach other clients",
+            Self::MoveToProject => super::own_places::MOVE,
+            Self::BackToFolder => super::own_places::BACK,
             Self::MoveToNewWindow => "Move tab to new window",
             Self::MoveToWindow => "Move tab to window",
             Self::ProjectToNewWindow => super::project_move::TO_NEW,
@@ -133,6 +139,7 @@ impl MainWindow {
     /// Hashes the rename and tab-menu state without allocating, for cheap side-tab cache checks.
     pub(super) fn hash_rename_key(&self, hasher: &mut impl std::hash::Hasher) {
         use std::hash::Hash as _;
+        self.hash_group_name(hasher);
         match &self.rename.open {
             Some(open) => {
                 1u8.hash(hasher);
@@ -197,7 +204,7 @@ impl MainWindow {
     }
 
     /// Where the held tab is now; None when it was closed.
-    fn tab_of(&self, tab: &TabRef) -> Option<usize> {
+    pub(super) fn tab_of(&self, tab: &TabRef) -> Option<usize> {
         let groups = &self.workspace.groups;
         if self.kit.record().faults().is("rename-follows-index") {
             return (tab.place < groups.len()).then_some(tab.place);
@@ -326,6 +333,7 @@ impl MainWindow {
     /// text. One whose tab was closed ends and names nothing; its field keeps the keyboard, so that what was being
     /// typed for the name does not reach a shell.
     pub(super) fn settle_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settle_group_name(window, cx);
         let focused = self.rename.field.is_focused(window);
         if self.rename.open.is_some() && self.renaming().is_none() {
             self.rename.open = None;
@@ -343,6 +351,9 @@ impl MainWindow {
 
     /// Keys while the field has the keyboard, and F2 on a side row. True when taken.
     pub(super) fn rename_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.group_name_key(event, window, cx) {
+            return true;
+        }
         let keystroke = &event.keystroke;
         let modifiers = &keystroke.modifiers;
         if self.rename.open.is_none() {
@@ -486,6 +497,13 @@ impl MainWindow {
         if self.tab_named(tab) {
             rows.push(Item::Automatic);
         }
+        if self.grouped() {
+            self.places_ready();
+            rows.push(Item::MoveToProject);
+            if self.tab_placed(tab) {
+                rows.push(Item::BackToFolder);
+            }
+        }
         if self.live.session_menu_entries {
             rows.extend([Item::CopyAttach, Item::DetachOthers]);
         }
@@ -531,6 +549,8 @@ impl MainWindow {
                     Item::Automatic => Icon::Reset,
                     Item::CopyAttach => Icon::Copy,
                     Item::DetachOthers => Icon::Hidden,
+                    Item::MoveToProject => Icon::Folder,
+                    Item::BackToFolder => Icon::Reset,
                     Item::MoveToNewWindow | Item::ProjectToNewWindow => Icon::Plus,
                     Item::MoveToWindow | Item::ProjectToWindow => Icon::ChevronRight,
                 })
@@ -547,6 +567,12 @@ impl MainWindow {
             // With `detached_window = "never"` nobody is detached: the row stays, greyed out, and says why.
             if item == Item::DetachOthers && !self.live.detach_others {
                 control = control.enabled(false).tooltip(super::sessions::NEVER_DETACH);
+            }
+            if item == Item::MoveToProject {
+                control = control.record_field("submenu", serde_json::json!(true));
+                if !self.places_ready() {
+                    control = control.enabled(false).tooltip(super::own_places::OLD_SERVER);
+                }
             }
             let to_window = matches!(item, Item::MoveToWindow | Item::ProjectToWindow);
             if to_window || matches!(item, Item::MoveToNewWindow | Item::ProjectToNewWindow) {
@@ -658,6 +684,8 @@ impl MainWindow {
             Some(Item::CopyAttach) => self.copy_attach_command(tab, cx),
             Some(Item::DetachOthers) if self.live.detach_others => self.detach_other_clients(tab, cx),
             Some(Item::DetachOthers) => {}
+            Some(Item::MoveToProject) => self.open_places(tab, menu.at, window, cx),
+            Some(Item::BackToFolder) => self.put_tab_back(tab, window, cx),
             Some(Item::MoveToNewWindow) => self.move_tab_to_window(tab, None, window, cx),
             Some(Item::MoveToWindow) => {
                 self.open_move_to_window(super::windows::What::Tab(tab), tab, menu.at, window, cx);
@@ -708,7 +736,7 @@ mod tests {
                 second: Box::new(Layout::Leaf((*pane).to_owned())),
             };
         }
-        WorkspaceGroup { layout, focus: panes[0].to_owned(), name: None }
+        WorkspaceGroup { layout, focus: panes[0].to_owned(), name: None, place: None }
     }
 
     fn held(panes: &[&str]) -> Vec<String> {

@@ -129,6 +129,9 @@ impl MainWindow {
         if screen == super::project_move::MENU_SCREEN {
             return self.project_menu(window, cx);
         }
+        if screen == super::own_places::SCREEN {
+            return self.places_menu(window, cx);
+        }
         if screen == super::windows::MOVE_SCREEN {
             return self.move_to_window_menu(window, cx);
         }

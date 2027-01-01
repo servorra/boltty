@@ -130,5 +130,10 @@ pub fn new_terminal_extra(
         }
         return Err(run.message);
     }
+    // It belongs where the tab it was opened from was put. A server from before places refuses the request, and there no
+    // tab was put anywhere.
+    if let Some(from) = focused {
+        let _ = client.exchange(3, "tab_place", &json!({"tab_id": id, "like": from}));
+    }
     Ok(id)
 }

@@ -431,26 +431,32 @@ impl MainWindow {
                 .is_some_and(|group| group.focus == pane)
     }
 
-    /// The label of the project pane `pane`'s folder is in now: as the side tabs show it when they group that project,
+    /// The label of the project or group the user put pane `pane`'s tab in, else of the project its folder is in now: as the side tabs show it when they group that project,
     /// else the project's folder name; "Other" outside any. The folder is asked of the server, so this holds also
     /// before the side tabs' look has seen the pane, and with top tabs.
     fn pane_project_label(&self, pane: &str, cx: &App) -> String {
-        let root = self
-            .client
-            .exchange(3, "terminal_cwd", &json!({"tab_id": pane}))
-            .ok()
-            .and_then(|reply| reply["cwd"].as_str().map(std::path::PathBuf::from))
-            .filter(|_| self.reads_local_disk())
-            .and_then(|cwd| boltty_state::project::project_of(&cwd));
+        let placed = self.workspace.groups.iter().find(|group| group.layout.contains(pane)).and_then(|group| group.place.as_ref());
+        let root = match placed {
+            Some(place) => Some(std::path::PathBuf::from(place)),
+            None => self.folder_project(pane),
+        };
         let Some(root) = root else {
             return super::side_tabs::OTHER_GROUP.to_owned();
         };
         self.project_sections(cx)
             .into_iter()
             .find(|section| section.key.as_ref() == Some(&root))
-            .map(|section| section.label)
-            .or_else(|| root.file_name().map(|name| escape(&name.to_string_lossy())))
-            .unwrap_or_else(|| super::side_tabs::OTHER_GROUP.to_owned())
+            .map_or_else(|| escape(&super::own_places::place_name(&root)), |section| section.label)
+    }
+
+    /// The project of the folder pane `pane` works in now, asked of the server.
+    fn folder_project(&self, pane: &str) -> Option<std::path::PathBuf> {
+        self.client
+            .exchange(3, "terminal_cwd", &json!({"tab_id": pane}))
+            .ok()
+            .and_then(|reply| reply["cwd"].as_str().map(std::path::PathBuf::from))
+            .filter(|_| self.reads_local_disk())
+            .and_then(|cwd| boltty_state::project::project_of(&cwd))
     }
 
     /// A card's answer button: the answer goes through the server as the Blocks card and the question bar send it

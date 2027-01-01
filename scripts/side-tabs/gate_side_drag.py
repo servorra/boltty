@@ -60,9 +60,9 @@ rows, headers and the server are as at the start of the check, read 1 s after th
                    shown before (the release neither drops nor selects B3).
   D5 focus-lost    as D4, but the window loses the keyboard (X focus to none) instead of Escape: within 0.5 s no line
                    and no side-drag; after the release, unchanged.
-  D6 other-project A1 dragged and held over the middle of B2's row, then of C's header, then 40 px below C1's row
-                   (the empty list), then over the "Filter tabs" field: at each, no line, side-drag's allowed false
-                   and the pointer OperationNotAllowed; released over B2: unchanged.
+  D6 no-project    A1 dragged and held over the "Filter tabs" field: no line, side-drag's allowed false and the
+                   pointer OperationNotAllowed; released there: unchanged. (Drops on other projects and in a new group
+                   are gate_groups.py's.)
   D7 own-row       B2 dragged and held over the middle of its own row: no line, allowed false; released: unchanged.
                    C1 (the only tab of C) dragged over its own row: the same.
   D8 header-down   A's header dragged and released on the lower half of C1's row: headers B, C, A; rows B1 B2 B3 C1
@@ -134,7 +134,6 @@ rows, headers and the server are as at the start of the check, read 1 s after th
 
 ## Planted faults (BOLTTY_CONTROL_FAULT in the window), each with the checks it must fail
 
-  drag-crosses-projects  a tab dropped on another project's row moves there                    D6
   drag-esc-ignored       Escape leaves the drag going and the release drops                     D4
   focus-loss-ignored     losing the keyboard leaves the drag going and the release drops        D5
   drop-line-off-by-one   the line drawn one row below where the drop lands                      D3 D10
@@ -198,7 +197,6 @@ CHECKS = (
     "O1", "F1", "F2", "G1", "K1", "K2", "K3", "K4", "K5", "N1", "N2", "R1", "R2", "R3", "R4", "R5", "L2", "L3",
 )  # fmt: skip
 FAULTS = {
-    "drag-crosses-projects": {"D6"},
     "drag-esc-ignored": {"D4"},
     "focus-loss-ignored": {"D5"},
     "drop-line-off-by-one": {"D3", "D3@1.5", "D10"},
@@ -633,33 +631,18 @@ def d6(win: DragWindow) -> list[str]:
         ),
         None,
     )
-    targets = [
-        ("B2's row", middle(win.row("B2")["box"])),
-        ("C's header", middle(win.header("C")["box"])),
-        (
-            "the empty list",
-            (middle(win.row("C1")["box"])[0], bottom(win.row("C1")["box"]) + 40),
-        ),
-    ]
-    if field:
-        targets.append(("the filter", middle(field["box"])))
-    else:
-        targets.append(("the filter", (0.0, 0.0)))
-    wrong = [] if field else ['no "Filter tabs" field']
-    at = win.press(win.row("A1")["box"])
-    for label, point in targets:
-        if point == (0.0, 0.0):
-            continue
-        at = win.glide(at, point)
-        info = win.drag_info()
-        if win.line():
-            wrong.append(f"over {label}: a drop line")
-        if not info or info.get("allowed") is not False:
-            wrong.append(f"over {label}: side-drag {info}, want allowed false")
-        shape = win.shape()
-        if shape != "OperationNotAllowed":
-            wrong.append(f"over {label}: the pointer is {shape}")
-    win.glide(at, middle(win.row("B2")["box"]))
+    if not field:
+        return ['no "Filter tabs" field']
+    wrong = []
+    win.glide(win.press(win.row("A1")["box"]), middle(field["box"]))
+    info = win.drag_info()
+    if win.line():
+        wrong.append("a drop line")
+    if not info or info.get("allowed") is not False:
+        wrong.append(f"side-drag {info}, want allowed false")
+    shape = win.shape()
+    if shape != "OperationNotAllowed":
+        wrong.append(f"the pointer is {shape}")
     win.release()
     return wrong + unchanged(win, before)
 

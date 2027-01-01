@@ -150,6 +150,15 @@ fn unpack(text: &str, options: Open) -> Result<Arrived, String> {
     })
 }
 
+/// A row of a header's menu.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HeadRow {
+    Rename,
+    BreakUp,
+    ToNew,
+    ToWindow,
+}
+
 impl MainWindow {
     /// Whether projects can be moved to other windows here now.
     pub(super) fn projects_move(&self) -> bool {
@@ -587,12 +596,20 @@ impl MainWindow {
         let pane = self.workspace.groups[tab].focus.clone();
         let focus = self.focus_menu_pane(tab, &pane, window, cx);
         self.popover.open(MENU_SCREEN, Opener::point(at, focus), Placement::Beside, window, cx);
-        self.popover.restart_list(2);
         self.moves.menu = Some(Menu { key, at, tab });
+        self.popover.restart_list(self.project_rows().len());
         cx.notify();
     }
 
-    /// The header menu's two rows in the popover, over a backdrop that closes it on a press outside.
+    /// The rows of the open header menu: a group of the user's own can also be renamed and broken up.
+    fn project_rows(&self) -> Vec<HeadRow> {
+        let own = self.moves.menu.as_ref().is_some_and(|menu| super::own_places::group_name(&menu.key).is_some());
+        let mut rows = if own { vec![HeadRow::Rename, HeadRow::BreakUp] } else { Vec::new() };
+        rows.extend([HeadRow::ToNew, HeadRow::ToWindow]);
+        rows
+    }
+
+    /// The header menu's rows in the popover, over a backdrop that closes it on a press outside.
     pub(super) fn project_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.moves.menu.is_none() {
             self.close_popover(window, cx);
@@ -601,14 +618,24 @@ impl MainWindow {
         let selected = self.popover.selected_row().filter(|_| self.popover.holds_keyboard(window));
         let alone = self.windows.others().is_empty();
         let mut rows = div().flex().flex_col().w(px(t::MENU_WIDTH)).p(px(t::POPOVER_PADDING)).text_size(px(t::TEXT_UI));
-        for (index, (label, icon)) in [(TO_NEW, Icon::Plus), (TO_WINDOW, Icon::ChevronRight)].into_iter().enumerate() {
+        let own = self.moves.menu.as_ref().is_some_and(|menu| super::own_places::group_name(&menu.key).is_some());
+        for (index, row) in self.project_rows().into_iter().enumerate() {
+            let (label, icon) = match row {
+                HeadRow::Rename => ("Rename group\u{2026}", Icon::Edit),
+                HeadRow::BreakUp => ("Break up group", Icon::Reset),
+                HeadRow::ToNew => (if own { "Move group to new window" } else { TO_NEW }, Icon::Plus),
+                HeadRow::ToWindow => (if own { "Move group to window" } else { TO_WINDOW }, Icon::ChevronRight),
+            };
             let this = cx.entity();
             let mut control = Control::new(Kind::MenuItem, MENU_FIRST_ID + index as u32, label)
                 .icon(icon)
                 .group(MENU_ROWS)
                 .checked(selected == Some(index))
                 .on_click(move |window, cx| this.update(cx, |this, cx| this.pick_project_menu(index, window, cx)));
-            if index == 1 {
+            if row == HeadRow::BreakUp {
+                control = control.detail("back to their folders");
+            }
+            if row == HeadRow::ToWindow {
                 control = control.record_field("submenu", json!(true));
                 if alone {
                     control = control.enabled(false).tooltip("No other window is open.");
@@ -669,17 +696,23 @@ impl MainWindow {
     }
 
     fn pick_project_menu(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if index == 1 && self.windows.others().is_empty() {
+        let Some(row) = self.project_rows().get(index).copied() else {
+            return;
+        };
+        if row == HeadRow::ToWindow && self.windows.others().is_empty() {
             return;
         }
         let Some(menu) = self.moves.menu.take() else {
             return;
         };
         self.close_project_menu(window, cx);
-        if index == 0 {
-            self.move_project_to_window(&menu.key, None, window, cx);
-        } else {
-            self.open_move_to_window(super::windows::What::Project(menu.key), menu.tab, menu.at, window, cx);
+        match row {
+            HeadRow::Rename => self.name_group(menu.key.to_string_lossy().into_owned(), None, window, cx),
+            HeadRow::BreakUp => self.break_up_group(&menu.key, window, cx),
+            HeadRow::ToNew => self.move_project_to_window(&menu.key, None, window, cx),
+            HeadRow::ToWindow => {
+                self.open_move_to_window(super::windows::What::Project(menu.key), menu.tab, menu.at, window, cx);
+            }
         }
     }
 

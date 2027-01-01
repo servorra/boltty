@@ -32,7 +32,7 @@ pub use engine::sessions::{
 };
 pub const POST_AI_REASON: &str = "agents are off (AI features are turned off)";
 use serde::{Deserialize, Serialize};
-pub use session::{Workspace, WorkspaceGroup};
+pub use session::{OWN_GROUP, Workspace, WorkspaceGroup, valid_place};
 pub use engine::parcels::{PARCEL_MOST, PARCEL_PIECE, parcel_piece};
 pub use engine::window_groups::RestoredWindow;
 /// Original SGR colour selection, before inverse-video swaps foreground/background.

@@ -473,6 +473,14 @@ impl Engine {
         if let Some(id) = reply["tab_id"].as_str() {
             let mut s = self.0.0.lock().unwrap();
             s.pane_door.started_from.insert(id.to_owned(), pane.to_owned());
+            // What is started from a tab belongs where the user put that tab.
+            let place = s.workspace.groups.iter().find(|group| group.layout.contains(pane)).and_then(|group| group.place.clone());
+            if place.is_some()
+                && let Some(group) = s.workspace.groups.iter_mut().find(|group| group.layout.contains(id))
+            {
+                group.place = place;
+                s.workspace.revision += 1;
+            }
             // The new session joins the window of the pane that asked for it.
             if let Some(window) = Self::window_of_pane(&s, pane) {
                 Self::place_tab_in(&mut s, id, &window);

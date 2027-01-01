@@ -797,6 +797,12 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The new server knows its connections only by what they say: without a name this one would be shown the tabs
+        // of every window.
+        self.name_as_before(&client);
+        // It counts its panes from the start again: one of the old server's must not stand in for the new pane of the
+        // same name.
+        self.panes.clear();
         self.use_client(client, cx);
         self.server.pid = hello_pid(hello);
         self.server.lost = false;
@@ -835,10 +841,6 @@ impl MainWindow {
                 this.server.busy = false;
                 match next {
                     Ok((client, hello)) => {
-                        this.name_as_before(&client);
-                        // The new server counts its panes from the start again: one of the old server's must not stand in
-                        // for the new pane of the same name.
-                        this.panes.clear();
                         this.worktrees.spawn_cwd = this.last_folder.clone();
                         this.adopt_server(client, &hello, window, cx);
                         this.worktrees.spawn_cwd = None;
@@ -859,11 +861,10 @@ impl MainWindow {
     ) -> Result<(), String> {
         let _guard = boltty_core::platform::StartupLock::acquire(&self.server.socket)
             .map_err(|e| format!("cannot lock window startup: {e}"))?;
-        let tabs = self
-            .client
-            .tab_ids()
+        // This window's own tabs: another window may have opened one there already.
+        let view = crate::request_log::exchange(&self.client, 3, "workspace_get", &json!({}))
             .map_err(|e| format!("listing the new server's tabs: {}", e.message))?;
-        if tabs.is_empty() {
+        if view["groups"].as_array().is_none_or(Vec::is_empty) {
             let focused = self.focused_pane(window, cx);
             let (rows, cols) = self.pane_size(focused.as_deref(), cx);
             self.spawn_terminal(None, rows, cols)?;

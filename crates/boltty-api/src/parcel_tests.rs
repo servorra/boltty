@@ -47,7 +47,7 @@ fn a_parcel_arrives_whole_and_only_the_owner_reads_it() {
     };
     owner.exchange(3, "auth", &json!({"token": TEST_TOKEN})).unwrap();
     let hello = owner.exchange(3, "hello", &json!({})).unwrap();
-    assert_eq!(hello["capabilities"], json!(["sessions", "owner", "handover", "tabs_move"]));
+    assert_eq!(hello["capabilities"], json!(["sessions", "owner", "handover", "tabs_move", "tab_place"]));
 
     // 512 KiB of a character that JSON writes with six bytes, then quotes and three-byte characters.
     let text = format!("{}{}", "\u{1}".repeat(512 * 1024), "\"\u{20ac}\n".repeat(200_000));

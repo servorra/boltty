@@ -76,6 +76,7 @@ mod line_style_menu;
 mod model_menu;
 mod open_file;
 mod outside_change;
+mod own_places;
 mod pane_changes;
 mod pane_focus;
 mod path_open;
@@ -480,6 +481,8 @@ pub struct MainWindow {
     side: SideTabs,
     /// Renaming a tab: its field, its menu and the clicks that start it (tab_rename.rs).
     rename: tab_rename::State,
+    /// Tabs the user put in a project or group of their choice.
+    own_places: own_places::OwnPlaces,
     /// The window groups: this window's own, the others, and the entries that move tabs between them (windows.rs).
     windows: windows::Windows,
     /// The server's instance and whether it is Light (instance.rs).
@@ -804,6 +807,7 @@ impl MainWindow {
         setup.kit.record().declare_screen(closed_windows::SCREEN);
         setup.kit.record().declare_screen(windows::MOVE_SCREEN);
         setup.kit.record().declare_screen(project_move::MENU_SCREEN);
+        setup.kit.record().declare_screen(own_places::SCREEN);
         let moves_tabs = hello["capabilities"].as_array().is_some_and(|all| all.iter().any(|name| name == "tabs_move"));
         let mut settings = SettingsWindow::new(setup.config_file.clone(), cx);
         settings.set_post_ai(setup.post_ai, setup.overrides.post_ai);
@@ -934,6 +938,7 @@ impl MainWindow {
             config_file: setup.config_file,
             side: SideTabs::new(cx.focus_handle()),
             rename: tab_rename::State::new(cx.focus_handle()),
+            own_places: own_places::OwnPlaces::new(&hello, cx.focus_handle()),
             question_seen: std::cell::RefCell::new(HashMap::new()),
             question_drawn: None,
             changes: pane_changes::Counts::default(),

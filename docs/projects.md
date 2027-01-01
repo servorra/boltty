@@ -12,7 +12,7 @@ The title bar's first button folds the side column to a rail of icons. The icons
 
 ## Grouping by project
 
-**Group by project** is on by default (`tab_groups` `project` or `none`). A project is the Git work tree of the focused pane's folder, keyed by that tree's top folder. A linked worktree belongs to its repository's main folder, so the repository and its worktrees are one project. A submodule stays its own project. A folder outside any work tree, or one that does not exist, is not a project.
+**Group by project** is on by default (`tab_groups` `project` or `none`). A project is the Git work tree of the focused pane's folder, keyed by that tree's top folder. A linked worktree belongs to its repository's main folder, so the repository and its worktrees are one project. A submodule stays its own project. A folder outside any work tree, or one that does not exist, is not a project. A tab can also be put in [another project or a group of your own](#putting-tabs-together).
 
 With grouping on, each project has a header that folds or opens in place. Any number of projects can be open at once; a project Boltty has not seen before opens when it holds the active tab and starts folded otherwise. Tabs in no project are grouped as **Other**, last. With grouping off, every tab is one list.
 
@@ -85,11 +85,32 @@ The command is shown before it runs. After Create it runs in the new tab's own s
 
 **Worktrees of <name>** reads the repository's own records each time it opens. Each row shows the branch, folder, uncommitted changes and how its commits stand against the main folder's branch, with **Open tab** and **Remove...**. Remove is held for the main folder, a locked worktree, uncommitted or untracked changes, a folder a tab is open in, and a folder another program runs in. The question names the ignored files the removal deletes, with their sizes. Keep it has the keyboard. **Remove folder** looks again first, then runs `git worktree remove` in a new tab of the main folder. Boltty never deletes a branch, never forces a removal, and closing a tab never touches its folder.
 
+## Putting tabs together
+
+Boltty groups tabs by the folder they work in. When work that belongs together runs in different folders, put it together
+yourself: drag a tab onto another project, on its header (which lights up) or between its tabs. On a folded project's
+header it goes to the end. It stays there when its program changes folder, after an update and after a restart of the
+computer.
+
+**New group**: while you drag a tab, a place for a new group shows below the list. Drop the tab there and type the group's
+name in its header; Enter keeps it and Esc leaves the tab where it was. A group is there as long as it has a tab, and two
+groups cannot have the same name. Right-click its header for **Rename group…** and **Break up group**, which puts its tabs
+back with their folders' projects.
+
+Without the mouse: **Move to project…** in a tab's menu, or **Move tab to project…** in the palette, lists the other
+projects and groups. **Back to its folder's project** undoes the move.
+
+Only the place in the list changes. The folder, the Git branch, the files and the changes are those of the folder the tab
+works in, which its second line shows, with the whole path and the branch in its tooltip. The panes of a split stay
+together. A tab opened from a moved one joins the same project or group, and moving a project or group to another window
+takes every tab shown in it. A tab cannot be put in Other. With a session server from before 2.11.0 the menu entry is
+greyed until the server is updated.
+
 ## Moving tabs and projects
 
-Drag a tab's row in the side tabs to move it within its project, or a project's header to move the whole project. A press
-that moves more than 4 px is a drag, and less is a click. A 2 px line shows where it will land. A tab stays in its project,
-and the tabs outside any repository (Other) stay last. Esc cancels a drag.
+Drag a tab's row in the side tabs to move it within its project or into another one, or a project's header to move the
+whole project. A press that moves more than 4 px is a drag, and less is a click. A 2 px line shows where it will land. The
+tabs outside any repository (Other) stay last. Esc cancels a drag.
 
 `Ctrl+Shift+PageUp` and `Ctrl+Shift+PageDown` do the same moves one place at a time: from a side tab row that tab, from a
 project's header that project, and from a pane the shown tab. While the side tabs are on, a program in a pane does not get

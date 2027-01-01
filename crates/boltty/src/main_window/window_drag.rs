@@ -500,7 +500,7 @@ impl MainWindow {
                 let ProjectPayload { project, tabs, token, .. } = payload;
                 if let Err(why) = self.land_project(&tabs, &token, before.as_deref(), window, cx) {
                     window.set_external_drop_accepted(false);
-                    let name = project.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+                    let name = super::own_places::place_name(&project);
                     self.notice = Some(format!("{} was not moved: {why}.", super::side_tabs::escape(&name)));
                     cx.notify();
                 }
@@ -542,7 +542,7 @@ impl MainWindow {
         let record = self.kit.record();
         let incoming = self.window_drag.incoming.as_ref()?;
         if let (Some(area), Load::Project(payload)) = (incoming.join, &incoming.load) {
-            let name = payload.project.file_name().map(|name| name.to_string_lossy().into_owned());
+            let name = super::own_places::place_name(&payload.project);
             let fields = json!({"project": name}).as_object().cloned().unwrap_or_default();
             let edge = div()
                 .absolute()

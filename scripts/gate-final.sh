@@ -223,6 +223,8 @@ STEPS=(
     "project-move-server|prove|scripts/windows/gate_project_move_server.py --app $BOLTTY_BIN|~3"
     "project-move|prove|scripts/windows/gate_project_move.py --app $BOLTTY_BIN --old-server $OLD_267/boltty-server|~15"
     # The same checks on X11; their faults are proven on Wayland by the step before.
+    "groups|prove|scripts/windows/gate_groups.py --app $BOLTTY_BIN --old-server $OLD_267/boltty-server|~3"
+    "groups-x11|suite|scripts/windows/gate_groups.py --x11 --app $BOLTTY_BIN --old-server $OLD_267/boltty-server|~3"
     "project-move-x11|suite|scripts/windows/gate_project_move.py --x11 --app $BOLTTY_BIN --old-server $OLD_267/boltty-server|~6"
     "change-reader|prove|scripts/side-tabs/gate_change_reader.py --app $BOLTTY_BIN|~10"
     "ssh-transport|prove|scripts/remote/gate_ssh_transport.py --server $SERVER --cli $CLI --static $RUN_DIR/static$extra_ssh_transport|~35"

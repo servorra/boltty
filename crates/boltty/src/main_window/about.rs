@@ -45,6 +45,8 @@ const CREDIT: &str = "Created by Marc Mironescu (@rustytensor)";
 /// The copyright holder, on its own line under the credit: the company holds the copyright, the credit names the
 /// person.
 const COPYRIGHT: &str = "\u{a9} 2026 Servorra LLC";
+/// What else the company makes, on the last of the three lines about who made Boltty.
+const MAKER: &str = "From Servorra, the makers of Larra";
 /// The version the planted `about-version-stale` shows, as a dialog written once and never updated would.
 const STALE_VERSION: &str = "1.8.0";
 /// The colours the planted `about-raw-colours` draws with: the dark theme's, whatever the theme.
@@ -200,6 +202,7 @@ impl MainWindow {
                 "about-version",
                 "about-credit",
                 "about-copyright",
+                "about-maker",
                 "about-licence",
             ] {
                 record.landmark_absent(name, 0);
@@ -312,6 +315,11 @@ impl MainWindow {
                 muted,
                 t::WEIGHT_REGULAR,
             ));
+        }
+        if faults.is("about-maker-missing") {
+            record.landmark_absent("about-maker", 0);
+        } else {
+            body = body.child(line("about-maker", MAKER.into(), t::TEXT_UI, muted, t::WEIGHT_REGULAR));
         }
         let body = body.child(line(
             "about-licence",

@@ -862,7 +862,7 @@ fn dispatch(
                 "post_ai":engine.post_ai()});
             if groups {
                 hello["window_groups"] = json!(true);
-                hello["capabilities"] = json!(["sessions", "owner", "handover", "tabs_move"]);
+                hello["capabilities"] = json!(["sessions", "owner", "handover", "tabs_move", "tab_place"]);
             }
             if let Some(claimed) = claimed {
                 hello["window"] = json!(claimed);

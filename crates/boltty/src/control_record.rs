@@ -621,6 +621,10 @@ pub enum Faults {
     DragDropIgnored,
     /// A tab or project dragged out and dropped on nothing stays in its window.
     DropOnNothingIgnored,
+    /// A tab is listed by its folder wherever the user put it.
+    PlaceIgnored,
+    /// A tab put elsewhere does not say which folder it works in.
+    PlacedFolderHidden,
     /// A drag out of the window that is cancelled puts what it carried in a new window.
     DragCancelTearsOff,
     /// A drag from another window that is cancelled after this window accepted it moves the tab all the same.
@@ -826,6 +830,8 @@ pub enum Faults {
     AboutEscDead,
     AboutCreditMissing,
     AboutCopyrightMissing,
+    /// The About dialog does not say what else the company makes.
+    AboutMakerMissing,
     LogoEveryStart,
     LogoSettingIgnored,
     LogoReadsKey,
@@ -1798,6 +1804,8 @@ impl Faults {
             "emptied-window-stays" => Self::EmptiedWindowStays,
             "drag-drop-ignored" => Self::DragDropIgnored,
             "drop-on-nothing-ignored" => Self::DropOnNothingIgnored,
+            "place-ignored" => Self::PlaceIgnored,
+            "placed-folder-hidden" => Self::PlacedFolderHidden,
             "drag-cancel-tears-off" => Self::DragCancelTearsOff,
             "drag-cancel-still-moves" => Self::DragCancelStillMoves,
             "drag-accepts-other-instance" => Self::DragAcceptsOtherInstance,
@@ -1986,6 +1994,7 @@ impl Faults {
             "about-esc-dead" => Self::AboutEscDead,
             "about-credit-missing" => Self::AboutCreditMissing,
             "about-copyright-missing" => Self::AboutCopyrightMissing,
+            "about-maker-missing" => Self::AboutMakerMissing,
             "logo-every-start" => Self::LogoEveryStart,
             "logo-setting-ignored" => Self::LogoSettingIgnored,
             "logo-reads-key" => Self::LogoReadsKey,

@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/media/badge-release.svg" alt="Release 2.10.0">
+  <img src="docs/media/badge-release.svg" alt="Release 2.11.0">
   <img src="docs/media/badge-platform.svg" alt="Platform: Linux, Arch (Omarchy) first">
   <img src="docs/media/badge-license.svg" alt="Licence: MIT or Apache-2.0">
 </p>
@@ -26,6 +26,8 @@
   <a href="#your-shells-live-on-a-server">Sessions</a> ·
   <a href="#learn-more">Docs</a>
 </p>
+
+<p align="center"><sub>From <a href="https://servorra.com">Servorra</a>, the makers of Larra</sub></p>
 
 <p align="center">
   <img src="docs/media/demo.gif" alt="A 20 second recording of Boltty. In the right pane, cat .env prints a token as stars. An agent starts in the left pane, searches, reads and tests, shows its edit as a diff and asks to apply it. A card says an agent in another project wants to push. The edit is accepted and the agent says it is done, while the side tabs show each project's state.">

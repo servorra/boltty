@@ -2,7 +2,7 @@
 %global __brp_mangle_shebangs_exclude_from ^%{_prefix}/src/debug/
 
 Name:           boltty
-Version:        2.10.0
+Version:        2.11.0
 Release:        1%{?dist}
 Summary:        GPU-rendered terminal for coding agents
 # Boltty is MIT OR Apache-2.0; its bundled fonts are OFL-1.1 (Geist, Geist Mono, JetBrains Mono, Inter) and Bitstream-Vera (DejaVu).
@@ -62,6 +62,9 @@ find %{buildroot} -type d -exec chmod 00755 {} +
 %{_mandir}/man1/boltty.1*
 
 %changelog
+* Thu Dec 31 2026 Marc Mironescu <marcm@servorra.com> - 2.11.0-1
+- Put tabs together in the project or group you choose
+
 * Wed Dec 30 2026 Marc Mironescu <marcm@servorra.com> - 2.10.0-1
 - Drag a tab or project out into a window of its own
 
